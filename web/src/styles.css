@@ -1,0 +1,115 @@
+:root {
+  --background: #f7f7f5;
+  --surface: #ffffff;
+  --text: #1d1d1b;
+  --muted: #5f5f5a;
+  --border: #e2e2dc;
+  --accent: #1f5fbf;
+  --ok: #1e7a3c;
+  --problem: #b3261e;
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #161615;
+    --surface: #20201e;
+    --text: #ededea;
+    --muted: #a3a39c;
+    --border: #34342f;
+    --accent: #7fb0ff;
+    --ok: #6fd28f;
+    --problem: #ff8a80;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+}
+
+.page {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.masthead {
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.01em;
+  margin-bottom: 2rem;
+}
+
+h1 {
+  font-size: 2rem;
+  margin: 0 0 0.5rem;
+}
+
+.lead {
+  font-size: 1.15rem;
+  color: var(--muted);
+  margin: 0 0 2rem;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1.25rem 1.5rem;
+}
+
+.card h2 {
+  font-size: 1.1rem;
+  margin: 0 0 1rem;
+}
+
+.checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.checks li {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+}
+
+.mark {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-weight: 700;
+  color: var(--surface);
+}
+
+.ok .mark {
+  background: var(--ok);
+}
+
+.problem .mark {
+  background: var(--problem);
+}
+
+p.problem {
+  color: var(--problem);
+}
+
+.detail {
+  display: block;
+  font-size: 0.85rem;
+  color: var(--muted);
+}

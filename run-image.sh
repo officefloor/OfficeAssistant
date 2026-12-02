@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+#
+# Runs OfficeAssistant's image directly, as OfficeBootstrap does, without it.
+#
+#   ./run-image.sh           The image built locally by ./build-image.sh, with this
+#                            computer's Maven repository mounted, so components built
+#                            locally, such as OfficeFloor and OfficeCloud, are used
+#   ./run-image.sh latest    The newest published image, as people get it
+#
+# Then show the browser: xpra attach tcp://127.0.0.1:14500
+# Or open http://localhost:7878 in your own browser.
+# Stop it with: docker stop officeassistant
+
+set -euo pipefail
+
+TAG="${1:-local}"
+IMAGE="ghcr.io/officefloor/officeassistant:$TAG"
+
+ENGINE="${CONTAINER_ENGINE:-}"
+if [[ -z "$ENGINE" ]]; then
+	if command -v docker > /dev/null; then ENGINE=docker; else ENGINE=podman; fi
+fi
+
+# Only when developing: this computer's Maven repository
+MAVEN=()
+if [[ "$TAG" == "local" ]]; then
+	REPOSITORY="${OFFICEASSISTANT_MAVEN_REPOSITORY:-$HOME/.m2/repository}"
+	mkdir -p "$REPOSITORY"
+	MAVEN=(--volume "$REPOSITORY:/home/assistant/.m2/repository")
+fi
+
+# Replace any OfficeAssistant already running. Its settings and work are kept,
+# as they are in folders of the person's own.
+"$ENGINE" rm --force officeassistant > /dev/null 2>&1 || true
+
+# The user folder and the code of the person's applications
+USER_HOME="$HOME/.officefloor/user"
+DEV="$HOME/.officefloor/dev"
+mkdir -p "$USER_HOME" "$DEV"
+
+"$ENGINE" run --detach --name officeassistant \
+	--restart unless-stopped \
+	--publish 127.0.0.1:7878:7878 \
+	--publish 127.0.0.1:14500:14500 \
+	--volume "$USER_HOME:/home/assistant" \
+	--volume "$DEV:/work" \
+	"${MAVEN[@]}" \
+	"$IMAGE" > /dev/null
+
+echo "OfficeAssistant is starting at http://localhost:7878"
+echo "Show its browser with: xpra attach tcp://127.0.0.1:14500"
+echo "Stop it with: $ENGINE stop officeassistant"

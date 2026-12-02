@@ -1,0 +1,38 @@
+#!/bin/sh
+# Starts OfficeAssistant's server, then Chromium on the xpra display.
+#
+# The xpra server listens on 14500, which OfficeBootstrap publishes on the
+# computer's own 127.0.0.1 only. The xpra client on the computer attaches to it,
+# so the person sees Chromium as a window on their screen.
+#
+# Chromium is restarted if it closes, so the browser is always there.
+
+set -eu
+
+STATUS="http://127.0.0.1:7878/api/status"
+
+# The server first
+java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dhttp.port=7878 \
+	-jar /opt/officeassistant/officeassistant.jar &
+server=$!
+
+# Then the browser, once the server answers
+(
+	while ! curl --fail --silent --output /dev/null "$STATUS"; do
+		sleep 1
+	done
+	while true; do
+		xpra start :100 --daemon=no --bind-tcp=0.0.0.0:14500 --tcp-auth=none \
+			--mdns=no --notifications=no \
+			--start-child=/usr/local/bin/officeassistant-browser --exit-with-children || true
+		sleep 2
+	done
+) &
+browser=$!
+
+stop() {
+	kill "$browser" "$server" 2> /dev/null || true
+}
+trap stop TERM INT
+
+wait "$server"

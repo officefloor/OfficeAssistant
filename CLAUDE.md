@@ -1,19 +1,68 @@
 # OfficeAssistant
 
 An AI assistant that is a small business's own IT team for its online presence.
-It runs inside Docker on the person's computer, and coordinates OfficeCloud's MCP server, which coordinates every other MCP server, to build, try and deploy the business's applications.
+It runs in Docker on the person's computer, in two containers. One is this repository's image, holding the web interface, OfficeBuild's MCP server and command line tools, and the browser. The other is the chosen AI provider's image. OfficeAssistant has no MCP server of its own.
+OfficeBootstrap installs what is needed and starts both.
 
 Public repository: https://github.com/officefloor/OfficeAssistant. Licence: Apache 2.0.
 
 ## Read first
 
-The decisions behind OfficeAssistant are in OfficeCloud's [docs/decisions.md](https://github.com/officefloor/OfficeCloud/blob/main/docs/decisions.md), locally `~/OfficeCloud/docs/decisions.md`: the Decided rows on OfficeAssistant, and open questions 45 and 47 to 51.
+* [docs/architecture.md](docs/architecture.md): the architecture of OfficeAssistant and every repository around it. This is the one place the architecture is described.
+* [docs/ai-interface.md](docs/ai-interface.md): the interface every AI image implements.
+* The decisions behind the components are in OfficeCloud's [docs/decisions.md](https://github.com/officefloor/OfficeCloud/blob/main/docs/decisions.md), locally `~/OfficeCloud/docs/decisions.md`.
 
 ## Where this fits
 
-OfficeAssistant is the third of three projects built on OfficeFloor: OfficeCloud, then OfficePayment, then OfficeAssistant.
-It depends on them. They never depend on it.
-It builds and deploys only with OfficeCloud's own tools. Setting up AWS accounts, deploying and removing belong to OfficeCloud.
+| Layer | Repository | Published to | Holds |
+| --- | --- | --- | --- |
+| Framework | `~/OfficeFloor` | Maven Central | Builds any application on its own |
+| Components | `~/OfficeCloud`, `~/OfficePayment`, later others | Maven Central | Cloud capabilities, each describing its own CloudFormation, and payments |
+| Tools | `~/OfficeBuild` | Maven Central | Building, the MCP servers, running applications on AWS Emulator, deploying to AWS |
+| Assistant | `~/OfficeAssistant`, this repository | `ghcr.io` | The web interface and browser. Contains OfficeBuild, which provides the MCP server and command line tools |
+| AI | `~/OfficeAI_Claude`, `~/OfficeAI_Antigravity`, `~/OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider |
+| Bootstrap | `~/OfficeBootstrap` | GitHub Releases | Installs Docker and xpra, starts the containers, shows the browser |
+
+Each depends only on the layers above it in this table.
+
+OfficeCloud is separate from the bootstrap and build environments. It is a framework on top of OfficeFloor for cloud capabilities and automatic infrastructure configuration. Application code stays separate from the programs that install and build it.
+
+OfficeBootstrap never contains an AI, a build tool or a business rule. It follows its configuration, `site/configuration.json`, and starts the images. Its documentation points here.
+
+## The two containers
+
+Both containers mount the same two folders from the person's computer:
+
+* `~/.officefloor/user`, at `/home/assistant`, for settings, sign ins and the browser profile.
+* `~/.officefloor/dev`, at `/work`, holding one folder for each application.
+
+The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
+Only two ports are published, both on `127.0.0.1`: 7878 for the web interface and 14500 for xpra.
+The `officeassistant-ai` container is reached only through the Docker network.
+
+Chromium opens `http://127.0.0.1:7878` inside the container.
+The xpra server shows it to the person, and OfficeBootstrap starts the xpra client on the host.
+
+## What it is made of
+
+It is an OfficeFloor application, so it uses its own componentry.
+
+* OfficeFloor's web server, from WoOF, serves both the front end and the API.
+* The front end is React with TanStack Router and TanStack Query, in `web`, built by Vite into `target/classes/PUBLIC`.
+* The API is YAML files under `src/main/resources/officefloor/rest`, one for each endpoint, naming a Java method.
+* Versions come from OfficeFloor's BOM. OfficeBuild's MCP server and command line tools are dependencies of this image.
+* OfficeBuild provides the MCP server, `officebuild_mcp`, and the command line tools. OfficeAssistant contains them in its image and provides the web interface, typed and voice prompts, and the AI's feedback.
+* OfficeAssistant has no MCP server of its own. Never add one here. The AI container reaches OfficeBuild's MCP server over the Docker network.
+* The work happens inside the container. No AWS account is needed until the person has an application to deploy. AWS Emulator runs in the container only to prototype the person's application locally, through OfficeBuild, never for OfficeAssistant itself.
+* Signing in, later, is to OfficeHQ, a central service for managing people and booking support calls. Not to anything in the image.
+
+## The buttons
+
+Saving, releasing and deploying are never MCP tools. They are buttons the person presses:
+
+* **Happy with changes.** Captures the prototype on a branch. Pushes to the Git origin only if the person says so.
+* **Prepare release.** Writes tests from the person's actions and requirements, rebuilds the change cleanly when prototyping caused churn, runs every test, then shows the result for the person's final review before merging to `main`.
+* **Push live.** Deploys to the person's AWS account through OfficeBuild, walking them through creating an account when they do not have one.
 
 ## The people it serves
 
@@ -30,11 +79,24 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 * Secrets never appear in logs, error messages, `toString` output, code or repositories.
 * All dependencies must be Apache 2.0 compatible. No telemetry.
-* Java, with tabs. Match the surrounding style.
+* Java 17, with tabs. Match the surrounding style.
 * The same writing style for documents and replies: short sentences, no dashes in prose, plain words.
+* The browser profile and the user folder are the only places sign in state is kept. Never copy a token or a password into a log or a message.
+
+## Building
+
+* Everything builds and runs locally with nothing published: components with `mvn install` to the local Maven repository, including OfficeBuild, then the image to the local container cache, and OfficeBootstrap run locally to start it.
+* `mvn package` builds the front end and back end and tests them. `-Dweb.skip` skips the front end.
+* `./build-image.sh` builds the image `ghcr.io/officefloor/officeassistant:local`. `./run-image.sh` runs it. `~/OfficeBootstrap/try.sh --local` starts it through OfficeBootstrap. Both mount `~/.m2/repository`.
+* CI is `.github/workflows/image.yml`. Pushes to `main` publish `edge`. Only a tag `v*` publishes `latest`, which people get. OfficeBootstrap pins the version it starts.
 
 ## Status
 
-`bootstrap`, the program the person downloads: Java, made into one native executable for each system with GraalVM, built on each system by GitHub Actions, with `jpackage` the fallback. Proven on Linux first, then Windows, then Mac. Not started.
+First version: a welcome page, showing OfficeAssistant is running and whether its settings and work folders can be written to, from `GET /api/status`.
+The image starts the server, then Chromium on the xpra display, so the browser window appears on the person's screen.
+OfficeBuild's MCP server and command line tools are contained in the image.
+OfficeAssistant itself has no MCP server.
+OfficeBootstrap drives the containers from its published configuration.
+Next: wiring OfficeBuild's MCP server to the AI interface, then `OfficeAI_Claude`, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.

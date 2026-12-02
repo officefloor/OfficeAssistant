@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+	<modelVersion>4.0.0</modelVersion>
+
+	<name>OfficeAssistant</name>
+	<description>A small business's own IT team for its online presence. An OfficeFloor application serving its TanStack front end, run in a container on the person's computer.</description>
+
+	<groupId>net.officefloor.assistant</groupId>
+	<artifactId>officeassistant</artifactId>
+	<version>${revision}</version>
+	<packaging>jar</packaging>
+	<url>https://github.com/officefloor/OfficeAssistant</url>
+	<inceptionYear>2026</inceptionYear>
+	<organization>
+		<name>OfficeFloor</name>
+		<url>https://officefloor.net</url>
+	</organization>
+	<licenses>
+		<license>
+			<name>Apache License, Version 2.0</name>
+			<url>https://www.apache.org/licenses/LICENSE-2.0</url>
+			<distribution>repo</distribution>
+		</license>
+	</licenses>
+	<scm>
+		<connection>scm:git:https://github.com/officefloor/OfficeAssistant.git</connection>
+		<developerConnection>scm:git:git@github.com:officefloor/OfficeAssistant.git</developerConnection>
+		<url>https://github.com/officefloor/OfficeAssistant</url>
+	</scm>
+	<issueManagement>
+		<system>GitHub</system>
+		<url>https://github.com/officefloor/OfficeAssistant/issues</url>
+	</issueManagement>
+
+	<properties>
+		<!-- Overridden by the release build from the tag, such as -Drevision=0.1.0 -->
+		<revision>0.1.0-SNAPSHOT</revision>
+		<maven.compiler.release>17</maven.compiler.release>
+		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+		<!-- OfficeFloor alone, from Maven Central, or the local repository when built locally -->
+		<officefloor-version>4.0.2</officefloor-version>
+		<!-- OfficeBuild's MCP server and tools, from Maven Central, or the local repository when built locally -->
+		<officebuild-version>1.0.0-SNAPSHOT</officebuild-version>
+		<compiler-version>3.16.0</compiler-version>
+		<surefire-version>3.6.1</surefire-version>
+		<jar-version>3.5.1</jar-version>
+		<dependency-version>3.8.1</dependency-version>
+		<exec-version>3.8.0</exec-version>
+		<!-- Skips building the front end, such as when only the Java changed: -Dweb.skip -->
+		<web.skip>false</web.skip>
+	</properties>
+
+	<dependencyManagement>
+		<dependencies>
+			<dependency>
+				<groupId>net.officefloor</groupId>
+				<artifactId>bom</artifactId>
+				<version>${officefloor-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
+
+	<dependencies>
+		<!-- OfficeFloor's web server, serving the front end from PUBLIC and the API from officefloor/rest -->
+		<dependency>
+			<groupId>net.officefloor.web</groupId>
+			<artifactId>woof</artifactId>
+		</dependency>
+		<!-- OfficeBuild's MCP server, deployer and command line tools, which build and deploy the person's applications -->
+		<dependency>
+			<groupId>net.officefloor.build</groupId>
+			<artifactId>officebuild_mcp</artifactId>
+			<version>${officebuild-version}</version>
+		</dependency>
+		<dependency>
+			<groupId>net.officefloor.build</groupId>
+			<artifactId>officebuild_deployer</artifactId>
+			<version>${officebuild-version}</version>
+		</dependency>
+		<!-- Tests -->
+		<dependency>
+			<groupId>net.officefloor.web</groupId>
+			<artifactId>woof_test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.jupiter</groupId>
+			<artifactId>junit-jupiter</artifactId>
+			<scope>test</scope>
+		</dependency>
+	</dependencies>
+
+	<build>
+		<resources>
+			<resource>
+				<directory>src/main/resources</directory>
+				<filtering>false</filtering>
+			</resource>
+			<!-- Version, written in while building -->
+			<resource>
+				<directory>src/main/filtered</directory>
+				<filtering>true</filtering>
+			</resource>
+		</resources>
+		<plugins>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-compiler-plugin</artifactId>
+				<version>${compiler-version}</version>
+			</plugin>
+			<!-- Front end, built by Vite into target/classes/PUBLIC, where OfficeFloor serves it -->
+			<plugin>
+				<groupId>org.codehaus.mojo</groupId>
+				<artifactId>exec-maven-plugin</artifactId>
+				<version>${exec-version}</version>
+				<configuration>
+					<executable>npm</executable>
+					<workingDirectory>${project.basedir}/web</workingDirectory>
+					<skip>${web.skip}</skip>
+				</configuration>
+				<executions>
+					<execution>
+						<id>web-install</id>
+						<phase>process-resources</phase>
+						<goals>
+							<goal>exec</goal>
+						</goals>
+						<configuration>
+							<arguments>
+								<argument>ci</argument>
+								<argument>--no-audit</argument>
+								<argument>--no-fund</argument>
+							</arguments>
+						</configuration>
+					</execution>
+					<execution>
+						<id>web-build</id>
+						<phase>process-resources</phase>
+						<goals>
+							<goal>exec</goal>
+						</goals>
+						<configuration>
+							<arguments>
+								<argument>run</argument>
+								<argument>build</argument>
+							</arguments>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<version>${surefire-version}</version>
+			</plugin>
+			<!-- Libraries in target/lib, so the image keeps them in a layer of their own -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<version>${dependency-version}</version>
+				<executions>
+					<execution>
+						<id>libraries</id>
+						<phase>package</phase>
+						<goals>
+							<goal>copy-dependencies</goal>
+						</goals>
+						<configuration>
+							<includeScope>runtime</includeScope>
+							<outputDirectory>${project.build.directory}/lib</outputDirectory>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-jar-plugin</artifactId>
+				<version>${jar-version}</version>
+				<configuration>
+					<finalName>officeassistant</finalName>
+					<archive>
+						<manifest>
+							<mainClass>net.officefloor.OfficeFloorMain</mainClass>
+							<addClasspath>true</addClasspath>
+							<classpathPrefix>lib/</classpathPrefix>
+						</manifest>
+					</archive>
+				</configuration>
+			</plugin>
+		</plugins>
+	</build>
+</project>

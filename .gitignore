@@ -4,3 +4,12 @@ target/
 .classpath
 .project
 .settings/
+.flattened-pom.xml
+
+node_modules/
+web/dist/
+
+# Built and installed in CI, so the image can contain OfficeBuild
+.deps/
+
+/.claude/

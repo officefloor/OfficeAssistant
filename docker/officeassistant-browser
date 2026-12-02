@@ -1,0 +1,17 @@
+#!/bin/sh
+# Starts Chromium at OfficeAssistant's page, on the xpra display.
+#
+# The profile is in the user folder, so the person's sign ins survive a new
+# image. Playwright drives this same browser.
+
+exec chromium \
+	--no-sandbox \
+	--disable-dev-shm-usage \
+	--disable-gpu \
+	--no-first-run \
+	--no-default-browser-check \
+	--password-store=basic \
+	--user-data-dir="$HOME/.config/officeassistant/browser" \
+	--window-position=0,0 \
+	--window-size=1280,900 \
+	http://127.0.0.1:7878

@@ -1,0 +1,3 @@
+getStatus:
+  class: net.officefloor.assistant.StatusLogic
+  method: getStatus

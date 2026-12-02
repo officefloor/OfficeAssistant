@@ -1,0 +1,12 @@
+#!/bin/sh
+# OfficeBuild's MCP server, over standard input and output, for development.
+#
+# OfficeBuild provides the MCP the AI uses to build and deploy applications.
+# OfficeAssistant contains OfficeBuild in its image and provides the web
+# interface that drives it. OfficeAssistant has no MCP server of its own.
+#
+# For development it can be started with:
+#   docker exec -i officeassistant officebuild-mcp <application folder>
+exec java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 \
+	-cp "/opt/officeassistant/officeassistant.jar:/opt/officeassistant/lib/*" \
+	net.officefloor.build.mcp.OfficeBuildMcp "$@"
