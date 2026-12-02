@@ -4,14 +4,24 @@
 # The profile is in the user folder, so the person's sign ins survive a new
 # image. Playwright drives this same browser.
 
+PROFILE="$HOME/.config/officeassistant/browser"
+
+# A container removed without Chromium stopping leaves its lock in the profile,
+# which stops the browser opening in the next container.
+mkdir -p "$PROFILE"
+rm -f "$PROFILE/SingletonLock" "$PROFILE/SingletonCookie" "$PROFILE/SingletonSocket"
+
+# --no-sandbox is needed in the container. --test-type hides Chromium's warning
+# bar about it, so the person only sees OfficeAssistant's page.
 exec chromium \
 	--no-sandbox \
+	--test-type \
 	--disable-dev-shm-usage \
 	--disable-gpu \
 	--no-first-run \
 	--no-default-browser-check \
 	--password-store=basic \
-	--user-data-dir="$HOME/.config/officeassistant/browser" \
+	--user-data-dir="$PROFILE" \
 	--window-position=0,0 \
 	--window-size=1280,900 \
-	http://127.0.0.1:7878
+	--app=http://127.0.0.1:7878

@@ -56,21 +56,25 @@ ENV HOME=/home/assistant \
 COPY target/lib/ /opt/officeassistant/lib/
 COPY target/officeassistant.jar /opt/officeassistant/officeassistant.jar
 
-# The server, the browser on the xpra display, and OfficeBuild's MCP server over
-# standard input and output for development. OfficeBuild provides the MCP, not
-# OfficeAssistant.
+# The server, the short testing window on the xpra display, the AI's browser,
+# and OfficeBuild's MCP server over standard input and output for development.
+# OfficeBuild provides the MCP, not OfficeAssistant.
 COPY docker/officeassistant-start /usr/local/bin/officeassistant-start
 COPY docker/officeassistant-browser /usr/local/bin/officeassistant-browser
+COPY docker/officeassistant-testing-window /usr/local/bin/officeassistant-testing-window
+COPY docker/testing-window.html /usr/local/share/officeassistant/testing-window.html
 COPY docker/officebuild-mcp /usr/local/bin/officebuild-mcp
-RUN chmod 755 /usr/local/bin/officeassistant-start /usr/local/bin/officeassistant-browser /usr/local/bin/officebuild-mcp
+RUN chmod 755 /usr/local/bin/officeassistant-start /usr/local/bin/officeassistant-browser /usr/local/bin/officeassistant-testing-window /usr/local/bin/officebuild-mcp
 
 USER assistant
 WORKDIR /home/assistant
 
-# 7878 is the web interface. 14500 is xpra, which shows the browser. OfficeBootstrap
-# publishes both on the computer's own 127.0.0.1 only. See README.md.
+# 7878 is the web interface. 14500 is xpra, which shows the testing window and
+# later the AI's browsers. OfficeBootstrap publishes both on the computer's own
+# 127.0.0.1 only. See README.md.
 EXPOSE 7878 14500
 
-# The server starts first. Then Chromium opens the page on the xpra display,
-# which the person sees through the xpra client OfficeBootstrap starts.
+# The server starts first. Then a short testing window confirms xpra works when
+# the person's xpra client connects. OfficeAssistant opens in the person's own
+# browser.
 ENTRYPOINT ["/usr/local/bin/officeassistant-start"]

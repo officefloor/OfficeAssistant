@@ -21,7 +21,8 @@ Not ready yet: this first version shows a welcome page, checks it can keep your 
 ## Getting started
 
 Download OfficeAssistant for your computer from [OfficeBootstrap](https://github.com/officefloor/OfficeBootstrap), and run it. That is all.
-It installs Docker and xpra where needed, starts OfficeAssistant and your AI, and shows OfficeAssistant's browser window on your screen.
+It installs Docker and xpra where needed, starts OfficeAssistant and your AI, and opens OfficeAssistant in your browser.
+A short xpra window confirms the display is working.
 
 ## Already know containers?
 
@@ -39,12 +40,12 @@ docker run --detach --name officeassistant \
 xpra attach tcp://127.0.0.1:14500
 ```
 
-The xpra window shows OfficeAssistant's own Chromium browser. The xpra client comes from [xpra.org](https://xpra.org). You can also open http://localhost:7878 in your own browser.
+OfficeAssistant opens in your own browser at http://localhost:7878. The xpra window shows a short testing window, which confirms the display works before the AI's browsers are added. The xpra client comes from [xpra.org](https://xpra.org).
 
 | Part | Why |
 | --- | --- |
 | `127.0.0.1:7878` | OfficeAssistant's web interface. Only your own computer can reach it |
-| `127.0.0.1:14500` | The xpra connection that shows the browser window. Only your own computer can reach it |
+| `127.0.0.1:14500` | The xpra connection for the testing window and, later, the AI's browsers. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |
 

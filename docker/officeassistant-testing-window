@@ -1,0 +1,25 @@
+#!/bin/sh
+# Shows a short testing window, so the person can see xpra is working.
+#
+# The window closes after 5 seconds. It is replaced by the AI's browsers.
+
+PROFILE="$(mktemp -d)"
+trap 'rm -rf "$PROFILE"' EXIT
+
+chromium \
+	--no-sandbox \
+	--test-type \
+	--disable-dev-shm-usage \
+	--disable-gpu \
+	--no-first-run \
+	--no-default-browser-check \
+	--password-store=basic \
+	--user-data-dir="$PROFILE" \
+	--window-position=0,0 \
+	--window-size=900,300 \
+	--app=file:///usr/local/share/officeassistant/testing-window.html &
+browser=$!
+
+sleep 5
+kill "$browser" 2> /dev/null || true
+wait "$browser" 2> /dev/null || true

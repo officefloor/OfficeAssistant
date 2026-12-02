@@ -1,11 +1,12 @@
 #!/bin/sh
-# Starts OfficeAssistant's server, then Chromium on the xpra display.
+# Starts OfficeAssistant's server, then the testing window on the xpra display.
 #
 # The xpra server listens on 14500, which OfficeBootstrap publishes on the
-# computer's own 127.0.0.1 only. The xpra client on the computer attaches to it,
-# so the person sees Chromium as a window on their screen.
+# computer's own 127.0.0.1 only. The xpra client on the computer attaches to it.
+# OfficeAssistant itself opens in the person's own browser.
 #
-# Chromium is restarted if it closes, so the browser is always there.
+# The testing window shows xpra is working, then closes. It is replaced by the
+# AI's browsers.
 
 set -eu
 
@@ -16,7 +17,7 @@ java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dhttp.port=7878 \
 	-jar /opt/officeassistant/officeassistant.jar &
 server=$!
 
-# Then the browser, once the server answers
+# Then the testing window, once the server answers and the xpra client connects
 (
 	while ! curl --fail --silent --output /dev/null "$STATUS"; do
 		sleep 1
@@ -24,14 +25,14 @@ server=$!
 	while true; do
 		xpra start :100 --daemon=no --bind-tcp=0.0.0.0:14500 --tcp-auth=none \
 			--mdns=no --notifications=no \
-			--start-child=/usr/local/bin/officeassistant-browser --exit-with-children || true
+			--start-child-on-connect=/usr/local/bin/officeassistant-testing-window || true
 		sleep 2
 	done
 ) &
-browser=$!
+display=$!
 
 stop() {
-	kill "$browser" "$server" 2> /dev/null || true
+	kill "$display" "$server" 2> /dev/null || true
 }
 trap stop TERM INT
 

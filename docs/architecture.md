@@ -58,7 +58,7 @@ The `officeassistant` container holds:
 * The React front end, with TanStack Router and TanStack Query, built by Vite.
 * OfficeBuild's MCP server and command line tools. These build, try and deploy the applications.
 * Java, Maven, Node, AWS Emulator and the AWS command line, which OfficeBuild's tools use.
-* Chromium, pointed at the web interface. This is the browser the person sees and the browser the AI drives through Playwright.
+* Chromium and xpra, for the AI's browsers. For now a short testing window confirms the display works.
 
 The `officeassistant-ai` container holds one AI provider's agent.
 It implements the agent interface in [ai-interface.md](ai-interface.md).
@@ -94,7 +94,8 @@ Nothing else of the person's computer is mounted.
 5. It creates `~/.officefloor/user` and `~/.officefloor/dev` if they are missing.
 6. It starts the `officeassistant` container, and the `officeassistant-ai` container for the chosen AI.
    The images come from the local cache when they are there. Otherwise they are pulled.
-7. It starts the xpra client, which shows the Chromium window on the person's screen.
+7. It starts the xpra client, which shows a short testing window on the person's screen.
+   The setup page then opens OfficeAssistant in the person's own browser.
 8. OfficeAssistant greets the person and starts the AI session.
 
 OfficeBootstrap never contains an AI, a build tool or a business rule.
@@ -102,17 +103,18 @@ Those live in the images, which update without a new download.
 
 ## The browser
 
-Chromium runs inside the `officeassistant` container, as a child of the xpra server.
-It opens the web interface at `http://127.0.0.1:7878` inside the container.
+OfficeAssistant's web interface opens in the person's own browser at `http://localhost:7878`.
+The host browser gives the person voice, sound and their usual accessibility settings.
+
+Chromium and the xpra server are in the `officeassistant` container for the AI's browsers.
+For now a short testing window opens when the xpra client connects, stays for 5 seconds, and closes.
+It confirms the xpra path works before the AI's sign in and testing browsers are added.
 
 The xpra server listens on port 14500.
-OfficeBootstrap runs `xpra attach tcp://127.0.0.1:14500`, which shows the Chromium window on the host's display.
+OfficeBootstrap runs `xpra attach tcp://127.0.0.1:14500`, which shows the testing window on the host's display.
 
 The browser profile is in the user folder, so sign ins survive a new image.
-OfficeAssistant also uses this browser through Playwright.
-The person signs in to each service themselves in this browser, and OfficeAssistant never sees a password.
-
-The web interface is also published at `http://localhost:7878`, so it can be opened in the person's own browser if xpra is not available.
+When the AI's browsers are added, the person signs in to each service themselves in the sign in browser, and OfficeAssistant never sees a password.
 
 ## The buttons
 
@@ -178,5 +180,6 @@ People get their Maven repository in the user folder, so components are download
 
 ## Status
 
-The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and Chromium on xpra.
-Next is wiring OfficeBuild's MCP to the AI interface, then the first `OfficeAI_Claude` image.
+The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and a short testing window on xpra.
+OfficeAssistant opens in the person's own browser.
+Next is the AI's sign in and testing browsers, wired to OfficeBuild's MCP, then the first `OfficeAI_Claude` image.

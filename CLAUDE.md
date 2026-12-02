@@ -40,8 +40,8 @@ The `officeassistant` container holds this application, OfficeBuild's MCP server
 Only two ports are published, both on `127.0.0.1`: 7878 for the web interface and 14500 for xpra.
 The `officeassistant-ai` container is reached only through the Docker network.
 
-Chromium opens `http://127.0.0.1:7878` inside the container.
-The xpra server shows it to the person, and OfficeBootstrap starts the xpra client on the host.
+OfficeAssistant opens in the person's own browser at `http://localhost:7878`.
+Chromium and xpra are for the AI's browsers. For now a short testing window confirms the display works, and OfficeBootstrap starts the xpra client on the host.
 
 ## What it is made of
 
@@ -93,7 +93,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 ## Status
 
 First version: a welcome page, showing OfficeAssistant is running and whether its settings and work folders can be written to, from `GET /api/status`.
-The image starts the server, then Chromium on the xpra display, so the browser window appears on the person's screen.
+The image starts the server, then a short testing window on the xpra display, while OfficeAssistant opens in the person's own browser.
 OfficeBuild's MCP server and command line tools are contained in the image.
 OfficeAssistant itself has no MCP server.
 OfficeBootstrap drives the containers from its published configuration.
