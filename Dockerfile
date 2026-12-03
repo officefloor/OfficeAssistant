@@ -69,10 +69,11 @@ RUN chmod 755 /usr/local/bin/officeassistant-start /usr/local/bin/officeassistan
 USER assistant
 WORKDIR /home/assistant
 
-# 7878 is the web interface. 14500 is xpra, which shows the testing window and
-# later the AI's browsers. OfficeBootstrap publishes both on the computer's own
-# 127.0.0.1 only. See README.md.
-EXPOSE 7878 14500
+# 7878 is the web interface. 14500 is xpra, which shows the testing window.
+# OfficeBootstrap publishes both on the computer's own 127.0.0.1 only. 7879 is
+# OfficeBuild's MCP server, reached by the AI container over the Docker network
+# and never published. See README.md.
+EXPOSE 7878 7879 14500
 
 # The server starts first. Then a short testing window confirms xpra works when
 # the person's xpra client connects. OfficeAssistant opens in the person's own

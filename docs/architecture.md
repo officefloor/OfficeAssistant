@@ -39,18 +39,21 @@ OfficeAssistant runs as two Docker containers on the person's computer.
 |  |  React web interface      |<--+  Agent SDK and model    |  |
 |  |  OfficeBuild MCP, tools   |   |  Agent interface        |  |
 |  |  Build tools              |   |                         |  |
-|  |  AWS Emulator             |   |                         |  |
-|  |  Chromium and xpra server |   |                         |  |
+|  |  AWS Emulator             |   |  Chromium and xpra      |  |
+|  |  Chromium and xpra server |   |  for the AI's browser   |  |
 |  +---------------------------+   +-------------------------+  |
-|          |            |                                        |
-|  127.0.0.1:7878   127.0.0.1:14500                             |
-+----------+------------+----------------------------------------+
-           |            |
-      web interface   xpra client on the host shows Chromium
+|          |            |                    |                  |
+|  127.0.0.1:7878   127.0.0.1:14500   127.0.0.1:14501          |
++----------+------------+--------------------+-----------------+
+           |            |                    |
+      web interface   xpra client      xpra client
+                      shows the         shows the AI's
+                      testing window    browser
 ```
 
-Only two ports are published, and only on the computer's own `127.0.0.1`.
-The AI container is reached only through the Docker network, by its name `officeassistant-ai`.
+Only three ports are published, and only on the computer's own `127.0.0.1`.
+The AI's agent interface is reached only through the Docker network, by its name `officeassistant-ai`.
+Its browser display is published on `127.0.0.1:14501`, and is not the agent interface.
 
 The `officeassistant` container holds:
 
@@ -58,26 +61,30 @@ The `officeassistant` container holds:
 * The React front end, with TanStack Router and TanStack Query, built by Vite.
 * OfficeBuild's MCP server and command line tools. These build, try and deploy the applications.
 * Java, Maven, Node, AWS Emulator and the AWS command line, which OfficeBuild's tools use.
-* Chromium and xpra, for the AI's browsers. For now a short testing window confirms the display works.
+* Chromium and xpra, for a short testing window that confirms the display works.
 
-The `officeassistant-ai` container holds one AI provider's agent.
+The `officeassistant-ai` container holds one AI provider's agent, and its own Chromium and xpra server for its browser.
 It implements the agent interface in [ai-interface.md](ai-interface.md).
 Each provider has its own image and its own repository, so each keeps up with its own SDK without changing OfficeAssistant.
+The AI's browser is where the person signs in to the provider and to services the applications need.
+Its profile is in the AI's own home folder, so sign ins survive a new image.
 
-OfficeBuild provides the MCP server. It is contained in OfficeAssistant's image, and the AI container reaches it over the Docker network.
+OfficeBuild provides the MCP server. It is contained in OfficeAssistant's image, listening on port 7879 on the Docker network only, and the AI container reaches it over that network.
 The AI container asks OfficeBuild's tools to build, test and try the person's applications.
 OfficeBuild also provides the command line tools that build OfficeFloor, OfficeCloud and the other components locally, so the same tools serve developers outside OfficeAssistant.
 OfficeAssistant itself has no MCP server. It provides the web interface where the person types or speaks, and shows the AI's feedback and the running application.
 
 ## What is kept, and where
 
-Both containers mount the same two folders from the person's home:
+The containers mount these folders from the person's home:
 
 | Folder on the computer | In the containers | Holds |
 | --- | --- | --- |
-| `~/.officefloor/user` | `/home/assistant` | Settings, sign ins, the browser profile and the AI's own state |
-| `~/.officefloor/dev` | `/work` | One folder for each application the person is building |
+| `~/.officefloor/user` | `/home/assistant` in `officeassistant` | OfficeAssistant's settings, sign ins and browser profile |
+| `~/.officefloor/ai/<provider>/home` | `/home/assistant` in `officeassistant-ai` | The AI's sign in, settings and browser profile |
+| `~/.officefloor/dev` | `/work` in both containers | One folder for each application the person is building |
 
+The AI's home is separate, so its sign in and settings do not mix with OfficeAssistant's.
 Most small businesses have one application, so OfficeAssistant uses it without asking.
 The person chooses an application only when there is more than one.
 
@@ -94,8 +101,10 @@ Nothing else of the person's computer is mounted.
 5. It creates `~/.officefloor/user` and `~/.officefloor/dev` if they are missing.
 6. It starts the `officeassistant` container, and the `officeassistant-ai` container for the chosen AI.
    The images come from the local cache when they are there. Otherwise they are pulled.
-7. It starts the xpra client, which shows a short testing window on the person's screen.
-   The setup page then opens OfficeAssistant in the person's own browser.
+7. It starts the xpra clients, which show a short testing window and the AI's browser on the person's screen.
+   The setup page is shown for at least 3 seconds from when it opens, then opens OfficeAssistant in the person's own browser.
+   If the setup takes longer, OfficeAssistant opens as soon as it is ready.
+   The 3 seconds let the person see the setup, and still press Set up again.
 8. OfficeAssistant greets the person and starts the AI session.
 
 OfficeBootstrap never contains an AI, a build tool or a business rule.
@@ -106,15 +115,33 @@ Those live in the images, which update without a new download.
 OfficeAssistant's web interface opens in the person's own browser at `http://localhost:7878`.
 The host browser gives the person voice, sound and their usual accessibility settings.
 
-Chromium and the xpra server are in the `officeassistant` container for the AI's browsers.
-For now a short testing window opens when the xpra client connects, stays for 5 seconds, and closes.
-It confirms the xpra path works before the AI's sign in and testing browsers are added.
+Chromium and xpra are in both images.
+OfficeAssistant's container shows a short testing window, which confirms the xpra path works.
+The AI's container shows its own browser, where the person signs in to Claude and later to services the application needs.
+Its profile is in the AI's home folder, so sign ins survive a new image.
 
-The xpra server listens on port 14500.
-OfficeBootstrap runs `xpra attach tcp://127.0.0.1:14500`, which shows the testing window on the host's display.
+OfficeAssistant's xpra server listens on port 14500.
+The AI's xpra server listens on port 14500 inside its container, published as `127.0.0.1:14501`.
+OfficeBootstrap runs an `xpra attach` for each, which shows the testing window and the AI's browser on the host's display.
 
-The browser profile is in the user folder, so sign ins survive a new image.
-When the AI's browsers are added, the person signs in to each service themselves in the sign in browser, and OfficeAssistant never sees a password.
+The person signs in to each service themselves in the AI's browser, and the AI never sees a password.
+
+## The interface
+
+The web interface in the person's browser is where the person works.
+Simple messages and progress indicators are key parts of its design, not decoration.
+A person who is not technical must always know what is happening, whether it is working, and whether it waits for them.
+So every action and every wait follows these rules:
+
+* A plain message says what is happening now, in words the person knows.
+* A progress bar is always shown while something runs. It fills when the time is known, and keeps moving when it is not.
+* After ten seconds on one step, the interface says how long it has been working.
+* A question pauses the progress and says it waits for the person's answer.
+* The steps already taken are listed, newest last.
+* When something ends, the interface says what happened, and what to do next.
+
+This covers waits on the AI, and every long button step, such as Prepare release and Push live.
+OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
 ## The buttons
 
@@ -141,8 +168,19 @@ That lets each provider:
 * Be replaced without changing OfficeAssistant.
 * Be added by other vendors, by implementing the same interface.
 
-An image receives OfficeBuild's MCP server address, the work folder and the user folder.
+An image receives OfficeBuild's MCP server address, the work folder and its own home folder.
+It has its own Chromium and xpra server for its browser, so the person signs in to the provider and to services the applications need.
 It starts a session, sends prompts, receives the agent's output, and asks the person questions through the interface.
+
+OfficeAssistant shows the AI's name and picture, and whether it is signed in.
+The model is kept out of the way, because it is not what the person cares about most.
+When signed in, the AI's picture appears in the top bar. Clicking it shows the model and how the provider is paid for, and lets the person choose another model when the provider offers more than one.
+The AI container keeps the chosen model in its own home folder.
+While it is not signed in, the page shows one Sign in button.
+The button asks the AI container to start the sign in.
+The AI container opens its login browser: the provider's page, or its own API key page.
+No AI window opens before the button is pressed.
+OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.
 
 The person chooses the AI in OfficeAssistant, not in OfficeBootstrap.
 The choice is kept in the user folder, and OfficeBootstrap starts the matching image from its configuration.
@@ -163,6 +201,7 @@ Often non technical. So:
 
 * Every step is plain and fixed, never a sequence the AI decides.
 * Messages are plain words, saying what happened and what to do next.
+* Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the interface, not decoration.
 * Nothing costs money without the person approving it first, and nothing surprises them with a bill.
 * The person signs in to each service themselves, agrees to terms themselves, and types passwords themselves, on a page the AI never sees.
 
@@ -181,5 +220,11 @@ People get their Maven repository in the user folder, so components are download
 ## Status
 
 The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and a short testing window on xpra.
+OfficeBuild's MCP server listens on 7879 on the Docker network, where the AI container reaches it.
+The welcome page shows the AI's name and picture and sign in state, with a Sign in button while not signed in.
+The button asks the AI container to show its own sign in window.
+When signed in, the AI's picture sits in the top bar. Clicking it shows the model and lets the person change it.
+The welcome page also shows its check with a plain message and a progress bar.
 OfficeAssistant opens in the person's own browser.
-Next is the AI's sign in and testing browsers, wired to OfficeBuild's MCP, then the first `OfficeAI_Claude` image.
+`OfficeAI_Claude` is the first AI image. It implements the agent interface, with its own browser and home folder, and reaches OfficeBuild's MCP tools.
+Next is OfficeAssistant's sessions wired to the AI interface.

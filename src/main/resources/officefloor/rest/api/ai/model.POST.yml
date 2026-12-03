@@ -1,0 +1,3 @@
+setModel:
+  class: net.officefloor.assistant.AiModelLogic
+  method: setModel

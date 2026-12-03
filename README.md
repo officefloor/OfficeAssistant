@@ -40,14 +40,17 @@ docker run --detach --name officeassistant \
 xpra attach tcp://127.0.0.1:14500
 ```
 
-OfficeAssistant opens in your own browser at http://localhost:7878. The xpra window shows a short testing window, which confirms the display works before the AI's browsers are added. The xpra client comes from [xpra.org](https://xpra.org).
+OfficeAssistant opens in your own browser at http://localhost:7878. The xpra window shows a short testing window, which confirms the display works. The xpra client comes from [xpra.org](https://xpra.org).
 
 | Part | Why |
 | --- | --- |
 | `127.0.0.1:7878` | OfficeAssistant's web interface. Only your own computer can reach it |
-| `127.0.0.1:14500` | The xpra connection for the testing window and, later, the AI's browsers. Only your own computer can reach it |
+| `127.0.0.1:14500` | The xpra connection for the testing window. Only your own computer can reach it |
+| `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |
+
+Inside the container, OfficeBuild's MCP server listens on 7879. It is on the Docker network only, never published, and the AI container reaches it there.
 
 Your settings and work stay in the folders, so replacing the container with a newer image keeps them.
 To update: `docker pull ghcr.io/officefloor/officeassistant:latest`, then remove the container and run the command again.
@@ -65,11 +68,18 @@ Each provider has its own image:
 | Antigravity, from Google | `OfficeAI_Antigravity` | `ghcr.io/officefloor/officeai-antigravity` |
 | Copilot, from GitHub | `OfficeAI_Copilot` | `ghcr.io/officefloor/officeai-copilot` |
 
-OfficeBootstrap starts the chosen provider's image and gives it the same two folders.
+OfficeBootstrap starts the chosen provider's image. It gives the AI the applications folder and the AI's own home folder, `~/.officefloor/ai/<provider>/home`.
 The AI implements one interface, described in [docs/ai-interface.md](docs/ai-interface.md), so a new provider can be added without changing OfficeAssistant.
 It builds through OfficeBuild's MCP server, which is contained in OfficeAssistant's image.
 
-The AI images come next. Until then OfficeBootstrap starts only OfficeAssistant.
+The AI has its own Chromium and xpra display, so the person signs in to the provider and to services the applications need in the AI's browser. Its profile is in the AI's home folder, so sign ins survive a new image.
+The AI's browser shows at `127.0.0.1:14501`, through xpra.
+
+OfficeAssistant shows the AI's name and picture and whether it is signed in. While it is not signed in, the page shows one Sign in button. The button starts the sign in in the AI's own browser. No AI window opens before the button is pressed. OfficeAssistant never handles the sign in page or the credentials.
+The model stays out of the way. When signed in, the AI's picture sits in the top bar. Clicking it shows the model, and lets the person change it when the provider offers more than one.
+
+`OfficeAI_Claude` is the first image. It signs in with an Anthropic API key in production. Development uses Claude account sign in, which Anthropic allows only in products it has approved. OfficeAssistant is free to use and names Anthropic.
+The local OfficeBootstrap configuration starts the AI. The published configuration adds it when the image is published.
 
 ## What is in this repository
 
@@ -79,9 +89,9 @@ The AI images come next. Until then OfficeBootstrap starts only OfficeAssistant.
 | `src/main/resources/officefloor/rest` | Its API, one YAML file for each endpoint, such as `api/status.GET.yml` |
 | `web` | The front end: React with TanStack Router and TanStack Query, built by Vite |
 | `Dockerfile` | The image, with Chromium and xpra in it |
-| `docker/officeassistant-start` | Starts the server, then Chromium on the xpra display |
+| `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the testing window |
 | `docker/officeassistant-browser` | Starts Chromium at OfficeAssistant's page |
-| `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over standard input and output, for development |
+| `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |
 | `docs/architecture.md` | The architecture of OfficeAssistant and the system around it |
 | `docs/ai-interface.md` | The interface every AI image implements |
 | `.github/workflows/image.yml` | Builds, tests and publishes the image |

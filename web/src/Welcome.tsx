@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query';
-import { fetchStatus, type Folder } from './api';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { fetchAiStatus, fetchStatus, showAiSignIn, type Folder } from './api';
 
 function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
   return (
@@ -10,6 +10,68 @@ function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
         <span className="detail">{folder.path}</span>
       </span>
     </li>
+  );
+}
+
+function AiCard() {
+  const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
+  const signIn = useMutation({ mutationFn: showAiSignIn });
+
+  return (
+    <section className="card" aria-live="polite">
+      <h2>Your AI</h2>
+      {ai.isPending && (
+        <div className="checking">
+          <p>Checking your AI…</p>
+          <div className="progress-track" role="progressbar" aria-label="Checking your AI">
+            <div className="progress-fill" />
+          </div>
+        </div>
+      )}
+      {ai.isError && <p className="problem">Your AI is not answering. Start OfficeAssistant again.</p>}
+      {ai.isSuccess && !ai.data.available && (
+        <p className="problem">{ai.data.message ?? 'Your AI is not answering. Start OfficeAssistant again.'}</p>
+      )}
+      {ai.isSuccess && ai.data.available && (
+        <>
+          <div className="ai-identity">
+            {ai.data.image ? (
+              <img className="ai-avatar" src={ai.data.image} alt="" />
+            ) : (
+              <span className="ai-avatar agent-avatar-fallback" aria-hidden="true">
+                {(ai.data.name ?? 'A').slice(0, 1)}
+              </span>
+            )}
+            <p className="ai-name">{ai.data.name ?? 'Your AI'}</p>
+          </div>
+          <p className={ai.data.ready ? 'ai-state ok' : 'ai-state problem'}>
+            <span className="mark" aria-hidden="true">{ai.data.ready ? '✓' : '!'}</span>
+            <span>{ai.data.ready ? 'Signed in' : 'Requires sign in'}</span>
+          </p>
+          {!ai.data.ready && (
+            <div className="sign-in">
+              <button type="button" onClick={() => signIn.mutate()} disabled={signIn.isPending}>
+                {signIn.isPending ? 'Opening the AI window…' : 'Sign in'}
+              </button>
+              {signIn.isSuccess && (
+                <p className="detail">
+                  The AI window is opening. Sign in there. This page updates when you are signed in.
+                </p>
+              )}
+              {signIn.isError && <p className="problem">The AI window could not be opened. Try again.</p>}
+              <p className="detail">
+                {ai.data.authMode === 'account'
+                  ? 'Sign in with your Claude account.'
+                  : ai.data.authMode === 'api_key'
+                    ? 'Add an Anthropic API key.'
+                    : ''}
+              </p>
+              <p className="detail">Nothing can be built until you are signed in.</p>
+            </div>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -24,9 +86,18 @@ export function Welcome() {
         It will build, try and look after your website and applications with you.
       </p>
 
+      <AiCard />
+
       <section className="card" aria-live="polite">
-        <h2>Ready to start</h2>
-        {status.isPending && <p>Checking OfficeAssistant…</p>}
+        <h2>OfficeAssistant is running</h2>
+        {status.isPending && (
+          <div className="checking">
+            <p>Checking OfficeAssistant…</p>
+            <div className="progress-track" role="progressbar" aria-label="Checking OfficeAssistant">
+              <div className="progress-fill" />
+            </div>
+          </div>
+        )}
         {status.isError && <p className="problem">OfficeAssistant is not answering. Try closing and opening it again.</p>}
         {status.isSuccess && (
           <ul className="checks">

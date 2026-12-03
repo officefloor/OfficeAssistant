@@ -1,21 +1,32 @@
 #!/bin/sh
-# Starts OfficeAssistant's server, then the testing window on the xpra display.
+# Starts OfficeAssistant's server, OfficeBuild's MCP server for the AI, then the
+# testing window on the xpra display.
 #
 # The xpra server listens on 14500, which OfficeBootstrap publishes on the
 # computer's own 127.0.0.1 only. The xpra client on the computer attaches to it.
 # OfficeAssistant itself opens in the person's own browser.
 #
-# The testing window shows xpra is working, then closes. It is replaced by the
-# AI's browsers.
+# OfficeBuild's MCP server listens on 7879, on the Docker network only. The AI
+# container reaches it at http://officeassistant:7879/mcp. OfficeAssistant has
+# no MCP server of its own. OfficeBuild provides this one.
+#
+# The testing window shows xpra is working, then closes. The AI's own image
+# shows the AI's browsers.
 
 set -eu
 
 STATUS="http://127.0.0.1:7878/api/status"
+APPLICATION="${OFFICEASSISTANT_APPLICATION:-default}"
 
 # The server first
 java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Dhttp.port=7878 \
 	-jar /opt/officeassistant/officeassistant.jar &
 server=$!
+
+# OfficeBuild's MCP server, in the first application's folder, for the AI
+mkdir -p "/work/$APPLICATION"
+/usr/local/bin/officebuild-mcp --http 7879 "/work/$APPLICATION" &
+mcp=$!
 
 # Then the testing window, once the server answers and the xpra client connects
 (
@@ -32,7 +43,7 @@ server=$!
 display=$!
 
 stop() {
-	kill "$display" "$server" 2> /dev/null || true
+	kill "$display" "$mcp" "$server" 2> /dev/null || true
 }
 trap stop TERM INT
 

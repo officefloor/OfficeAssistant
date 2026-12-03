@@ -1,6 +1,7 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
+import net.officefloor.server.http.HttpMethod;
 import net.officefloor.server.http.mock.MockHttpResponse;
 import net.officefloor.server.http.mock.MockHttpServer;
 import net.officefloor.woof.mock.MockWoofServerExtension;
@@ -37,6 +39,31 @@ public class OfficeAssistantTest {
 		assertEquals(System.getProperty("java.version"), status.get("java").asString());
 		assertEquals(System.getProperty("user.home"), status.get("home").get("path").asString());
 		assertEquals(StatusLogic.getWorkFolder().toString(), status.get("work").get("path").asString());
+	}
+
+	@Test
+	public void aiStatusWhenTheAiIsNotRunning() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/ai/status"));
+		String entity = response.getEntity(null);
+		assertEquals(200, response.getStatus().getStatusCode(), "Should answer: " + entity);
+		JsonNode ai = mapper.readTree(entity);
+		assertFalse(ai.get("available").asBoolean(), "AI is not running: " + entity);
+		assertTrue(ai.get("message").asString() != null, "Should say the AI is not answering: " + entity);
+	}
+
+	@Test
+	public void signInWhenTheAiIsNotRunning() throws Exception {
+		MockHttpResponse response = this.server.send(
+				MockHttpServer.mockRequest("/api/ai/signin").method(HttpMethod.POST));
+		assertEquals(503, response.getStatus().getStatusCode(), "Should say the AI is not answering");
+	}
+
+	@Test
+	public void setModelWhenTheAiIsNotRunning() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/ai/model")
+				.method(HttpMethod.POST).header("content-type", "application/json")
+				.entity("{\"model\":\"claude-sonnet-5-5\"}"));
+		assertEquals(503, response.getStatus().getStatusCode(), "Should say the AI is not answering");
 	}
 
 	@Test

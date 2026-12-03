@@ -31,17 +31,20 @@ OfficeBootstrap never contains an AI, a build tool or a business rule. It follow
 
 ## The two containers
 
-Both containers mount the same two folders from the person's computer:
+The containers mount these folders from the person's computer:
 
-* `~/.officefloor/user`, at `/home/assistant`, for settings, sign ins and the browser profile.
-* `~/.officefloor/dev`, at `/work`, holding one folder for each application.
+* `~/.officefloor/user`, at `/home/assistant` in `officeassistant`, for OfficeAssistant's settings, sign ins and browser profile.
+* `~/.officefloor/ai/<provider>/home`, at `/home/assistant` in `officeassistant-ai`, for the AI's sign in, settings and browser profile.
+* `~/.officefloor/dev`, at `/work` in both containers, holding one folder for each application.
 
 The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
-Only two ports are published, both on `127.0.0.1`: 7878 for the web interface and 14500 for xpra.
-The `officeassistant-ai` container is reached only through the Docker network.
+OfficeBuild's MCP server also listens on 7879, on the Docker network only, for the AI container.
+Only three ports are published, all on `127.0.0.1`: 7878 for the web interface, 14500 for the testing window and 14501 for the AI's browser.
+The `officeassistant-ai` container holds the chosen AI provider, with its own Chromium and xpra server.
 
 OfficeAssistant opens in the person's own browser at `http://localhost:7878`.
-Chromium and xpra are for the AI's browsers. For now a short testing window confirms the display works, and OfficeBootstrap starts the xpra client on the host.
+A short testing window confirms the display works, and OfficeBootstrap starts its xpra client on the host.
+The AI's own browser is where the person signs in to Claude and to services the applications need. OfficeBootstrap starts its xpra client too.
 
 ## What it is made of
 
@@ -70,6 +73,7 @@ Often non technical. So:
 
 * Every step is plain and fixed, never a sequence the AI decides.
 * Messages are plain words, saying what happened and what to do next.
+* Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the interface, not decoration.
 * Nothing costs money without the person approving it first, and nothing surprises them with a bill.
 * The person signs in to each service themselves, agrees to terms themselves, and types passwords themselves, on a page the AI never sees.
 
@@ -93,10 +97,15 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 ## Status
 
 First version: a welcome page, showing OfficeAssistant is running and whether its settings and work folders can be written to, from `GET /api/status`.
+The welcome page shows the AI's name and picture and sign in state, from `GET /api/ai/status`, with a Sign in button while not signed in.
+When signed in, the AI's picture is in the top bar. Clicking it shows the model and allows changing it, through `POST /api/ai/model`.
+The button calls `POST /api/ai/signin`, which asks the AI container to start the sign in in its own browser. No AI window opens before that. OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.
+The welcome page shows its check with a plain message and a progress bar, so the person knows it is working.
 The image starts the server, then a short testing window on the xpra display, while OfficeAssistant opens in the person's own browser.
-OfficeBuild's MCP server and command line tools are contained in the image.
+OfficeBuild's MCP server and command line tools are contained in the image. The MCP server listens on 7879 on the Docker network for the AI container.
 OfficeAssistant itself has no MCP server.
-OfficeBootstrap drives the containers from its published configuration.
-Next: wiring OfficeBuild's MCP server to the AI interface, then `OfficeAI_Claude`, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
+`OfficeAI_Claude` implements the AI interface, with its own browser and home folder, and reaches OfficeBuild's MCP tools.
+OfficeBootstrap drives the containers from its configuration. The local configuration starts the AI. The published configuration adds it when the image is published.
+Next: OfficeAssistant's sessions wired to the AI interface, then `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.

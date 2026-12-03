@@ -1,0 +1,3 @@
+getAiStatus:
+  class: net.officefloor.assistant.AiStatusLogic
+  method: getAiStatus

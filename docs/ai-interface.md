@@ -6,6 +6,7 @@ The interface is versioned. This document describes version 1.
 The interface is HTTP with JSON.
 The AI container listens on port 8080 on the Docker network, at `http://officeassistant-ai:8080`.
 Only OfficeAssistant reaches it. The port is never published on the person's computer.
+The AI's own browser is shown through xpra on `127.0.0.1:14501`. That is separate from this interface.
 
 ## What the container receives
 
@@ -13,41 +14,103 @@ Only OfficeAssistant reaches it. The port is never published on the person's com
 | --- | --- |
 | `OFFICEBUILD_MCP_URL` | Address of OfficeBuild's MCP server, which OfficeAssistant contains in its image, such as `http://officeassistant:7879/mcp` |
 | `OFFICEASSISTANT_WORK` | The work folder, `/work`, holding one folder for each application |
-| `HOME` | The user folder, `/home/assistant`, where the AI keeps its sign in and settings |
+| `HOME` | The AI's own home folder, `/home/assistant`, where it keeps its sign in, settings and browser profile |
 | `OFFICEASSISTANT_AI_NAME` | The provider name shown to the person, such as `Claude` |
 
-The image keeps its own sign in state in `HOME`.
+The AI's home is mounted from `~/.officefloor/ai/<provider>/home` on the computer.
+It is separate from OfficeAssistant's user folder, so the AI's sign in and settings do not mix with the person's.
+The image keeps its own sign in state in `HOME`, including the browser profile, so sign ins survive a new image.
 OfficeAssistant never receives a token or a password for the AI provider.
 
 ## Endpoints
 
 ### `GET /api/status`
 
-Answers whether the agent is ready.
+Answers whether the agent is ready, and which AI the person is using.
 
 ```json
 {
   "interface": "1",
   "provider": "claude",
   "name": "Claude",
+  "image": "data:image/svg+xml;base64,...",
+  "model": "claude-opus-5-5",
+  "modelName": "Claude Opus 5.5",
+  "models": [
+    { "id": "claude-opus-5-5", "name": "Claude Opus 5.5" },
+    { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5" },
+    { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5" }
+  ],
+  "authMode": "api_key",
   "ready": true
 }
 ```
 
-A container that is not signed in answers `ready: false`, and gives a sign in address.
+`name` is the friendly name the person sees, such as `Claude`.
+`image` is the AI's picture, as a data URI or an address. OfficeAssistant shows it beside the name.
+`model` and `modelName` name the model in use.
+`models` lists the models the person may choose.
+`authMode` is `api_key` or `account`, so the person knows how the provider is paid for.
+All of these except `interface`, `provider`, `name` and `ready` are optional, for a provider that has no such detail.
+
+A container that is not signed in answers `ready: false`.
 
 ```json
 {
   "interface": "1",
   "provider": "claude",
   "name": "Claude",
-  "ready": false,
-  "signIn": "http://officeassistant-ai:8080/signin"
+  "image": "data:image/svg+xml;base64,...",
+  "model": "claude-opus-5-5",
+  "modelName": "Claude Opus 5.5",
+  "models": [
+    { "id": "claude-opus-5-5", "name": "Claude Opus 5.5" },
+    { "id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5" },
+    { "id": "claude-haiku-5-5", "name": "Claude Haiku 5.5" }
+  ],
+  "authMode": "api_key",
+  "ready": false
 }
 ```
 
-OfficeAssistant opens the sign in address in its own browser.
-The provider's page, and the provider's terms, are between the person and the provider.
+OfficeAssistant shows the AI's name and picture, and whether it is signed in. While not ready it shows a sign in button.
+The model stays out of the way. When signed in, the person clicks the AI's picture in the top bar to see the model and how the provider is paid for.
+If `models` lists more than one model, the same menu lets the person choose another model.
+OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.
+The AI container manages its own sign in, and keeps the chosen model in its own home folder.
+
+### `POST /api/signin`
+
+Tells the AI container to start the sign in.
+The AI container opens its login page in its own browser, on the AI's xpra display: the provider's page for an account, or its own API key page.
+No AI window opens before this is called.
+The person signs in there.
+
+Request: no body.
+
+Answer `202` with no body.
+
+OfficeAssistant calls this when the person presses the sign in button.
+Once signed in, `GET /api/status` answers `ready: true`.
+
+### `POST /api/model`
+
+Changes the model the AI uses, when the person chooses another model in the AI's menu.
+
+Request:
+
+```json
+{
+  "model": "claude-sonnet-5-5"
+}
+```
+
+Answer `202` with no body.
+An unknown model answers `400` with a plain message.
+
+The model applies to new and running sessions.
+The AI container keeps the choice in its own home folder, so it survives a new image.
+OfficeAssistant shows no models on its main page. It shows the choice only in the menu behind the AI's picture.
 
 ### `POST /api/sessions`
 
