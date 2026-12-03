@@ -67,6 +67,28 @@ public class OfficeAssistantTest {
 	}
 
 	@Test
+	public void createAiSessionWhenTheAiIsNotRunning() throws Exception {
+		MockHttpResponse response = this.server.send(
+				MockHttpServer.mockRequest("/api/ai/sessions").method(HttpMethod.POST));
+		assertEquals(503, response.getStatus().getStatusCode(), "Should say the AI is not answering");
+	}
+
+	@Test
+	public void eventsForAnUnknownAiSession() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest(
+				"/api/ai/events?session=00000000000000000000000000000000&after=0"));
+		assertEquals(404, response.getStatus().getStatusCode(), "Should say there is no such session");
+	}
+
+	@Test
+	public void messageForAnUnknownAiSession() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/ai/messages")
+				.method(HttpMethod.POST).header("content-type", "application/json")
+				.entity("{\"session\":\"00000000000000000000000000000000\",\"text\":\"hello\"}"));
+		assertEquals(404, response.getStatus().getStatusCode(), "Should say there is no such session");
+	}
+
+	@Test
 	public void welcomePage() throws Exception {
 		assumeTrue(OfficeAssistantTest.class.getResource("/PUBLIC/index.html") != null,
 				"Front end not built, as built with -Dweb.skip");

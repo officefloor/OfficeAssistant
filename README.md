@@ -16,7 +16,8 @@ The AI runs in a container of its own, beside OfficeAssistant. You choose the AI
 OfficeAssistant provides the web interface, where you type or speak and see the AI's feedback.
 OfficeBuild provides the MCP server and command line tools the AI uses to build. OfficeBuild is contained in OfficeAssistant's image, and OfficeAssistant has no MCP server of its own.
 
-Not ready yet: this first version shows a welcome page, checks it can keep your settings and work, runs its browser on your screen, and contains OfficeBuild's MCP server and command line tools.
+Not ready yet: this first version shows your AI, lets you type a prompt and read its answers, checks it can keep your settings and work, runs its browser on your screen, and contains OfficeBuild's MCP server and command line tools.
+When your AI is signed in, the prompt and answer areas sit side by side. The checks are in the settings menu in the top bar.
 
 ## Getting started
 
@@ -65,6 +66,7 @@ Each provider has its own image:
 | Provider | Repository | Image |
 | --- | --- | --- |
 | Claude, from Anthropic | `OfficeAI_Claude` | `ghcr.io/officefloor/officeai-claude` |
+| Gemini, from Google | `OfficeAI_Gemini` | `ghcr.io/officefloor/officeai-gemini` |
 | Antigravity, from Google | `OfficeAI_Antigravity` | `ghcr.io/officefloor/officeai-antigravity` |
 | Copilot, from GitHub | `OfficeAI_Copilot` | `ghcr.io/officefloor/officeai-copilot` |
 
@@ -79,7 +81,9 @@ OfficeAssistant shows the AI's name and picture and whether it is signed in. Whi
 The model stays out of the way. When signed in, the AI's picture sits in the top bar. Clicking it shows the model, and lets the person change it when the provider offers more than one.
 
 `OfficeAI_Claude` is the first image. It signs in with an Anthropic API key in production. Development uses Claude account sign in, which Anthropic allows only in products it has approved. OfficeAssistant is free to use and names Anthropic.
-The local OfficeBootstrap configuration starts the AI. The published configuration adds it when the image is published.
+`OfficeAI_Gemini` is the free tier option. It signs in with a Google AI Studio API key. The free tier is enough to try OfficeAssistant, and Google may use free tier content to improve its products.
+OfficeBootstrap asks which AI to use the first time, remembers it, and starts only that image on later starts. Set up again asks all the choices again, so the person can switch.
+The local OfficeBootstrap configuration starts both images. The published configuration adds them when the images are published.
 
 ## What is in this repository
 

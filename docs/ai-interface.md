@@ -33,6 +33,7 @@ Answers whether the agent is ready, and which AI the person is using.
   "interface": "1",
   "provider": "claude",
   "name": "Claude",
+  "signInHint": "Sign in with your Claude account.",
   "image": "data:image/svg+xml;base64,...",
   "model": "claude-opus-5-5",
   "modelName": "Claude Opus 5.5",
@@ -46,7 +47,8 @@ Answers whether the agent is ready, and which AI the person is using.
 }
 ```
 
-`name` is the friendly name the person sees, such as `Claude`.
+`name` is the friendly name the person sees, such as `Claude` or `Gemini`.
+`signInHint` is one plain sentence telling the person how to sign in, such as `Add a Google AI Studio API key.`
 `image` is the AI's picture, as a data URI or an address. OfficeAssistant shows it beside the name.
 `model` and `modelName` name the model in use.
 `models` lists the models the person may choose.
@@ -60,6 +62,7 @@ A container that is not signed in answers `ready: false`.
   "interface": "1",
   "provider": "claude",
   "name": "Claude",
+  "signInHint": "Sign in with your Claude account.",
   "image": "data:image/svg+xml;base64,...",
   "model": "claude-opus-5-5",
   "modelName": "Claude Opus 5.5",

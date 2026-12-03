@@ -1,0 +1,3 @@
+answer:
+  class: net.officefloor.assistant.AiSessionLogic
+  method: answer

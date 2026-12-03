@@ -1,0 +1,3 @@
+createSession:
+  class: net.officefloor.assistant.AiSessionLogic
+  method: createSession

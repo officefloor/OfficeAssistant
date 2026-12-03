@@ -1,17 +1,6 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { fetchAiStatus, fetchStatus, showAiSignIn, type Folder } from './api';
-
-function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
-  return (
-    <li className={folder.writable ? 'ok' : 'problem'}>
-      <span className="mark" aria-hidden="true">{folder.writable ? '✓' : '!'}</span>
-      <span>
-        {folder.writable ? `${name} are kept safely.` : `${name} cannot be kept. They will be lost when OfficeAssistant restarts.`}
-        <span className="detail">{folder.path}</span>
-      </span>
-    </li>
-  );
-}
+import { fetchAiStatus, showAiSignIn } from './api';
+import { Workspace } from './Workspace';
 
 function AiCard() {
   const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
@@ -60,11 +49,12 @@ function AiCard() {
               )}
               {signIn.isError && <p className="problem">The AI window could not be opened. Try again.</p>}
               <p className="detail">
-                {ai.data.authMode === 'account'
-                  ? 'Sign in with your Claude account.'
-                  : ai.data.authMode === 'api_key'
-                    ? 'Add an Anthropic API key.'
-                    : ''}
+                {ai.data.signInHint
+                  ?? (ai.data.authMode === 'account'
+                    ? 'Sign in with your account.'
+                    : ai.data.authMode === 'api_key'
+                      ? 'Add an API key.'
+                      : '')}
               </p>
               <p className="detail">Nothing can be built until you are signed in.</p>
             </div>
@@ -76,43 +66,20 @@ function AiCard() {
 }
 
 export function Welcome() {
-  const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
+  const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
+
+  if (ai.isSuccess && ai.data.available && ai.data.ready) {
+    return <Workspace />;
+  }
 
   return (
-    <>
+    <div className="welcome-panel">
       <h1>Welcome</h1>
       <p className="lead">
         OfficeAssistant is your small business's own IT team for its online presence.
         It will build, try and look after your website and applications with you.
       </p>
-
       <AiCard />
-
-      <section className="card" aria-live="polite">
-        <h2>OfficeAssistant is running</h2>
-        {status.isPending && (
-          <div className="checking">
-            <p>Checking OfficeAssistant…</p>
-            <div className="progress-track" role="progressbar" aria-label="Checking OfficeAssistant">
-              <div className="progress-fill" />
-            </div>
-          </div>
-        )}
-        {status.isError && <p className="problem">OfficeAssistant is not answering. Try closing and opening it again.</p>}
-        {status.isSuccess && (
-          <ul className="checks">
-            <li className="ok">
-              <span className="mark" aria-hidden="true">✓</span>
-              <span>
-                OfficeAssistant is running.
-                <span className="detail">Version {status.data.version}, on Java {status.data.java}</span>
-              </span>
-            </li>
-            <FolderCheck name="Your settings" folder={status.data.home} />
-            <FolderCheck name="Your applications" folder={status.data.work} />
-          </ul>
-        )}
-      </section>
-    </>
+    </div>
   );
 }

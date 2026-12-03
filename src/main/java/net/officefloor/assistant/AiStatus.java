@@ -62,6 +62,11 @@ public class AiStatus {
 	public final String name;
 
 	/**
+	 * Plain words telling the person how to sign in, or <code>null</code>.
+	 */
+	public final String signInHint;
+
+	/**
 	 * Identifier of the model.
 	 */
 	public final String model;
@@ -101,6 +106,7 @@ public class AiStatus {
 	 * @param interfaceVersion Version of the agent interface.
 	 * @param provider         Provider.
 	 * @param name             Provider name.
+	 * @param signInHint       Plain words telling the person how to sign in.
 	 * @param model            Model identifier.
 	 * @param modelName        Plain name of the model.
 	 * @param authMode         How the provider is paid for.
@@ -109,12 +115,14 @@ public class AiStatus {
 	 * @param models           Models the person may choose.
 	 */
 	public AiStatus(boolean available, String message, String interfaceVersion, String provider, String name,
-			String model, String modelName, String authMode, boolean ready, String image, List<AiModel> models) {
+			String signInHint, String model, String modelName, String authMode, boolean ready, String image,
+			List<AiModel> models) {
 		this.available = available;
 		this.message = message;
 		this.interfaceVersion = interfaceVersion;
 		this.provider = provider;
 		this.name = name;
+		this.signInHint = signInHint;
 		this.model = model;
 		this.modelName = modelName;
 		this.authMode = authMode;
@@ -130,6 +138,6 @@ public class AiStatus {
 	 * @return {@link AiStatus}.
 	 */
 	public static AiStatus unavailable(String message) {
-		return new AiStatus(false, message, null, null, null, null, null, null, false, null, List.of());
+		return new AiStatus(false, message, null, null, null, null, null, null, null, false, null, List.of());
 	}
 }

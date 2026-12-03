@@ -1,0 +1,3 @@
+deleteSession:
+  class: net.officefloor.assistant.AiSessionLogic
+  method: deleteSession

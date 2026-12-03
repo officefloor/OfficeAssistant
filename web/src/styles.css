@@ -36,9 +36,13 @@ body {
 }
 
 .page {
-  max-width: 44rem;
+  max-width: 76rem;
   margin: 0 auto;
   padding: 1.5rem 1rem 3rem;
+}
+
+.welcome-panel {
+  max-width: 44rem;
 }
 
 .masthead {
@@ -55,6 +59,12 @@ body {
 
 .masthead-title {
   white-space: nowrap;
+}
+
+.masthead-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .agent {
@@ -110,11 +120,19 @@ body {
 }
 
 .agent-menu-title {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.15rem;
   font-weight: 700;
 }
 
-.agent-menu label {
+.agent-menu-status {
+  margin: 0 0 0.75rem;
+  color: var(--ok);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.agent-menu label,
+.settings-menu label {
   display: block;
   font-weight: 600;
   margin-bottom: 0.35rem;
@@ -125,6 +143,69 @@ body {
   font: inherit;
   padding: 0.45rem;
   margin-bottom: 0.6rem;
+}
+
+.settings {
+  position: relative;
+}
+
+.icon-button {
+  width: 2.35rem;
+  height: 2.35rem;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.hamburger {
+  display: grid;
+  gap: 4px;
+  width: 1.05rem;
+}
+
+.hamburger span {
+  display: block;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+
+.settings-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 0.5rem);
+  z-index: 10;
+  width: 26rem;
+  max-width: calc(100vw - 2rem);
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+}
+
+.settings-menu h2 {
+  margin: 0 0 0.25rem;
+  font-size: 1.1rem;
+}
+
+.settings-menu h3 {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.settings-menu .checks {
+  margin-bottom: 0.75rem;
 }
 
 h1 {
@@ -152,6 +233,90 @@ h1 {
 .card h2 {
   font-size: 1.1rem;
   margin: 0 0 1rem;
+}
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(18rem, 0.9fr) minmax(0, 1.3fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.workspace > .card + .card {
+  margin-top: 0;
+}
+
+.prompt-input {
+  width: 100%;
+  min-height: 10rem;
+  font: inherit;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  color: var(--text);
+  resize: vertical;
+}
+
+.prompt-input:disabled {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+
+.prompt-actions button {
+  font: inherit;
+  padding: 0.6rem 1.1rem;
+  cursor: pointer;
+}
+
+.answers-scroll {
+  max-height: calc(100vh - 16rem);
+  min-height: 24rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.ai-answer {
+  margin: 0 0 1rem;
+  white-space: pre-wrap;
+}
+
+.ai-error {
+  margin: 0 0 1rem;
+  color: var(--problem);
+  white-space: pre-wrap;
+}
+
+.ai-question {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+
+.ai-question p {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+}
+
+.ai-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.ai-options button {
+  font: inherit;
+  padding: 0.45rem 0.9rem;
+  cursor: pointer;
 }
 
 .ai-identity {
@@ -299,5 +464,16 @@ p.problem {
     width: 100%;
     opacity: 0.35;
     animation: none;
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .answers-scroll {
+    max-height: 50vh;
+    min-height: 16rem;
   }
 }

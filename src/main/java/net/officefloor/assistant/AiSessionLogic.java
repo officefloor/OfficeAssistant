@@ -1,0 +1,476 @@
+package net.officefloor.assistant;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URLDecoder;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+
+import net.officefloor.server.http.HttpStatus;
+import net.officefloor.server.http.ServerHttpConnection;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Keeps a session with the AI container, and gives its events to the web
+ * interface.
+ * <p>
+ * The AI container sends server sent events. This class reads them on a thread
+ * of its own and keeps the recent ones, so the browser can ask for them in
+ * plain JSON. The browser therefore needs no event stream of its own.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class AiSessionLogic {
+
+	/**
+	 * Longest to wait for the AI container to answer a request.
+	 */
+	private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+	/**
+	 * Longest prompt accepted.
+	 */
+	private static final int MAX_PROMPT = 64 * 1024;
+
+	/**
+	 * Most events kept for the browser.
+	 */
+	private static final int MAX_EVENTS = 1000;
+
+	/**
+	 * Format of an AI session identifier.
+	 */
+	private static final Pattern SESSION_ID = Pattern.compile("[a-f0-9]{32}");
+
+	/**
+	 * JSON mapper.
+	 */
+	private static final JsonMapper mapper = JsonMapper.builder().build();
+
+	/**
+	 * Sessions by identifier.
+	 */
+	private static final Map<String, AiSession> sessions = new ConcurrentHashMap<>();
+
+	/**
+	 * Answers <code>POST /api/ai/sessions</code>: starts a session with the AI.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void createSession(ServerHttpConnection connection) throws IOException {
+		try {
+			byte[] request = "{\"application\":\"default\"}".getBytes(StandardCharsets.UTF_8);
+			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST", "/api/sessions", request,
+					"application/json", TIMEOUT);
+			if (answer.statusCode() == 201) {
+				JsonNode json = mapper.readTree(answer.body());
+				String id = json.path("id").asString();
+				if ((id == null) || !SESSION_ID.matcher(id).matches()) {
+					unavailable(connection);
+					return;
+				}
+				sessions.computeIfAbsent(id, AiSession::new).start();
+			}
+			write(connection, answer.statusCode(), answer.body());
+		} catch (Exception ex) {
+			unavailable(connection);
+		}
+	}
+
+	/**
+	 * Answers <code>POST /api/ai/messages</code>: sends a prompt to the AI.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void sendMessage(ServerHttpConnection connection) throws IOException {
+		JsonNode body = readBody(connection);
+		String id = text(body, "session");
+		String prompt = text(body, "text");
+		if (session(connection, id) == null) {
+			return;
+		}
+		if ((prompt == null) || (prompt.length() > MAX_PROMPT)) {
+			error(connection, 400, "There is nothing to send.");
+			return;
+		}
+		try {
+			byte[] request = mapper.writeValueAsString(Map.of("text", prompt)).getBytes(StandardCharsets.UTF_8);
+			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST",
+					"/api/sessions/" + id + "/messages", request, "application/json", TIMEOUT);
+			writeStatus(connection, answer.statusCode());
+		} catch (Exception ex) {
+			unavailable(connection);
+		}
+	}
+
+	/**
+	 * Answers <code>GET /api/ai/events</code>: the events since the browser last
+	 * asked.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getEvents(ServerHttpConnection connection) throws IOException {
+		String id = query(connection, "session");
+		AiSession session = session(connection, id);
+		if (session == null) {
+			return;
+		}
+		long after = longValue(query(connection, "after"), 0);
+		writeJson(connection, 200, session.poll(after));
+	}
+
+	/**
+	 * Answers <code>POST /api/ai/answers</code>: answers a question from the AI.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void answer(ServerHttpConnection connection) throws IOException {
+		JsonNode body = readBody(connection);
+		String id = text(body, "session");
+		String question = text(body, "id");
+		String answer = text(body, "answer");
+		if (session(connection, id) == null) {
+			return;
+		}
+		if ((question == null) || (answer == null)) {
+			error(connection, 400, "An answer is needed.");
+			return;
+		}
+		try {
+			byte[] request = mapper.writeValueAsString(Map.of("id", question, "answer", answer))
+					.getBytes(StandardCharsets.UTF_8);
+			HttpResponse<byte[]> response = AiClient.send(AiClient.getAiUrl(), "POST",
+					"/api/sessions/" + id + "/answers", request, "application/json", TIMEOUT);
+			writeStatus(connection, response.statusCode());
+		} catch (Exception ex) {
+			unavailable(connection);
+		}
+	}
+
+	/**
+	 * Answers <code>DELETE /api/ai/sessions</code>: ends the session.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void deleteSession(ServerHttpConnection connection) throws IOException {
+		String id = query(connection, "session");
+		AiSession session = (id != null) ? sessions.remove(id) : null;
+		if (session != null) {
+			session.close();
+		}
+		if ((id != null) && SESSION_ID.matcher(id).matches()) {
+			try {
+				AiClient.send(AiClient.getAiUrl(), "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+			} catch (Exception ex) {
+				// Ending the session locally is enough
+			}
+		}
+		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+	}
+
+	private static AiSession session(ServerHttpConnection connection, String id) throws IOException {
+		if ((id == null) || !SESSION_ID.matcher(id).matches()) {
+			error(connection, 404, "There is no such session.");
+			return null;
+		}
+		AiSession session = sessions.get(id);
+		if (session == null) {
+			error(connection, 404, "There is no such session.");
+		}
+		return session;
+	}
+
+	private static JsonNode readBody(ServerHttpConnection connection) throws IOException {
+		byte[] body = connection.getRequest().getEntity().readAllBytes();
+		if (body.length > MAX_PROMPT) {
+			return null;
+		}
+		try {
+			return mapper.readTree(body);
+		} catch (Exception ex) {
+			return null;
+		}
+	}
+
+	private static String text(JsonNode node, String name) {
+		if (node == null) {
+			return null;
+		}
+		JsonNode value = node.get(name);
+		if ((value == null) || !value.isString()) {
+			return null;
+		}
+		String text = value.stringValue();
+		return ((text == null) || text.isBlank()) ? null : text;
+	}
+
+	private static String query(ServerHttpConnection connection, String name) {
+		String uri = connection.getRequest().getUri();
+		int start = uri.indexOf('?');
+		if (start < 0) {
+			return null;
+		}
+		for (String pair : uri.substring(start + 1).split("&")) {
+			int equals = pair.indexOf('=');
+			String key = (equals < 0) ? pair : pair.substring(0, equals);
+			if (name.equals(key)) {
+				return URLDecoder.decode((equals < 0) ? "" : pair.substring(equals + 1), StandardCharsets.UTF_8);
+			}
+		}
+		return null;
+	}
+
+	private static long longValue(String value, long defaultValue) {
+		try {
+			return (value == null) ? defaultValue : Long.parseLong(value);
+		} catch (NumberFormatException ex) {
+			return defaultValue;
+		}
+	}
+
+	private static void unavailable(ServerHttpConnection connection) throws IOException {
+		error(connection, 503, "Your AI is not answering. It may still be starting.");
+	}
+
+	private static void error(ServerHttpConnection connection, int status, String message) throws IOException {
+		writeJson(connection, status, Map.of("message", message));
+	}
+
+	private static void writeStatus(ServerHttpConnection connection, int status) throws IOException {
+		connection.getResponse().setStatus(HttpStatus.getHttpStatus(status));
+	}
+
+	private static void write(ServerHttpConnection connection, int status, byte[] body) throws IOException {
+		connection.getResponse().setStatus(HttpStatus.getHttpStatus(status));
+		if ((body != null) && (body.length > 0)) {
+			connection.getResponse().setContentType("application/json", StandardCharsets.UTF_8);
+			connection.getResponse().getEntity().write(body);
+		}
+	}
+
+	private static void writeJson(ServerHttpConnection connection, int status, Object value) throws IOException {
+		write(connection, status, mapper.writeValueAsString(value).getBytes(StandardCharsets.UTF_8));
+	}
+
+	/**
+	 * A session with the AI container, reading its events.
+	 */
+	static class AiSession {
+
+		/**
+		 * Identifier of the session.
+		 */
+		private final String id;
+
+		/**
+		 * Address of the AI container.
+		 */
+		private final String aiUrl;
+
+		/**
+		 * Events kept for the browser.
+		 */
+		private final List<AiEvent> events = new ArrayList<>();
+
+		/**
+		 * Identifier of the last event read.
+		 */
+		private volatile long lastId = 0;
+
+		/**
+		 * Whether the session has ended.
+		 */
+		private volatile boolean closed = false;
+
+		/**
+		 * Whether the AI container lost the session.
+		 */
+		private volatile boolean lost = false;
+
+		/**
+		 * Stream reading the AI container's events, or <code>null</code>.
+		 */
+		private volatile InputStream stream = null;
+
+		/**
+		 * Thread reading the events.
+		 */
+		private Thread thread = null;
+
+		AiSession(String id) {
+			this(id, AiClient.getAiUrl());
+		}
+
+		AiSession(String id, String aiUrl) {
+			this.id = id;
+			this.aiUrl = aiUrl;
+		}
+
+		/**
+		 * Starts reading the events.
+		 */
+		synchronized void start() {
+			if (this.thread != null) {
+				return;
+			}
+			this.thread = new Thread(this::consume, "ai-session-" + this.id);
+			this.thread.setDaemon(true);
+			this.thread.start();
+		}
+
+		/**
+		 * Obtains the events after the one the browser has read.
+		 *
+		 * @param after Identifier of the last event the browser read.
+		 * @return {@link AiEvents}.
+		 */
+		synchronized AiEvents poll(long after) {
+			List<AiEvent> found = new ArrayList<>();
+			for (AiEvent event : this.events) {
+				if (event.id > after) {
+					found.add(event);
+				}
+			}
+			return new AiEvents(found, this.lastId, this.closed, this.lost);
+		}
+
+		/**
+		 * Ends reading the events.
+		 */
+		void close() {
+			this.closed = true;
+			InputStream current = this.stream;
+			if (current != null) {
+				try {
+					current.close();
+				} catch (IOException ex) {
+					// Closing
+				}
+			}
+			Thread currentThread = this.thread;
+			if (currentThread != null) {
+				currentThread.interrupt();
+			}
+		}
+
+		private synchronized void add(AiEvent event) {
+			if (event.id <= this.lastId) {
+				return;
+			}
+			this.lastId = event.id;
+			this.events.add(event);
+			if (this.events.size() > MAX_EVENTS) {
+				this.events.remove(0);
+			}
+		}
+
+		private void consume() {
+			while (!this.closed) {
+				try {
+					HttpResponse<InputStream> answer = AiClient.open(this.aiUrl,
+							"/api/sessions/" + this.id + "/events", this.lastId);
+					if (answer.statusCode() != 200) {
+						if (answer.statusCode() == 404) {
+							this.lost = true;
+							return;
+						}
+						pause();
+						continue;
+					}
+					try (InputStream input = answer.body()) {
+						this.stream = input;
+						read(input);
+					} finally {
+						this.stream = null;
+					}
+				} catch (InterruptedException ex) {
+					return;
+				} catch (Exception ex) {
+					if (this.closed) {
+						return;
+					}
+				}
+				if (!this.closed) {
+					try {
+						Thread.sleep(1000);
+					} catch (InterruptedException ex) {
+						return;
+					}
+				}
+			}
+		}
+
+		private static void pause() throws InterruptedException {
+			Thread.sleep(1000);
+		}
+
+		private void read(InputStream input) throws IOException {
+			BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+			long id = -1;
+			String name = null;
+			StringBuilder data = new StringBuilder();
+			String line;
+			while (!this.closed && ((line = reader.readLine()) != null)) {
+				if (line.isEmpty()) {
+					if (name != null) {
+						try {
+							JsonNode json = mapper.readTree(data.toString());
+							if (json != null) {
+								add(new AiEvent((id >= 0) ? id : this.lastId + 1, name, json));
+							}
+						} catch (Exception ex) {
+							// Ignore an event that can not be read
+						}
+					}
+					id = -1;
+					name = null;
+					data.setLength(0);
+					continue;
+				}
+				if (line.startsWith(":")) {
+					continue;
+				}
+				int colon = line.indexOf(':');
+				String field = (colon < 0) ? line : line.substring(0, colon);
+				String value = (colon < 0) ? "" : line.substring(colon + 1);
+				if (value.startsWith(" ")) {
+					value = value.substring(1);
+				}
+				switch (field) {
+				case "id":
+					try {
+						id = Long.parseLong(value);
+					} catch (NumberFormatException ex) {
+						// Keep the previous identifier
+					}
+					break;
+				case "event":
+					name = value;
+					break;
+				case "data":
+					if (data.length() > 0) {
+						data.append('\n');
+					}
+					data.append(value);
+					break;
+				default:
+					break;
+				}
+			}
+		}
+	}
+}

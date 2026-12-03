@@ -14,7 +14,7 @@ OfficeAssistant is built from ready made parts, so the AI assembles proven code 
 | Components | `OfficeCloud`, `OfficePayment`, later others | Maven Central | Cloud capabilities, each describing its own CloudFormation, and payments |
 | Tools | `OfficeBuild` | Maven Central | Building, the MCP servers, running applications on AWS Emulator, deploying to AWS |
 | Assistant | `OfficeAssistant`, this repository | `ghcr.io` | The assistant, its web interface, and the browser the person uses. Contains OfficeBuild, which provides the MCP server and the build tools |
-| AI | `OfficeAI_Claude`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider. Each implements the same agent interface |
+| AI | `OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider. Each implements the same agent interface |
 | Bootstrap | `OfficeBootstrap` | GitHub Releases | The program people download. It installs what is needed and starts the containers |
 | Support | `OfficeHQ` | Its own site | People and booked support calls, later |
 
@@ -143,6 +143,18 @@ So every action and every wait follows these rules:
 This covers waits on the AI, and every long button step, such as Prepare release and Push live.
 OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
+When the AI is signed in, the page has two areas side by side.
+The left is where the person types a prompt.
+The right is a rolling window of the AI's answers.
+For now it shows only the AI's output. The area will be simplified as the conversation grows.
+
+The AI's name and picture sit in the top bar. Clicking the picture shows the model in use, and lets the person change it.
+The settings button beside it shows OfficeAssistant's checks, such as its version and whether its folders can be written.
+Nothing in the settings can be changed yet.
+
+While the AI is not signed in, the page instead shows the AI panel with one Sign in button.
+The top bar then shows only the settings button.
+
 ## The buttons
 
 The person and the AI prototype changes together.
@@ -160,7 +172,7 @@ Every button says what it will do, and what it will cost, before it does it.
 
 ## The AI providers
 
-`OfficeAI_Claude`, `OfficeAI_Antigravity` and `OfficeAI_Copilot` are separate repositories and separate images.
+`OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_Antigravity` and `OfficeAI_Copilot` are separate repositories and separate images.
 Each implements the agent interface in [ai-interface.md](ai-interface.md).
 That lets each provider:
 
@@ -182,8 +194,9 @@ The AI container opens its login browser: the provider's page, or its own API ke
 No AI window opens before the button is pressed.
 OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.
 
-The person chooses the AI in OfficeAssistant, not in OfficeBootstrap.
-The choice is kept in the user folder, and OfficeBootstrap starts the matching image from its configuration.
+The person chooses the AI the first time OfficeBootstrap sets up, before the containers start.
+The choice is kept in OfficeBootstrap's settings folder, so a normal start uses it without asking, and OfficeBootstrap starts the matching image from its configuration.
+The person chooses again with Set up again, which shows all the choices.
 
 ## What is made of what
 
@@ -212,7 +225,8 @@ Everything builds and runs locally with nothing published:
 * Components such as OfficeFloor, OfficeCloud and OfficeBuild are installed to the local Maven repository with `mvn install`.
 * `./build-image.sh` builds the image into the local container cache as `ghcr.io/officefloor/officeassistant:local`.
 * `./run-image.sh` runs that image with the local Maven repository mounted.
-* `OfficeBootstrap/try.sh --local` starts the same local image through OfficeBootstrap.
+* The AI images are built by their own `./build-image.sh` in `OfficeAI_Claude` and `OfficeAI_Gemini`.
+* `OfficeBootstrap/try.sh --local` starts the same local image through OfficeBootstrap, and asks which AI to use.
 
 The local Maven repository mount is only for development.
 People get their Maven repository in the user folder, so components are downloaded from Maven Central once.
@@ -221,10 +235,14 @@ People get their Maven repository in the user folder, so components are download
 
 The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and a short testing window on xpra.
 OfficeBuild's MCP server listens on 7879 on the Docker network, where the AI container reaches it.
-The welcome page shows the AI's name and picture and sign in state, with a Sign in button while not signed in.
+While the AI is not signed in, the AI panel shows its name and picture and sign in state, with a Sign in button.
 The button asks the AI container to show its own sign in window.
 When signed in, the AI's picture sits in the top bar. Clicking it shows the model and lets the person change it.
-The welcome page also shows its check with a plain message and a progress bar.
+The page then shows prompts on the left and the AI's answers in a rolling window on the right.
+OfficeAssistant's checks are in the settings menu in the top bar.
 OfficeAssistant opens in the person's own browser.
 `OfficeAI_Claude` is the first AI image. It implements the agent interface, with its own browser and home folder, and reaches OfficeBuild's MCP tools.
-Next is OfficeAssistant's sessions wired to the AI interface.
+`OfficeAI_Gemini` is the free tier option, with a Google AI Studio key, its own browser and home folder, and the same OfficeBuild tools.
+OfficeBootstrap asks which one to use, and starts only that image. Set up again asks again.
+OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
+Next is voice prompts, and simplifying the answer area as the conversation grows.

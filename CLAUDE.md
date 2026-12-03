@@ -20,7 +20,7 @@ Public repository: https://github.com/officefloor/OfficeAssistant. Licence: Apac
 | Components | `~/OfficeCloud`, `~/OfficePayment`, later others | Maven Central | Cloud capabilities, each describing its own CloudFormation, and payments |
 | Tools | `~/OfficeBuild` | Maven Central | Building, the MCP servers, running applications on AWS Emulator, deploying to AWS |
 | Assistant | `~/OfficeAssistant`, this repository | `ghcr.io` | The web interface and browser. Contains OfficeBuild, which provides the MCP server and command line tools |
-| AI | `~/OfficeAI_Claude`, `~/OfficeAI_Antigravity`, `~/OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider |
+| AI | `~/OfficeAI_Claude`, `~/OfficeAI_Gemini`, `~/OfficeAI_Antigravity`, `~/OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider |
 | Bootstrap | `~/OfficeBootstrap` | GitHub Releases | Installs Docker and xpra, starts the containers, shows the browser |
 
 Each depends only on the layers above it in this table.
@@ -96,16 +96,21 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 ## Status
 
-First version: a welcome page, showing OfficeAssistant is running and whether its settings and work folders can be written to, from `GET /api/status`.
+First version: a welcome page, with the OfficeAssistant checks and whether its settings and work folders can be written to, from `GET /api/status`.
+The checks are in the settings menu behind the button in the top bar. Nothing is configurable there yet.
 The welcome page shows the AI's name and picture and sign in state, from `GET /api/ai/status`, with a Sign in button while not signed in.
 When signed in, the AI's picture is in the top bar. Clicking it shows the model and allows changing it, through `POST /api/ai/model`.
 The button calls `POST /api/ai/signin`, which asks the AI container to start the sign in in its own browser. No AI window opens before that. OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.
+When the AI is signed in, the page shows two areas side by side: prompts on the left, and the AI's answers in a rolling window on the right.
+While the AI is not signed in, the AI panel shows instead, with one Sign in button.
 The welcome page shows its check with a plain message and a progress bar, so the person knows it is working.
 The image starts the server, then a short testing window on the xpra display, while OfficeAssistant opens in the person's own browser.
 OfficeBuild's MCP server and command line tools are contained in the image. The MCP server listens on 7879 on the Docker network for the AI container.
 OfficeAssistant itself has no MCP server.
 `OfficeAI_Claude` implements the AI interface, with its own browser and home folder, and reaches OfficeBuild's MCP tools.
-OfficeBootstrap drives the containers from its configuration. The local configuration starts the AI. The published configuration adds it when the image is published.
-Next: OfficeAssistant's sessions wired to the AI interface, then `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
+`OfficeAI_Gemini` implements the AI interface with a Google AI Studio API key, the free tier option, its own browser and home folder, and OfficeBuild's MCP tools.
+OfficeBootstrap drives the containers from its configuration. The local configuration starts both AI images. It asks which to use the first time, remembers the choice, and asks again only on Set up again. The published configuration adds them when the images are published.
+OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
+Next: voice prompts, and simplifying the answer area, then `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.

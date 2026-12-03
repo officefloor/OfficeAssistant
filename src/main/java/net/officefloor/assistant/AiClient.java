@@ -1,5 +1,6 @@
 package net.officefloor.assistant;
 
+import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -72,5 +73,21 @@ public class AiClient {
 			}
 		}
 		return CLIENT.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+	}
+
+	/**
+	 * Opens the AI container's event stream.
+	 *
+	 * @param aiUrl       AI container address.
+	 * @param path        Path on the AI container.
+	 * @param lastEventId Last event already received.
+	 * @return Answer with the event stream.
+	 * @throws Exception If the AI container could not be reached.
+	 */
+	public static HttpResponse<InputStream> open(String aiUrl, String path, long lastEventId) throws Exception {
+		HttpRequest request = HttpRequest.newBuilder(URI.create(aiUrl + path))
+				.header("Accept", "text/event-stream").header("Last-Event-ID", Long.toString(lastEventId)).GET()
+				.build();
+		return CLIENT.send(request, HttpResponse.BodyHandlers.ofInputStream());
 	}
 }

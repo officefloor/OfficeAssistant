@@ -19,6 +19,7 @@ import com.sun.net.httpserver.HttpServer;
 public class AiStatusLogicTest {
 
 	private static final String STATUS = "{\"interface\":\"1\",\"provider\":\"claude\",\"name\":\"Claude\","
+			+ "\"signInHint\":\"Sign in with your Claude account.\","
 			+ "\"model\":\"claude-opus-5-5\",\"modelName\":\"Claude Opus 5.5\",\"authMode\":\"account\","
 			+ "\"ready\":true,\"image\":\"data:image/svg+xml;base64,AAA\","
 			+ "\"models\":[{\"id\":\"claude-opus-5-5\",\"name\":\"Claude Opus 5.5\"},"
@@ -32,6 +33,7 @@ public class AiStatusLogicTest {
 		assertEquals("1", status.interfaceVersion);
 		assertEquals("claude", status.provider);
 		assertEquals("Claude", status.name);
+		assertEquals("Sign in with your Claude account.", status.signInHint);
 		assertEquals("claude-opus-5-5", status.model);
 		assertEquals("Claude Opus 5.5", status.modelName);
 		assertEquals("account", status.authMode);

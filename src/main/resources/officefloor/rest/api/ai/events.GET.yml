@@ -1,0 +1,3 @@
+getEvents:
+  class: net.officefloor.assistant.AiSessionLogic
+  method: getEvents
