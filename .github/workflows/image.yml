@@ -70,11 +70,16 @@ jobs:
           java-version: '21'
           cache: maven
 
+      # pnpm rather than npm, as it runs no package's install scripts unless allowed
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
 
       # OfficeAssistant contains OfficeBuild. Neither is published yet, so they
       # are built and installed from their public repositories first.
@@ -98,6 +103,21 @@ jobs:
 
       - name: Build and test
         run: mvn -B -Dofficeassistant.version=${{ steps.version.outputs.version }} package ${{ inputs.skip_tests && '-DskipTests' || '' }}
+
+      # The front end's MCP server, from the Vite plugin. It is not published
+      # yet either, so it is packed from OfficeCloud, as build-image.sh takes
+      # it from the local registry. It must be the version OfficeBuild names.
+      - name: Pack the Vite plugin
+        run: |
+          expected="$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties | sed -n 's/^vitePluginVersion=//p')"
+          actual="$(node -p 'require("./.deps/OfficeCloud/frontend/vite-plugin/package.json").version')"
+          if [[ "$expected" != "$actual" ]]; then
+            echo "OfficeBuild names @officefloor/officecloud-vite $expected, but OfficeCloud has $actual" >&2
+            exit 1
+          fi
+          mkdir -p target/npm
+          npm pack --pack-destination target/npm ./.deps/OfficeCloud/frontend/vite-plugin
+          mv target/npm/officefloor-officecloud-vite-*.tgz target/npm/officecloud-vite.tgz
 
       - uses: docker/setup-buildx-action@v4
 

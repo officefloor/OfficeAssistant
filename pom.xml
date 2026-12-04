@@ -119,7 +119,7 @@
 				<artifactId>exec-maven-plugin</artifactId>
 				<version>${exec-version}</version>
 				<configuration>
-					<executable>npm</executable>
+					<executable>pnpm</executable>
 					<workingDirectory>${project.basedir}/web</workingDirectory>
 					<skip>${web.skip}</skip>
 				</configuration>
@@ -132,9 +132,8 @@
 						</goals>
 						<configuration>
 							<arguments>
-								<argument>ci</argument>
-								<argument>--no-audit</argument>
-								<argument>--no-fund</argument>
+								<argument>install</argument>
+								<argument>--frozen-lockfile</argument>
 							</arguments>
 						</configuration>
 					</execution>

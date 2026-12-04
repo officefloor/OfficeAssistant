@@ -8,6 +8,10 @@
 #
 # Components, such as OfficeFloor, come from the local Maven repository when
 # built and installed locally, otherwise from Maven Central.
+# The front end's MCP server comes from the Vite plugin,
+# @officefloor/officecloud-vite, at the version OfficeBuild was built with,
+# from the local registry, as OfficeCloud's frontend/vite-plugin/install-local.sh
+# puts it there. Set OFFICEASSISTANT_NPM_REGISTRY for another registry.
 # Uses Docker, or Podman when Docker is not installed. Set CONTAINER_ENGINE to choose.
 
 set -euo pipefail
@@ -29,6 +33,30 @@ if [[ -z "$ENGINE" ]]; then
 fi
 
 mvn -B -q package "$@"
+
+# The Vite plugin, checked against the registry's integrity
+REGISTRY="${OFFICEASSISTANT_NPM_REGISTRY:-http://127.0.0.1:4873/}"
+VITE_VERSION="$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties \
+	| sed -n 's/^vitePluginVersion=//p')"
+METADATA="$(curl --silent --fail "${REGISTRY%/}/@officefloor%2fofficecloud-vite")" || {
+	echo "No @officefloor/officecloud-vite in $REGISTRY." >&2
+	echo "Put it there with ~/OfficeCloud/frontend/vite-plugin/install-local.sh" >&2
+	exit 1
+}
+read -r TARBALL INTEGRITY < <(node -e '
+	const version = JSON.parse(process.argv[1]).versions[process.argv[2]];
+	if (!version) { process.exit(1); }
+	console.log(version.dist.tarball, version.dist.integrity);
+' "$METADATA" "$VITE_VERSION") || {
+	echo "No @officefloor/officecloud-vite@$VITE_VERSION in $REGISTRY" >&2
+	exit 1
+}
+mkdir -p target/npm
+curl --silent --fail --output target/npm/officecloud-vite.tgz "$TARBALL"
+if [[ "sha512-$(openssl dgst -sha512 -binary target/npm/officecloud-vite.tgz | base64 -w 0)" != "$INTEGRITY" ]]; then
+	echo "@officefloor/officecloud-vite@$VITE_VERSION does not match its integrity" >&2
+	exit 1
+fi
 "$ENGINE" build --tag "$IMAGE" .
 
 echo

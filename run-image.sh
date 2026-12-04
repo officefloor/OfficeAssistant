@@ -4,7 +4,10 @@
 #
 #   ./run-image.sh           The image built locally by ./build-image.sh, with this
 #                            computer's Maven repository mounted, so components built
-#                            locally, such as OfficeFloor and OfficeCloud, are used
+#                            locally, such as OfficeFloor and OfficeCloud, are used,
+#                            and npm packages from the local registry, such as
+#                            OfficeCloud's Vite plugin, as its install-local.sh puts
+#                            them there
 #   ./run-image.sh latest    The newest published image, as people get it
 #
 # Then show the browser: xpra attach tcp://127.0.0.1:14500
@@ -27,10 +30,21 @@ fi
 if [[ "$TAG" == "local" ]]; then
 	REPOSITORY="${OFFICEASSISTANT_MAVEN_REPOSITORY:-$HOME/.m2/repository}"
 	mkdir -p "$REPOSITORY"
-	MAVEN=(--volume "$REPOSITORY:/home/assistant/.m2/repository")
+	RUN=(--volume "$REPOSITORY:/home/assistant/.m2/repository")
+
+	# The local registry, by its name on OfficeAssistant's network, as in
+	# OfficeBootstrap's local/configuration.json
+	"$ENGINE" network inspect officeassistant > /dev/null 2>&1 || "$ENGINE" network create officeassistant > /dev/null
+	if ! "$ENGINE" container inspect officeassistant-registry > /dev/null 2>&1; then
+		echo "The local registry is not running, so front ends will not build." >&2
+		echo "Start it with ~/OfficeCloud/frontend/vite-plugin/install-local.sh" >&2
+	fi
+	RUN+=(--network officeassistant \
+		--env "pnpm_config_registry=http://officeassistant-registry:4873/" \
+		--env 'pnpm_config_minimum_release_age_exclude=["@officefloor/*"]')
 else
 	mkdir -p "$HOME/.officefloor/m2"
-	MAVEN=(--volume "$HOME/.officefloor/m2:/home/assistant/.m2")
+	RUN=(--volume "$HOME/.officefloor/m2:/home/assistant/.m2")
 fi
 
 # Replace any OfficeAssistant already running. Its settings and work are kept,
@@ -48,7 +62,7 @@ mkdir -p "$USER_HOME" "$DEV"
 	--publish 127.0.0.1:14500:14500 \
 	--volume "$USER_HOME:/home/assistant" \
 	--volume "$DEV:/work" \
-	"${MAVEN[@]}" \
+	"${RUN[@]}" \
 	"$IMAGE" > /dev/null
 
 echo "OfficeAssistant is starting at http://localhost:7878"

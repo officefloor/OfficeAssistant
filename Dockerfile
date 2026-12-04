@@ -72,6 +72,44 @@ RUN apt-get update \
       xvfb \
  && rm -rf /var/lib/apt/lists/*
 
+# Node and pnpm, which build the front ends of the person's applications. Node
+# from nodejs.org, checked, as Debian's is too old for Vite. MIT licensed.
+# pnpm's install script links its native binary, from its own package for this
+# processor, so it is never downloaded when run.
+ARG NODE_VERSION=22.22.1
+ARG NODE_SHA256_AMD64=9a6bc82f9b491279147219f6a18add1e18424dce90d41d2a5fcd69d4924ba3aa
+ARG NODE_SHA256_ARM64=0f3550d58d45e5d3cf7103d9e3f69937f09fe82fb5dd474c66a5d816fa58c9ee
+ARG PNPM_VERSION=12.26.0
+ARG TARGETARCH
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) arch=x64; sha256="${NODE_SHA256_AMD64}" ;; \
+      arm64) arch=arm64; sha256="${NODE_SHA256_ARM64}" ;; \
+      *) echo "No Node for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && apt-get update \
+ && apt-get install --yes --no-install-recommends xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl --fail --silent --show-error --location \
+      "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
+      --output /tmp/node.tar.xz \
+ && echo "${sha256}  /tmp/node.tar.xz" | sha256sum --check \
+ && tar --extract --xz --file /tmp/node.tar.xz --strip-components=1 --directory /usr/local \
+      --exclude CHANGELOG.md --exclude README.md --exclude LICENSE --exclude 'share/doc' \
+ && rm /tmp/node.tar.xz \
+ && npm install --global "pnpm@${PNPM_VERSION}" \
+ && npm cache clean --force
+
+# The front end's MCP server, officecloud-vite-mcp, from the Vite plugin at the
+# version OfficeBuild was built with, so nothing is fetched while building. It
+# has no dependencies of its own, so is unpacked as it is. build-image.sh puts
+# it in target/npm, checked against its registry.
+COPY target/npm/officecloud-vite.tgz /tmp/officecloud-vite.tgz
+RUN mkdir -p /opt/officecloud-vite \
+ && tar --extract --gzip --file /tmp/officecloud-vite.tgz --strip-components=1 --directory /opt/officecloud-vite \
+ && rm /tmp/officecloud-vite.tgz \
+ && chmod 755 /opt/officecloud-vite/bin/officecloud-vite-mcp.js \
+ && ln -s /opt/officecloud-vite/bin/officecloud-vite-mcp.js /usr/local/bin/officecloud-vite-mcp
+
 # A person of its own, never root, with its home for settings, sign ins and the
 # browser profile, and a folder for the code of the person's applications.
 # Created here so a new volume mounted on either starts owned by this person.

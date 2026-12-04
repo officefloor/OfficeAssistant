@@ -94,7 +94,7 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `src/main/java` | The back end: an OfficeFloor application |
 | `src/main/resources/officefloor/rest` | Its API, one YAML file for each endpoint, such as `api/status.GET.yml` |
 | `web` | The front end: React with TanStack Router and TanStack Query, built by Vite |
-| `Dockerfile` | The image, with Whisper, Chromium and xpra in it |
+| `Dockerfile` | The image, with Node, pnpm, the front end's MCP server `officecloud-vite-mcp`, Whisper, Chromium and xpra in it. `build-image.sh` takes the Vite plugin, at the version OfficeBuild names, from the local registry |
 | `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the testing window |
 | `docker/officeassistant-browser` | Starts Chromium at OfficeAssistant's page |
 | `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |
@@ -108,7 +108,7 @@ The front end is built into `target/classes/PUBLIC`, where OfficeFloor's web ser
 
 ## Building
 
-Needs Java 17 or later, Maven 3.9, Node 22 or later, and Docker.
+Needs Java 17 or later, Maven 3.9, Node 22 or later, pnpm, and Docker.
 
 Everything can be built and tried locally, with nothing published:
 
@@ -128,7 +128,7 @@ OfficeAssistant depends on OfficeBuild's MCP server and deployer. OfficeBuild an
 | `./run-image.sh` | Runs that local image, as above, with the local Maven repository mounted |
 | `~/OfficeBootstrap/try.sh --local` | Starts that local image through OfficeBootstrap, as people will, with the local Maven repository mounted |
 
-While working on the front end, run the back end, then `npm run dev` in `web`. Vite serves the page with instant changes, and sends `/api` to OfficeFloor on port 7878.
+While working on the front end, run the back end, then `pnpm dev` in `web`. Vite serves the page with instant changes, and sends `/api` to OfficeFloor on port 7878.
 
 ## Publishing
 
