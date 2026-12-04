@@ -71,7 +71,7 @@ export interface AiEvent {
   name: string;
   data: {
     text?: string;
-    message?: string;
+    reason?: string;
     id?: string;
     options?: string[];
     name?: string;
@@ -94,6 +94,13 @@ export async function createAiSession(): Promise<string> {
   return (await response.json()).id;
 }
 
+// The AI would not take a request. Only the status says why.
+export class AiRefused extends Error {
+  constructor(readonly status: number) {
+    super(`The AI answered ${status}`);
+  }
+}
+
 export async function sendAiMessage(session: string, text: string): Promise<void> {
   const response = await fetch('/api/ai/messages', {
     method: 'POST',
@@ -101,7 +108,7 @@ export async function sendAiMessage(session: string, text: string): Promise<void
     body: JSON.stringify({ session, text })
   });
   if (!response.ok) {
-    throw new Error(`Your message could not be sent (${response.status})`);
+    throw new AiRefused(response.status);
   }
 }
 
@@ -112,7 +119,7 @@ export async function answerAiQuestion(session: string, id: string, answer: stri
     body: JSON.stringify({ session, id, answer })
   });
   if (!response.ok) {
-    throw new Error(`Your answer could not be sent (${response.status})`);
+    throw new AiRefused(response.status);
   }
 }
 

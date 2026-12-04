@@ -7,9 +7,11 @@ import {
   fetchVoiceText,
   sendAiMessage,
   sendVoice,
+  AiRefused,
   VoiceProblem,
   type AiEvent
 } from './api';
+import { answerFailure, messageFailure, turnFailure } from './failures';
 import { canSpeak, hush, say, useCanReadAloud } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
 
@@ -136,7 +138,7 @@ export function Workspace() {
         setPrompt('');
         setTurn(false);
       } else if (event.name === 'error') {
-        add('error', data.message ?? 'OfficeAssistant could not answer. Try again.');
+        add('error', turnFailure(data.reason));
         turnHadMessage.current = false;
         setWaiting(false);
         setQuestion(null);
@@ -310,10 +312,10 @@ export function Workspace() {
     setWaiting(true);
     try {
       await sendAiMessage(sessionId, text);
-    } catch {
+    } catch (failure) {
       setWaiting(false);
       setTurn(false);
-      setProblem('Your message could not be sent. Try again.');
+      setProblem(messageFailure(failure instanceof AiRefused ? failure.status : 0));
     }
   };
 
@@ -334,9 +336,9 @@ export function Workspace() {
     setWaiting(true);
     try {
       await answerAiQuestion(sessionId, current.id, option);
-    } catch {
+    } catch (failure) {
       setWaiting(false);
-      setProblem('Your answer could not be sent. Try again.');
+      setProblem(answerFailure(failure instanceof AiRefused ? failure.status : 0));
     }
   };
 

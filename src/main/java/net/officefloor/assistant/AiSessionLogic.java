@@ -80,8 +80,11 @@ public class AiSessionLogic {
 					return;
 				}
 				sessions.computeIfAbsent(id, AiSession::new).start();
+				write(connection, 201, answer.body());
+			} else {
+				// The AI's status alone says why, so nothing of its answer is passed on
+				writeStatus(connection, answer.statusCode());
 			}
-			write(connection, answer.statusCode(), answer.body());
 		} catch (Exception ex) {
 			unavailable(connection);
 		}
