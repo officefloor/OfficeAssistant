@@ -32,7 +32,8 @@ Usage metrics are central to every stage:
 * **Once live,** recording carries on. A small business has few visitors, so this real usage is what lets the AI give the person useful feedback and suggest improvements.
 
 The same recording works on AWS Emulator and on AWS, so it is part of every application, not added for each one.
-It is an OfficeCloud part, in the template from its first release: a small script in the front end sends each event to `/api/metrics`, and the back end writes it as a structured log line to CloudWatch Logs.
+It is an OfficeCloud part, in the template from its first release: a small script in the front end sends each event to `/api/alive`, and the back end writes it as a structured log line to CloudWatch Logs.
+Ad blockers stop requests to paths and scripts named for metrics, analytics or tracking, so neither the path nor the script uses those words.
 Nothing new is deployed for it, as Lambda already sends its logs there, and a small business stays well inside the free 5 GB a month.
 The AI reads the metrics with Logs Insights queries, charged per GB scanned, cents at this size. They are kept for 13 months, then deleted by themselves.
 
@@ -187,7 +188,7 @@ Done so far, on 4 December 2026:
 In this order. Each step is proven before the next starts.
 
 1. **The Vite plugin from a local registry.** Rename `officecloud-vite-plugin` to `@officefloor/officecloud-vite`. Point the template at it by name and version, as it will be once published, never by a `file:` path. Locally, the plugin is published to a Verdaccio registry on this computer, as Maven installs to `~/.m2/repository`. One line of `.npmrc`, `@officefloor:registry=http://localhost:4873`, takes only that scope from it, and everything else still comes from npm. So `package.json` is the same locally and when published. OfficeBootstrap's local configuration starts the registry as a container on its network, with its storage folder mounted, and the `:local` image carries the `.npmrc` line. Publishing to npm waits for step 12.
-2. **Usage metrics in OfficeCloud.** A part recording page views, actions, timings and errors: a small script in the front end sends each to `/api/metrics`, and the back end writes it as a structured log line to CloudWatch Logs, kept 13 months, on AWS Emulator and AWS alike. It identifies no one. Add it to the template.
+2. **Usage metrics in OfficeCloud.** A part recording page views, actions, timings and errors: a small script in the front end sends each to `/api/alive`, and the back end writes it as a structured log line to CloudWatch Logs, kept 13 months, on AWS Emulator and AWS alike. It identifies no one. Add it to the template.
 3. **Release the template.** A release job making one zip on Maven Central, without `target`, `node_modules` or `dist`. The platform BOM names its version, and OfficeBuild fixes its coordinates when built, with the command that unpacks it.
 4. **OfficeAssistant's image.** Install pnpm and `officecloud-vite-mcp` at fixed versions, with every other component's MCP server, so nothing is fetched while building.
 5. **Seeding.** After requirements gathering, OfficeAssistant unpacks the template, names the application from the summary, and writes in its OfficeBuild's version and the plugin's version.
