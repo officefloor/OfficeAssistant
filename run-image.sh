@@ -21,12 +21,16 @@ if [[ -z "$ENGINE" ]]; then
 	if command -v docker > /dev/null; then ENGINE=docker; else ENGINE=podman; fi
 fi
 
-# Only when developing: this computer's Maven repository
-MAVEN=()
+# The Maven repository, in a folder of its own, so components are downloaded
+# once. When developing, this computer's own, so components built with
+# mvn install are used without publishing them.
 if [[ "$TAG" == "local" ]]; then
 	REPOSITORY="${OFFICEASSISTANT_MAVEN_REPOSITORY:-$HOME/.m2/repository}"
 	mkdir -p "$REPOSITORY"
 	MAVEN=(--volume "$REPOSITORY:/home/assistant/.m2/repository")
+else
+	mkdir -p "$HOME/.officefloor/m2"
+	MAVEN=(--volume "$HOME/.officefloor/m2:/home/assistant/.m2")
 fi
 
 # Replace any OfficeAssistant already running. Its settings and work are kept,

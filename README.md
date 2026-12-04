@@ -30,13 +30,14 @@ A short xpra window confirms the display is working.
 You do not need the download. OfficeAssistant is a Docker image:
 
 ```bash
-mkdir -p ~/.officefloor/user ~/.officefloor/dev
+mkdir -p ~/.officefloor/user ~/.officefloor/dev ~/.officefloor/m2
 docker run --detach --name officeassistant \
 	--restart unless-stopped \
 	--publish 127.0.0.1:7878:7878 \
 	--publish 127.0.0.1:14500:14500 \
 	--volume ~/.officefloor/user:/home/assistant \
 	--volume ~/.officefloor/dev:/work \
+	--volume ~/.officefloor/m2:/home/assistant/.m2 \
 	ghcr.io/officefloor/officeassistant:latest
 xpra attach tcp://127.0.0.1:14500
 ```
@@ -50,6 +51,7 @@ OfficeAssistant opens in your own browser at http://localhost:7878. The xpra win
 | `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |
+| `~/.officefloor/m2` | The Maven repository, so components are downloaded once |
 
 Inside the container, OfficeBuild's MCP server listens on 7879. It is on the Docker network only, never published, and the AI container reaches it there.
 
@@ -114,7 +116,7 @@ Everything can be built and tried locally, with nothing published:
 * The image is built into the local container cache, tagged `:local`.
 * OfficeBootstrap, run locally, starts that cached image without pulling, and mounts the local Maven repository at `/home/assistant/.m2/repository`. So the components built locally are used inside the container.
 
-People never get that mount. Their Maven repository is in the home folder, so components are downloaded from Maven Central once.
+People never get that mount. Their Maven repository is `~/.officefloor/m2`, so components are downloaded from Maven Central once.
 
 OfficeAssistant depends on OfficeBuild's MCP server and deployer. OfficeBuild and OfficeCloud are not published yet, so install them locally before building. CI does the same from their public repositories.
 

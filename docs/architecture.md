@@ -84,6 +84,7 @@ The containers mount these folders from the person's home:
 | `~/.officefloor/ai/<provider>/home` | `/home/assistant` in `officeassistant-ai` | The AI's sign in, settings and browser profile |
 | `~/.officefloor/dev` | `/work` in both containers | One folder for each application the person is building |
 
+| `~/.officefloor/m2` | `/home/assistant/.m2` in `officeassistant` | The Maven repository, so components are downloaded from Maven Central once |
 The AI's home is separate, so its sign in and settings do not mix with OfficeAssistant's.
 Most small businesses have one application, so OfficeAssistant uses it without asking.
 The person chooses an application only when there is more than one.
@@ -228,8 +229,8 @@ Everything builds and runs locally with nothing published:
 * The AI images are built by their own `./build-image.sh` in `OfficeAI_Claude` and `OfficeAI_Gemini`.
 * `OfficeBootstrap/try.sh --local` starts the same local image through OfficeBootstrap, and asks which AI to use.
 
-The local Maven repository mount is only for development.
-People get their Maven repository in the user folder, so components are downloaded from Maven Central once.
+The local Maven repository mount is only for development. It takes the place of `~/.officefloor/m2`.
+People get their Maven repository in `~/.officefloor/m2`, so components are downloaded from Maven Central once.
 
 ## Status
 
