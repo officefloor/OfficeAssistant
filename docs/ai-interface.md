@@ -109,7 +109,7 @@ Request:
 ```
 
 Answer `202` with no body.
-An unknown model answers `400` with a plain message.
+An unknown model answers `400`.
 
 The model applies to new and running sessions.
 The AI container keeps the choice in its own home folder, so it survives a new image.
@@ -161,7 +161,7 @@ Each event has an `event` name and a JSON `data` object.
 | `tool` | `{ "name": "...", "state": "started" }` | The AI started an MCP tool |
 | `question` | `{ "id": "...", "text": "...", "options": ["..."] }` | The AI needs the person to choose |
 | `done` | `{ "text": "..." }` | The turn is finished |
-| `error` | `{ "message": "..." }` | The turn failed |
+| `error` | `{ "reason": "busy" }` | The turn failed, for one of the fixed reasons below |
 
 OfficeAssistant shows `message` and `question` in the conversation.
 It never shows a secret.
@@ -184,6 +184,43 @@ Answer `202` with no body.
 Ends the session and stops the agent's work.
 
 Answer `204` with no body.
+
+## When a request fails
+
+A request either works, or answers an error status.
+The status alone says what went wrong. The AI sends no words with it, and the answer has no body.
+OfficeAssistant decides what to do, and chooses every word the person sees.
+
+| Status | Means | For |
+| --- | --- | --- |
+| `400` | The request is JSON, but a value is missing or not valid, such as no `text`, no `answer`, an application name that is not valid, or an unknown model | Any request with a body |
+| `403` | The request came from a web page, as it carries an `Origin` header. OfficeAssistant calls from its server, so sends none. This stops a page the AI's own browser visits from driving the AI | Every endpoint under `/api` |
+| `404` | No session has this `id`, or no question with this `id` is waiting for an answer | Every endpoint naming a session |
+| `409` | The AI is not signed in, so cannot work. `GET /api/status` answers `ready: false` | `POST /api/sessions/{id}/messages` |
+| `415` | The request has a body that is not JSON | Any request with a body |
+
+Starting and ending a session work while signed out, so OfficeAssistant can open its page before the person signs in.
+A message is refused with `409`, so the person is asked to sign in before anything is sent.
+
+Once a turn has started, a failure arrives as the `error` event instead, as the request has already been answered.
+Its `reason` is one of a fixed set. The AI sends no words with it.
+
+| Reason | Means | OfficeAssistant |
+| --- | --- | --- |
+| `signed_out` | The provider did not accept the sign in, or it ended | Asks the person to sign in again |
+| `billing` | The provider's account cannot pay, or reached its spending limit | Asks the person to check their account with the provider |
+| `busy` | The provider is too busy, or limited how often it may be asked | Asks the person to try again in a moment |
+| `too_many_steps` | The change took more steps than one turn allows | Offers to continue |
+| `not_understood` | The provider refused the request as not valid | Asks the person to say it another way |
+| `unanswered` | A question was not answered, so the turn stopped | Shows the question was left |
+| `tools_unavailable` | OfficeBuild's MCP tools could not be reached | Says OfficeAssistant needs restarting |
+| `failed` | Anything else | Asks the person to try again |
+
+An AI maps each failure of its provider to one of these.
+A failure that fits none is `failed`, never a new reason.
+A new reason is a change to this interface, and OfficeAssistant handles it first.
+
+Only the AI reads words, in the person's prompts. Every other answer is a status or a reason, so OfficeAssistant acts on a known state and never reads the AI's words to decide what happened.
 
 ## What the AI may do
 
