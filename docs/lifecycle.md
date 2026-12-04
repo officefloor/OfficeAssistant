@@ -174,3 +174,26 @@ There is always something on the right prompting the person to act, or a progres
 ## Status
 
 Planned. The AI interface, OfficeBuild's `build`, `check` and `deploy` tools, and voice prompts turned into text exist. The rest is to build.
+
+Done so far, on 4 December 2026:
+
+* The front end's MCP server, `officecloud-vite-mcp`, in OfficeCloud's `frontend/vite-plugin`, keeping the agreement `officecloud_build` and `officecloud_test`, using pnpm.
+* The template, [OfficeTemplate](https://github.com/officefloor/OfficeTemplate): one endpoint, one TanStack page, black box tests with their own data, `seed`, `changes` and `AGENTS.md`. OfficeBuild's `check` passes on it, and `officebuild:assemble` makes its deployment. Not yet released.
+* pnpm replaces npm in every repository.
+* The npm organisation `@officefloor` exists, owned by the release coordinator.
+
+## Building it
+
+In this order. Each step is proven before the next starts.
+
+1. **Publish the Vite plugin.** Rename `officecloud-vite-plugin` to `@officefloor/officecloud-vite`. Add a job to OfficeCloud's release publishing it to npm with each release, by npm's trusted publishing from GitHub Actions, so no token is stored. The first version is published once by hand, then the package is linked to the workflow. Point the template at the published version, and add the template's own CI. Before publishing, the coordinator turns on two factor authentication for the npm account and enforces it for the organisation.
+2. **Usage metrics in OfficeCloud.** A part recording page views, actions, timings and errors: a small script in the front end sends each to `/api/metrics`, and the back end writes it as a structured log line to CloudWatch Logs, kept 13 months, on AWS Emulator and AWS alike. It identifies no one. Add it to the template.
+3. **Release the template.** A release job making one zip on Maven Central, without `target`, `node_modules` or `dist`. The platform BOM names its version, and OfficeBuild fixes its coordinates when built, with the command that unpacks it.
+4. **OfficeAssistant's image.** Install pnpm and `officecloud-vite-mcp` at fixed versions, with every other component's MCP server, so nothing is fetched while building.
+5. **Seeding.** After requirements gathering, OfficeAssistant unpacks the template, names the application from the summary, and writes in its OfficeBuild's version and the plugin's version.
+6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right.
+7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place.
+8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
+9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The first release chooses AWS, the Region and where the code is kept.
+10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
+11. **Level 2 verification,** a real AI taken through this whole flow by hand.
