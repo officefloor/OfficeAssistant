@@ -97,7 +97,7 @@ jobs:
         run: mvn -B -f .deps/OfficeBuild/bom/pom.xml install -DskipTests
 
       - name: Build and test
-        run: mvn -B -Drevision=${{ steps.version.outputs.version }} package ${{ inputs.skip_tests && '-DskipTests' || '' }}
+        run: mvn -B -Dofficeassistant.version=${{ steps.version.outputs.version }} package ${{ inputs.skip_tests && '-DskipTests' || '' }}
 
       - uses: docker/setup-buildx-action@v4
 

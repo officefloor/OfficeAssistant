@@ -35,8 +35,9 @@
 	</issueManagement>
 
 	<properties>
-		<!-- Overridden by the release build from the tag, such as -Drevision=0.1.0 -->
 		<revision>0.1.0-SNAPSHOT</revision>
+		<!-- The version shown, which the image workflow sets from VERSION. Never set revision from the command line, as OfficeFloor's BOM uses it too -->
+		<officeassistant.version>${project.version}</officeassistant.version>
 		<maven.compiler.release>17</maven.compiler.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<!-- OfficeFloor alone, from Maven Central, or the local repository when built locally -->
