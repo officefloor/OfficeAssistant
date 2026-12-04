@@ -98,7 +98,9 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |
 | `docs/architecture.md` | The architecture of OfficeAssistant and the system around it |
 | `docs/ai-interface.md` | The interface every AI image implements |
-| `.github/workflows/image.yml` | Builds, tests and publishes the image |
+| `.github/workflows/image.yml` | Builds and tests every push and pull request. A build of `main` keeps its image as an artifact. See Publishing |
+| `.github/workflows/release.yml` | Run by hand. Releases the image. See Publishing |
+| `VERSION` | The version in development, which the next release publishes |
 
 The front end is built into `target/classes/PUBLIC`, where OfficeFloor's web server serves it, so one server answers both.
 
@@ -133,9 +135,15 @@ GitHub Actions builds every push and pull request.
 | Event | Image tags published |
 | --- | --- |
 | Pull request | None. Built only |
-| Push to `main` | `edge`, and the commit, such as `sha-1a2b3c4` |
-| Tag `v0.1.0` | `0.1.0` and `latest` |
-| Tag `v0.1.0-rc1` | `0.1.0-rc1`, never `latest` |
+| Push to `main` | None. The image is kept as a build artifact, such as `officeassistant-0.1.1`, for 90 days |
+| Release job, run by hand | The version, such as `0.1.0`, and `latest` |
+| Release job given a release candidate, such as `0.2.0-rc1` | `0.2.0-rc1`, never `latest` |
+
+The release job, `.github/workflows/release.yml`, is run from the Actions page, on `main`. It releases the version in `VERSION`, or the version given, such as `0.2.0` or `1.0.0` for a minor or major release. It publishes the image, tags the code, then moves `VERSION` to the next patch, such as `0.1.0` to `0.1.1`, and builds that version's artifact. Never push a `v*` tag by hand.
+
+Only releases are published to the registry. To try a change on your computer, build the image locally with `./build-image.sh`, into the local container cache.
+
+The artifact of each build of `main` lets OfficeBootstrap's end to end tests use a version before it is released, when its configuration pins that version. Run the Image workflow by hand on `main` to build the artifact again after it expires, skipping the tests for a quick build.
 
 OfficeBootstrap pins the image version in its configuration, so everyone gets the same version.
 Images are built for Intel and ARM, as Apple silicon Macs run ARM.
