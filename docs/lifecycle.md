@@ -1,0 +1,171 @@
+# The life of an application
+
+How a person goes from an idea to an application live on AWS, and on to its next change.
+This is the plan. Nothing here is built yet, except where Status says so.
+
+The flow is led by feedback.
+Each stage does only what that stage needs.
+While the person shapes a change, the AI writes no tests: the person tries a working application and says what to change.
+Tests, tidying and security come once, in the release, after the person is happy.
+
+## The states
+
+OfficeAssistant is always in one of these states, known from the application's Git status, never from the AI's words.
+
+| State | Means | What the person sees |
+| --- | --- | --- |
+| New | There is no application yet | Questions about what to build |
+| Prototyping | A change is under way, not released | The application running, and the prompt |
+| Releasing | The person is happy, and the release run is going | A progress bar, and no prompt |
+| Final review | The release candidate is running for a last look | The application running, and a choice to release or ask for a fix |
+| Going live | The release is deploying to AWS | A progress bar |
+| Released | The last change is live, with nothing under way | Suggestions from how people use it, and the prompt |
+
+## Usage metrics
+
+The aim is not only to build software, but an IT solution that grows with the business.
+So every application records how it is used, from its first start while prototyping, and on once it is live.
+Usage metrics are central to every stage:
+
+* **While prototyping,** the application records how the person uses it as they try each change. The metrics are tied to the change they followed, by its commit, so the AI can tell what the person did after each change. The AI reviews this to help shape the next change.
+* **In the release run,** the AI writes the tests from what the person asked for and from what they did after each change. When several features were added, the AI sees what the person looked at for each, and writes a test that confirms each one keeps working.
+* **Once live,** recording carries on. A small business has few visitors, so this real usage is what lets the AI give the person useful feedback and suggest improvements.
+
+The same recording works on AWS Emulator and on AWS, so it is part of every application, not added for each one.
+
+The metrics identify no one. They record pages, actions, paths through the application, timings, where people give up, and errors.
+A visit is linked only by a random id that changes each visit.
+No IP address, name, email or content is kept, so the business needs no consent banner for them in most places.
+
+## Opening OfficeAssistant
+
+OfficeAssistant reads the application's Git status and picks the state.
+
+Each change is made on a branch of its own, started from `main`. So the commit the branch starts from is the code before prototyping, which the clean code starts from in the release run.
+
+* **No application.** It is New, and the requirements gathering starts.
+* **A change under way.** There are changes not yet merged to `main`, on disk or on the change's branch. It is Prototyping. The application is started with its seed data. The AI is asked for the next steps of the change, and OfficeAssistant shows them, so the person carries on where they left off.
+* **Clean, as just released.** Everything is merged to `main`. It is Released. The application is started with its seed data. The live usage metrics are drawn from AWS, and the AI suggests improvements from them. The person chooses those, or describes something new, which starts a small requirements gathering.
+
+## Requirements gathering
+
+When the application is new, the AI asks the person plain questions until it understands what is to be built.
+When the application exists and the person wants something new, the gathering is small, about that change only.
+The AI then writes a short summary of the requirements, kept with the change.
+
+For a new application, OfficeAssistant then seeds the base application from the template, and prototyping begins.
+
+## Prototyping
+
+Prototyping is a loop, repeated until the person is happy:
+
+1. The person types or speaks a prompt.
+2. The application is stopped, and its window closes.
+3. The AI changes the code, and builds it with OfficeBuild.
+4. The application is started again, with its seed data loaded, and its window opens again where it was.
+5. The person tries the change, and says what to change next.
+
+### The application's window
+
+The application runs on AWS Emulator inside OfficeAssistant's container.
+OfficeAssistant shows it in a browser of its own in that container, on the person's screen through xpra, as it shows its testing window.
+So OfficeAssistant fully controls the window: it closes it while building, and opens it again once the application runs, in the same place and size where xpra allows.
+
+No tests are written while prototyping. The focus is a working application the person can try.
+
+Once a prompt's change builds and the application starts, OfficeAssistant commits it to the change's branch by itself.
+So nothing is lost, each prompt is a step that can be undone, and the person never needs to save.
+The commits stay on the person's computer until the first release sets up where the code is kept.
+
+### Seed data
+
+The application starts with data, so the person can try it as their customers would.
+The AI writes and updates the seed data while prototyping. It is kept in the application's `seed` folder, and committed with the change:
+
+* The users who can sign in.
+* The database's records.
+* The files and pictures in S3.
+
+Each start loads it afresh, so every try begins the same way.
+The black box tests take the seed data as their starting point, but keep their own copy, versioned with the tests. So a later change to the seed data, made while prototyping, never breaks a test.
+Seed data is local only, never deployed to AWS. The live application starts empty, apart from its first administrator, made at the first release.
+
+## The release run
+
+When the person is happy, they press **Changes good, release them**.
+
+The first time, the person makes two choices, then they are set up:
+
+1. **Where the application runs.** AWS first. Azure may be offered later. The person's account is set up, with the AI's help if they have none.
+2. **Where the code is kept,** always as a private repository:
+   * **The cloud's own store,** such as AWS CodeCommit. It is set up by itself, in the person's own account, with no other service needed.
+   * **GitHub or GitLab.** The AI helps the person set it up.
+
+Further changes are locked, and the release run starts.
+The person sees one progress bar, saying the change is being made safe to release.
+The run always goes on to its end: final review, or back to prototyping if a stage can not succeed. There is no button to stop it for now. One may be added if people need it.
+
+1. **Tests.** The AI writes black box tests for the change, from what the person asked for and from the usage metrics recorded while they tried it. Playwright tests try the web pages. API tests check the back end. All run against AWS Emulator, so they give the same result every time. Existing tests are updated where the change alters what they test. The new tests must pass.
+2. **Clean code.** Prototyping leaves churn, so the code is made again cleanly. The commit from before prototyping is checked out, and the AI applies the change to it, tidying as it goes. The clean code must pass every test, old and new.
+3. **Security.** The AI assesses the code and the running application, as a penetration test would, and fixes every issue found. Tools that are not AI, for code quality and security, may join this stage later.
+
+Each stage answers a fixed status, so OfficeAssistant knows the outcome without reading the AI's words.
+A stage that fails is tried again, up to three times in all.
+If it still fails, the run stops and OfficeAssistant goes back to prototyping, with the prototype as it was.
+The person sees a plain reason, worded by OfficeAssistant from the stage's status, and the AI explains what it found.
+
+The code that results is the release candidate.
+
+## Final review
+
+The release candidate is built and started, with its seed data, and its window opens for the person to try it a last time.
+The choice to go live is on OfficeAssistant's page.
+
+* **It works.** The person presses the button saying the application looks good to go live, and it goes live.
+* **Something is not right.** The person asks for a fix. The fix is made to the release candidate, every test runs again, and the security check runs for what changed. A few small fixes are expected.
+* **Too much is not right.** The release run stops, and OfficeAssistant goes back to prototyping, so the change is got right before releasing again. The release candidate's code becomes the prototype's starting point, so nothing is lost.
+
+Too much is decided by a fixed limit on how many lines the fixes change in all, never by the AI's judgement, and never by how many rounds there are.
+The limit guards the clean code from churn and erosion, not correctness, which the tests check.
+Small tweaks, such as colours, wording and placement, change few lines, so many of them still go live. Final review mostly tweaks how the application looks, which is not a reason to start again.
+The limit is set in OfficeBootstrap's configuration and given to OfficeAssistant, so it can be tuned for everyone without a release of either. Settings that override it may come later.
+
+## Going live
+
+1. The change is merged to `main`, and pushed to where the code is kept.
+2. The change's history is kept in the application, for later review. This is why spoken prompts are turned into text first. See [The change's history](#the-changes-history).
+3. The application is built from `main` and deployed to AWS. No AI takes part: OfficeCloud's components describe their own CloudFormation, so the deployment is fixed.
+4. The person is told the application's public address, at first a CloudFront address.
+
+A domain name of the person's own comes later.
+
+## The change's history
+
+Each change keeps its whole history, in a folder named by when the change started, such as `changes/2026-12-04T10-15-00Z/`.
+It is committed with the change, so it reaches `main` and the code's repository with the code.
+
+* **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, when the prompt was given, the prompt as text, and the AI's response.
+* **A release file,** `release.json`, written at the release run. It holds the format's version, when it was released, and the AI's summary of the change.
+
+The version lets the format change later while older history can still be read.
+
+## The page
+
+The page stays very simple, as the person is rarely technical. The fewer buttons the better.
+
+* **The left** shows the AI's answers, and what is happening.
+* **The right** holds what the person does next: the prompt box, the Speak or Send button, and below them the release button.
+
+While prototyping, the release button is always shown below the prompt box, so the person knows it is there.
+It can be pressed only when the last change has built, the application is running, and the AI is not working. At other times it is greyed.
+
+There is always something on the right prompting the person to act, or a progress bar saying what is happening.
+
+## Testing this flow
+
+* **With the mock AI, in CI.** OfficeBootstrap's end to end tests take the mock through every state. The mock writes the files, so every fixed step and every state change is proven on each push.
+* **With a real AI, by hand.** OfficeBootstrap's `verify.sh` checks each AI image meets the AI interface. A second level, still to write, takes a real AI through this whole flow with one very clear request, to show it builds the application and makes it ready to release.
+
+## Status
+
+Planned. The AI interface, OfficeBuild's `build`, `check` and `deploy` tools, and voice prompts turned into text exist. The rest is to build.
