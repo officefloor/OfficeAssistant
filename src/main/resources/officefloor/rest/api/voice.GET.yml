@@ -1,0 +1,3 @@
+getText:
+  class: net.officefloor.assistant.VoiceLogic
+  method: getText

@@ -16,7 +16,7 @@ The AI runs in a container of its own, beside OfficeAssistant. You choose the AI
 OfficeAssistant provides the web interface, where you type or speak and see the AI's feedback.
 OfficeBuild provides the MCP server and command line tools the AI uses to build. OfficeBuild is contained in OfficeAssistant's image, and OfficeAssistant has no MCP server of its own.
 
-Not ready yet: this first version shows your AI, lets you type a prompt and read its answers, checks it can keep your settings and work, runs its browser on your screen, and contains OfficeBuild's MCP server and command line tools.
+Not ready yet: this first version shows your AI, lets you type or speak a prompt and read its answers, checks it can keep your settings and work, runs its browser on your screen, and contains OfficeBuild's MCP server and command line tools.
 When your AI is signed in, the prompt and answer areas sit side by side. The checks are in the settings menu in the top bar.
 
 ## Getting started
@@ -94,7 +94,7 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `src/main/java` | The back end: an OfficeFloor application |
 | `src/main/resources/officefloor/rest` | Its API, one YAML file for each endpoint, such as `api/status.GET.yml` |
 | `web` | The front end: React with TanStack Router and TanStack Query, built by Vite |
-| `Dockerfile` | The image, with Chromium and xpra in it |
+| `Dockerfile` | The image, with Whisper, Chromium and xpra in it |
 | `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the testing window |
 | `docker/officeassistant-browser` | Starts Chromium at OfficeAssistant's page |
 | `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |

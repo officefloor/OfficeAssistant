@@ -39,7 +39,7 @@ public class AiSignInLogic {
 			connection.getResponse().setStatus(HttpStatus.SERVICE_UNAVAILABLE);
 			connection.getResponse().setContentType("application/json", StandardCharsets.UTF_8);
 			connection.getResponse().getEntity()
-					.write("{\"message\":\"Your AI is not answering. It may still be starting.\"}"
+					.write("{\"message\":\"OfficeAssistant is not ready. It may still be starting.\"}"
 							.getBytes(StandardCharsets.UTF_8));
 		}
 	}

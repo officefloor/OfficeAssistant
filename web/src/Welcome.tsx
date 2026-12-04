@@ -8,18 +8,18 @@ function AiCard() {
 
   return (
     <section className="card" aria-live="polite">
-      <h2>Your AI</h2>
+      <h2>Getting ready</h2>
       {ai.isPending && (
         <div className="checking">
-          <p>Checking your AI…</p>
-          <div className="progress-track" role="progressbar" aria-label="Checking your AI">
+          <p>Getting OfficeAssistant ready…</p>
+          <div className="progress-track" role="progressbar" aria-label="Getting OfficeAssistant ready">
             <div className="progress-fill" />
           </div>
         </div>
       )}
-      {ai.isError && <p className="problem">Your AI is not answering. Start OfficeAssistant again.</p>}
+      {ai.isError && <p className="problem">OfficeAssistant is not ready. Start it again.</p>}
       {ai.isSuccess && !ai.data.available && (
-        <p className="problem">{ai.data.message ?? 'Your AI is not answering. Start OfficeAssistant again.'}</p>
+        <p className="problem">{ai.data.message ?? 'OfficeAssistant is not ready. Start it again.'}</p>
       )}
       {ai.isSuccess && ai.data.available && (
         <>
@@ -31,7 +31,7 @@ function AiCard() {
                 {(ai.data.name ?? 'A').slice(0, 1)}
               </span>
             )}
-            <p className="ai-name">{ai.data.name ?? 'Your AI'}</p>
+            <p className="ai-name">{ai.data.name ?? 'OfficeAssistant'}</p>
           </div>
           <p className={ai.data.ready ? 'ai-state ok' : 'ai-state problem'}>
             <span className="mark" aria-hidden="true">{ai.data.ready ? '✓' : '!'}</span>
@@ -40,14 +40,14 @@ function AiCard() {
           {!ai.data.ready && (
             <div className="sign-in">
               <button type="button" onClick={() => signIn.mutate()} disabled={signIn.isPending}>
-                {signIn.isPending ? 'Opening the AI window…' : 'Sign in'}
+                {signIn.isPending ? 'Opening the sign in window…' : 'Sign in'}
               </button>
               {signIn.isSuccess && (
                 <p className="detail">
-                  The AI window is opening. Sign in there. This page updates when you are signed in.
+                  The sign in window is opening. Sign in there. This page updates when you are signed in.
                 </p>
               )}
-              {signIn.isError && <p className="problem">The AI window could not be opened. Try again.</p>}
+              {signIn.isError && <p className="problem">The sign in window could not be opened. Try again.</p>}
               <p className="detail">
                 {ai.data.signInHint
                   ?? (ai.data.authMode === 'account'

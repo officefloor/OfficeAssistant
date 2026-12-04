@@ -4,9 +4,45 @@ import {
   createAiSession,
   deleteAiSession,
   fetchAiEvents,
+  fetchVoiceText,
   sendAiMessage,
+  sendVoice,
+  VoiceProblem,
   type AiEvent
 } from './api';
+import { canSpeak, hush, say, useCanReadAloud } from './speech';
+import { canRecord, startRecording, type Recording } from './voice';
+
+// Where the browser remembers whether answers are read aloud
+const READ_ALOUD = 'officeassistant.readAloud';
+
+function wasReadingAloud(): boolean {
+  try {
+    return canSpeak() && window.localStorage.getItem(READ_ALOUD) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+// Longest the person can speak in one go, matching what the back end accepts
+const MAX_SPEAKING_SECONDS = 115;
+
+const VOICE_FAILED = 'Your words could not be turned into text. Try again, or type what you need.';
+
+function microphoneProblem(problem: unknown): string {
+  const name = problem instanceof DOMException ? problem.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return 'Your browser is not allowing the microphone. Allow it for this page, then press Speak again.';
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+    return 'No microphone was found. Plug one in, then press Speak again.';
+  }
+  return 'Your microphone could not be used. Check it works, then press Speak again.';
+}
+
+function clock(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
 
 interface Entry {
   key: string;
@@ -26,7 +62,17 @@ export function Workspace() {
   const [question, setQuestion] = useState<Question | null>(null);
   const [prompt, setPrompt] = useState('');
   const [waiting, setWaiting] = useState(false);
+  const [turn, setTurn] = useState(false);
+  const [readAloud, setReadAloud] = useState(wasReadingAloud);
+  const readingAloud = useRef(readAloud);
+  const canReadAloud = useCanReadAloud();
   const [problem, setProblem] = useState<string | null>(null);
+  const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'working'>('idle');
+  const [spoken, setSpoken] = useState(0);
+  const recording = useRef<Recording | null>(null);
+  const mounted = useRef(true);
+  const focusPrompt = useRef(false);
+  const input = useRef<HTMLTextAreaElement>(null);
   const lastEventId = useRef(0);
   const turnHadMessage = useRef(false);
   const created = useRef<string | null>(null);
@@ -46,7 +92,7 @@ export function Workspace() {
       })
       .catch(() => {
         if (!cancelled) {
-          setProblem('Your AI could not start. Try closing and opening OfficeAssistant again.');
+          setProblem('OfficeAssistant could not start. Try closing and opening it again.');
         }
       });
     return () => {
@@ -67,6 +113,9 @@ export function Workspace() {
 
     const add = (kind: Entry['kind'], text: string) => {
       setEntries((current) => [...current, { key: String(nextKey.current++), kind, text }]);
+      if (readingAloud.current) {
+        say(text);
+      }
     };
 
     const handle = (event: AiEvent) => {
@@ -83,17 +132,22 @@ export function Workspace() {
         turnHadMessage.current = false;
         setWaiting(false);
         setQuestion(null);
+        // It has answered, so the box is ready for the next prompt
+        setPrompt('');
+        setTurn(false);
       } else if (event.name === 'error') {
-        add('error', data.message ?? 'Your AI could not answer. Try again.');
+        add('error', data.message ?? 'OfficeAssistant could not answer. Try again.');
         turnHadMessage.current = false;
         setWaiting(false);
         setQuestion(null);
+        // The prompt stays, so the person can send it again
+        setTurn(false);
       } else if (event.name === 'question') {
-        setQuestion({
-          id: String(data.id ?? ''),
-          text: data.text ?? 'Your AI needs an answer.',
-          options: data.options ?? ['OK']
-        });
+        const asked = data.text ?? 'OfficeAssistant needs an answer.';
+        setQuestion({ id: String(data.id ?? ''), text: asked, options: data.options ?? ['OK'] });
+        if (readingAloud.current) {
+          say(asked);
+        }
         setWaiting(false);
       }
     };
@@ -109,11 +163,11 @@ export function Workspace() {
           handle(event);
         }
         if (answer.lost) {
-          setProblem('Your AI session ended. Refresh the page to start again.');
+          setProblem('Your session ended. Refresh the page to start again.');
         }
       } catch {
         if (!stopped) {
-          setProblem('OfficeAssistant could not reach your AI. Trying again.');
+          setProblem('OfficeAssistant is not answering. Trying again.');
         }
       }
     };
@@ -130,20 +184,142 @@ export function Workspace() {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [entries, question]);
 
-  const send = async () => {
-    const text = prompt.trim();
-    if (!sessionId || !text || waiting || question) {
+  // Let go of the microphone when the page is left
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      hush();
+      recording.current?.cancel();
+      recording.current = null;
+    };
+  }, []);
+
+  const changeReadAloud = (on: boolean) => {
+    readingAloud.current = on;
+    setReadAloud(on);
+    if (!on) {
+      hush();
+    }
+    try {
+      window.localStorage.setItem(READ_ALOUD, on ? 'on' : 'off');
+    } catch {
+      // Not remembered, which only means it starts off next time
+    }
+  };
+
+  const speak = async () => {
+    if (voice !== 'idle') {
       return;
     }
-    setPrompt('');
+    // Stop talking, so the microphone hears only the person
+    hush();
+    setProblem(null);
+    setSpoken(0);
+    setVoice('starting');
+    try {
+      const started = await startRecording();
+      if (!mounted.current) {
+        started.cancel();
+        return;
+      }
+      recording.current = started;
+      setVoice('listening');
+    } catch (failure) {
+      if (mounted.current) {
+        setVoice('idle');
+        setProblem(microphoneProblem(failure));
+      }
+    }
+  };
+
+  const stopSpeaking = async () => {
+    const current = recording.current;
+    if (!current) {
+      return;
+    }
+    recording.current = null;
+    setVoice('working');
+    let text = '';
+    try {
+      const samples = await current.stop();
+      const id = await sendVoice(samples, navigator.language ?? '');
+      for (;;) {
+        const answer = await fetchVoiceText(id);
+        if (!mounted.current) {
+          return;
+        }
+        if (answer.state === 'done') {
+          text = (answer.text ?? '').trim();
+          break;
+        }
+        if (answer.state === 'failed') {
+          throw new VoiceProblem(answer.message ?? VOICE_FAILED);
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 500));
+      }
+    } catch (failure) {
+      if (mounted.current) {
+        setProblem(failure instanceof VoiceProblem ? failure.message : VOICE_FAILED);
+      }
+    }
+    if (mounted.current) {
+      setVoice('idle');
+      if (text) {
+        // Show the person their words, and send them
+        setPrompt(text);
+        await submit(text);
+      }
+    }
+  };
+
+  // Once the AI has answered, put the person back in the box for the next prompt
+  useEffect(() => {
+    if (turn) {
+      focusPrompt.current = true;
+    } else if (focusPrompt.current) {
+      focusPrompt.current = false;
+      input.current?.focus();
+    }
+  }, [turn]);
+
+  // Count the seconds while listening, and stop before it is too long to send
+  useEffect(() => {
+    if (voice !== 'listening') {
+      return;
+    }
+    const timer = window.setInterval(() => setSpoken((seconds) => seconds + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [voice]);
+
+  useEffect(() => {
+    if (voice === 'listening' && spoken >= MAX_SPEAKING_SECONDS) {
+      void stopSpeaking();
+    }
+  }, [voice, spoken]);
+
+  // Sends the prompt. It stays in the box until the AI has answered.
+  const submit = async (text: string) => {
+    if (!sessionId || !text || turn) {
+      return;
+    }
+    hush();
     setProblem(null);
     turnHadMessage.current = false;
+    setTurn(true);
     setWaiting(true);
     try {
       await sendAiMessage(sessionId, text);
     } catch {
       setWaiting(false);
+      setTurn(false);
       setProblem('Your message could not be sent. Try again.');
+    }
+  };
+
+  const send = async () => {
+    if (voice === 'idle') {
+      await submit(prompt.trim());
     }
   };
 
@@ -168,8 +344,9 @@ export function Workspace() {
     <div className="workspace">
       <section className="card prompt-card">
         <h2>What would you like to build?</h2>
-        <p className="detail">Tell your AI what you need. It will build and try it for you.</p>
+        <p className="detail">Tell OfficeAssistant what you need. It will build and try it for you.</p>
         <textarea
+          ref={input}
           className="prompt-input"
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
@@ -181,27 +358,72 @@ export function Workspace() {
           }}
           placeholder="For example, add a page where customers can book a time."
           aria-label="Your prompt"
-          disabled={!sessionId}
+          disabled={!sessionId || turn || voice !== 'idle'}
         />
         <div className="prompt-actions">
-          <button
-            type="button"
-            className="primary"
-            onClick={() => void send()}
-            disabled={!sessionId || !prompt.trim() || waiting || !!question}
-          >
-            Send
-          </button>
-          {waiting && <span className="detail">Your AI is working…</span>}
+          {/* One button at a time: Speak for an empty box, Send once there are words */}
+          {voice === 'listening' && (
+            <button type="button" className="primary speaking" onClick={() => void stopSpeaking()}>
+              Send
+            </button>
+          )}
+          {voice === 'idle' && !turn && (prompt.trim() || !canRecord()) && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void send()}
+              disabled={!sessionId || !prompt.trim()}
+            >
+              Send
+            </button>
+          )}
+          {voice === 'idle' && !turn && !prompt.trim() && canRecord() && (
+            <button type="button" onClick={() => void speak()} disabled={!sessionId}>
+              Speak
+            </button>
+          )}
+          {waiting && voice === 'idle' && <span className="detail">OfficeAssistant is working…</span>}
+        </div>
+        <div className="voice" aria-live="polite">
+          {voice === 'starting' && <p className="detail">Getting your microphone ready…</p>}
+          {voice === 'listening' && (
+            <p className="detail">
+              <span className="listening-mark" aria-hidden="true" />
+              Listening. {clock(spoken)}. Press Send when you have finished.
+            </p>
+          )}
+          {voice === 'working' && (
+            <>
+              <p className="detail">Turning your words into text. They will appear in the box above.</p>
+              <div className="progress-track" role="progressbar" aria-label="Turning your words into text">
+                <div className="progress-fill" />
+              </div>
+            </>
+          )}
         </div>
         {problem && <p className="problem">{problem}</p>}
       </section>
 
       <section className="card answers-card" aria-live="polite">
-        <h2>Your AI</h2>
+        <div className="answers-head">
+          <h2>OfficeAssistant</h2>
+          <label
+            className={canReadAloud ? 'read-aloud' : 'read-aloud unsupported'}
+            title={canReadAloud ? undefined : 'Reading aloud is not supported in this browser.'}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              checked={readAloud && canReadAloud}
+              onChange={(event) => changeReadAloud(event.target.checked)}
+              disabled={!canReadAloud}
+            />
+            Read answers aloud
+          </label>
+        </div>
         <div className="answers-scroll">
           {entries.length === 0 && !question && !waiting && (
-            <p className="detail">Your AI's answers will appear here.</p>
+            <p className="detail">OfficeAssistant's answers will appear here.</p>
           )}
           {entries.map((entry) => (
             <p key={entry.key} className={entry.kind === 'error' ? 'ai-error' : 'ai-answer'}>
@@ -221,11 +443,11 @@ export function Workspace() {
             </div>
           )}
           {waiting && (
-            <div className="progress-track" role="progressbar" aria-label="Your AI is working">
+            <div className="progress-track" role="progressbar" aria-label="OfficeAssistant is working">
               <div className="progress-fill" />
             </div>
           )}
-          {question && <p className="detail">Your AI is waiting for your answer.</p>}
+          {question && <p className="detail">OfficeAssistant is waiting for your answer.</p>}
           <div ref={end} />
         </div>
       </section>

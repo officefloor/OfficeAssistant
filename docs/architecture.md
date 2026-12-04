@@ -61,6 +61,7 @@ The `officeassistant` container holds:
 * The React front end, with TanStack Router and TanStack Query, built by Vite.
 * OfficeBuild's MCP server and command line tools. These build, try and deploy the applications.
 * Java, Maven, Node, AWS Emulator and the AWS command line, which OfficeBuild's tools use.
+* Whisper, from whisper.cpp, and its base model, which turn a spoken prompt into text.
 * Chromium and xpra, for a short testing window that confirms the display works.
 
 The `officeassistant-ai` container holds one AI provider's agent, and its own Chromium and xpra server for its browser.
@@ -83,8 +84,8 @@ The containers mount these folders from the person's home:
 | `~/.officefloor/user` | `/home/assistant` in `officeassistant` | OfficeAssistant's settings, sign ins and browser profile |
 | `~/.officefloor/ai/<provider>/home` | `/home/assistant` in `officeassistant-ai` | The AI's sign in, settings and browser profile |
 | `~/.officefloor/dev` | `/work` in both containers | One folder for each application the person is building |
-
 | `~/.officefloor/m2` | `/home/assistant/.m2` in `officeassistant` | The Maven repository, so components are downloaded from Maven Central once |
+
 The AI's home is separate, so its sign in and settings do not mix with OfficeAssistant's.
 Most small businesses have one application, so OfficeAssistant uses it without asking.
 The person chooses an application only when there is more than one.
@@ -145,9 +146,36 @@ This covers waits on the AI, and every long button step, such as Prepare release
 OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
 When the AI is signed in, the page has two areas side by side.
-The left is where the person types a prompt.
+The left is where the person types or speaks a prompt.
 The right is a rolling window of the AI's answers.
 For now it shows only the AI's output. The area will be simplified as the conversation grows.
+
+Only one button shows under the prompt box at a time, so there is never a choice to puzzle over.
+While the box is empty it is Speak. Once the person types, it is Send.
+
+The person speaks a prompt with two presses.
+Speak starts recording, the page says it is listening and for how long, and the button becomes Send.
+Send ends the recording, and the page shows a progress bar while the words are turned into text.
+The text then appears in the prompt box and is sent to the AI straight away. The AI copes with a word or two heard wrongly.
+A recording stops and is sent by itself just before two minutes.
+
+A typed or spoken prompt stays in the box, where it cannot be changed, while the AI works.
+When the AI has answered, the box clears for the next prompt.
+If the AI could not answer, the prompt stays so the person can send it again.
+
+The person's voice never leaves their computer.
+The browser records it, and sends the sound to OfficeAssistant's own back end as plain samples, in parts of at most half a megabyte, as the web server accepts only small requests.
+Whisper turns it into text inside the `officeassistant` container, one recording at a time.
+The sound is kept only until Whisper has finished, and neither the sound nor the text is written to a log.
+The browser tells Whisper its language, such as English, and Whisper works out the language itself when it does not know that one.
+So voice works the same with every AI provider, and the AI interface has nothing for it.
+
+The answer area has a toggle, Read answers aloud.
+Off, the answers are only shown. On, each answer and question is also read aloud, so the person can speak and be spoken to.
+The person's own browser does the reading, with a voice on their computer for their language where it has one, so nothing is added to the image.
+Reading stops when the person presses Speak, sends another prompt or turns the toggle off.
+The browser remembers the choice.
+OfficeAssistant checks the browser has the feature and at least one voice. Without both, the toggle is greyed and cannot be turned on, and hovering over it says reading aloud is not supported in this browser.
 
 The AI's name and picture sit in the top bar. Clicking the picture shows the model in use, and lets the person change it.
 The settings button beside it shows OfficeAssistant's checks, such as its version and whether its folders can be written.
@@ -215,6 +243,7 @@ Often non technical. So:
 
 * Every step is plain and fixed, never a sequence the AI decides.
 * Messages are plain words, saying what happened and what to do next.
+* The interface never mentions AI. OfficeAssistant is the assistant, and it is what works, answers and asks. The chosen AI is its brain, named only in the top right menu, and where the person signs in to it.
 * Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the interface, not decoration.
 * Nothing costs money without the person approving it first, and nothing surprises them with a bill.
 * The person signs in to each service themselves, agrees to terms themselves, and types passwords themselves, on a page the AI never sees.
@@ -246,4 +275,6 @@ OfficeAssistant opens in the person's own browser.
 `OfficeAI_Gemini` is the free tier option, with a Google AI Studio key, its own browser and home folder, and the same OfficeBuild tools.
 OfficeBootstrap asks which one to use, and starts only that image. Set up again asks again.
 OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
-Next is voice prompts, and simplifying the answer area as the conversation grows.
+The person can speak a prompt, which Whisper turns into text in the prompt box and sends to the AI.
+A toggle has the browser read the answers aloud.
+Next is simplifying the answer area as the conversation grows.

@@ -1,8 +1,43 @@
-# OfficeAssistant's image: the OfficeFloor application, its front end, and the
-# Chromium browser shown on the person's screen through xpra.
+# OfficeAssistant's image: the OfficeFloor application, its front end, Whisper
+# for spoken prompts, and the Chromium browser shown on the person's screen
+# through xpra.
 #
 # Built from what Maven has already built, so build first: mvn package
 # Then: ./build-image.sh, which does both.
+
+# Whisper, which turns what the person says into text inside the container, so
+# their voice never leaves their computer. whisper.cpp and its model are MIT.
+# Built for any processor of the image's kind, not only the one building it.
+FROM debian:bookworm-slim AS whisper
+
+ARG WHISPER_COMMIT=96ec4d9823e9d0211944172da35f9f29134af990
+ARG WHISPER_MODEL_SHA256=60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe
+
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends build-essential ca-certificates cmake curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# whisper.cpp 1.9.6, by its commit so it can never change
+RUN mkdir -p /tmp/whisper /out \
+ && curl --fail --silent --show-error --location \
+      "https://github.com/ggml-org/whisper.cpp/archive/${WHISPER_COMMIT}.tar.gz" \
+      | tar --extract --gzip --strip-components=1 --directory /tmp/whisper \
+ && cmake -S /tmp/whisper -B /tmp/whisper/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DGGML_NATIVE=OFF \
+      -DGGML_OPENMP=OFF \
+      -DWHISPER_BUILD_TESTS=OFF \
+      -DWHISPER_BUILD_SERVER=OFF \
+ && cmake --build /tmp/whisper/build --target whisper-cli --parallel \
+ && cp /tmp/whisper/build/bin/whisper-cli /tmp/whisper/LICENSE /out/ \
+ && rm -rf /tmp/whisper
+
+# The base model, which understands many languages, checked so it is the one expected
+RUN curl --fail --silent --show-error --location \
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
+      --output /out/ggml-base.bin \
+ && echo "${WHISPER_MODEL_SHA256}  /out/ggml-base.bin" | sha256sum --check
 
 FROM debian:bookworm-slim
 
@@ -20,7 +55,8 @@ RUN apt-get update \
  && echo "deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists bookworm main" \
       > /etc/apt/sources.list.d/xpra.list
 
-# The browser and its display, and Java for the server. Chromium is the open
+# The browser and its display, Java for the server, and the JDK and Maven that
+# OfficeBuild's tools build the person's applications with. Chromium is the open
 # source browser Chrome is built on, so it runs and updates from Debian.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
@@ -29,7 +65,8 @@ RUN apt-get update \
       curl \
       fonts-liberation \
       fonts-noto-color-emoji \
-      openjdk-17-jre-headless \
+      maven \
+      openjdk-17-jdk-headless \
       xpra=7.0-r0-1 \
       xpra-x11=7.0-r0-1 \
       xvfb \
@@ -50,6 +87,10 @@ ENV HOME=/home/assistant \
     OFFICEASSISTANT_WORK=/work \
     XDG_RUNTIME_DIR=/home/assistant/.run \
     LANG=C.UTF-8
+
+# Whisper and its model change least of all, so come first
+COPY --from=whisper /out/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /out/ggml-base.bin /out/LICENSE /usr/local/share/officeassistant/whisper/
 
 # Libraries change least, so are a layer of their own, and an update usually
 # downloads only the application's own small jar

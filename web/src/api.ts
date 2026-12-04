@@ -43,7 +43,7 @@ export interface AiStatus {
 export async function fetchAiStatus(): Promise<AiStatus> {
   const response = await fetch('/api/ai/status');
   if (!response.ok) {
-    throw new Error(`Your AI did not answer (${response.status})`);
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -51,7 +51,7 @@ export async function fetchAiStatus(): Promise<AiStatus> {
 export async function showAiSignIn(): Promise<void> {
   const response = await fetch('/api/ai/signin', { method: 'POST' });
   if (!response.ok) {
-    throw new Error(`Your AI could not show its sign in (${response.status})`);
+    throw new Error(`The sign in could not be shown (${response.status})`);
   }
 }
 
@@ -62,7 +62,7 @@ export async function setAiModel(model: string): Promise<void> {
     body: JSON.stringify({ model })
   });
   if (!response.ok) {
-    throw new Error(`Your AI could not change its model (${response.status})`);
+    throw new Error(`The model could not be changed (${response.status})`);
   }
 }
 
@@ -89,7 +89,7 @@ export interface AiEvents {
 export async function createAiSession(): Promise<string> {
   const response = await fetch('/api/ai/sessions', { method: 'POST' });
   if (!response.ok) {
-    throw new Error(`Your AI could not start (${response.status})`);
+    throw new Error(`OfficeAssistant could not start (${response.status})`);
   }
   return (await response.json()).id;
 }
@@ -119,7 +119,7 @@ export async function answerAiQuestion(session: string, id: string, answer: stri
 export async function fetchAiEvents(session: string, after: number): Promise<AiEvents> {
   const response = await fetch(`/api/ai/events?session=${encodeURIComponent(session)}&after=${after}`);
   if (!response.ok) {
-    throw new Error(`Your AI did not answer (${response.status})`);
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -129,4 +129,60 @@ export async function deleteAiSession(session: string): Promise<void> {
     method: 'DELETE',
     keepalive: true
   });
+}
+
+// The web server accepts only small requests, so a recording is sent in parts
+const VOICE_PART = 512 * 1024;
+
+export interface VoiceText {
+  state: 'receiving' | 'working' | 'done' | 'failed';
+  text: string | null;
+  message: string | null;
+}
+
+// Thrown with a message that is plain enough to show the person
+export class VoiceProblem extends Error {}
+
+async function voiceProblem(response: Response): Promise<VoiceProblem> {
+  try {
+    const message = (await response.json()).message;
+    if (typeof message === 'string' && message) {
+      return new VoiceProblem(message);
+    }
+  } catch {
+    // Not an answer of ours, so say the usual
+  }
+  return new VoiceProblem('Your words could not be turned into text. Try again, or type what you need.');
+}
+
+// Sends the samples of a recording, and gives its identifier to ask for the text
+export async function sendVoice(samples: ArrayBuffer, language: string): Promise<string> {
+  let recording: string | null = null;
+  let sent = 0;
+  do {
+    const part = samples.slice(sent, sent + VOICE_PART);
+    sent += part.byteLength;
+    const query = new URLSearchParams({ language, last: String(sent >= samples.byteLength) });
+    if (recording) {
+      query.set('recording', recording);
+    }
+    const response: Response = await fetch(`/api/voice?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: part
+    });
+    if (!response.ok) {
+      throw await voiceProblem(response);
+    }
+    recording = (await response.json()).id;
+  } while (sent < samples.byteLength);
+  return recording as string;
+}
+
+export async function fetchVoiceText(recording: string): Promise<VoiceText> {
+  const response = await fetch(`/api/voice?recording=${encodeURIComponent(recording)}`);
+  if (!response.ok) {
+    throw await voiceProblem(response);
+  }
+  return response.json();
 }

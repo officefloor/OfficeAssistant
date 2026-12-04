@@ -37,7 +37,7 @@ The containers mount these folders from the person's computer:
 * `~/.officefloor/ai/<provider>/home`, at `/home/assistant` in `officeassistant-ai`, for the AI's sign in, settings and browser profile.
 * `~/.officefloor/dev`, at `/work` in both containers, holding one folder for each application.
 
-The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Chromium and the xpra server.
+The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Whisper for spoken prompts, Chromium and the xpra server.
 OfficeBuild's MCP server also listens on 7879, on the Docker network only, for the AI container.
 Only three ports are published, all on `127.0.0.1`: 7878 for the web interface, 14500 for the testing window and 14501 for the AI's browser.
 The `officeassistant-ai` container holds the chosen AI provider, with its own Chromium and xpra server.
@@ -56,6 +56,7 @@ It is an OfficeFloor application, so it uses its own componentry.
 * Versions come from OfficeFloor's BOM. OfficeBuild's MCP server and command line tools are dependencies of this image.
 * OfficeBuild provides the MCP server, `officebuild_mcp`, and the command line tools. OfficeAssistant contains them in its image and provides the web interface, typed and voice prompts, and the AI's feedback.
 * OfficeAssistant has no MCP server of its own. Never add one here. The AI container reaches OfficeBuild's MCP server over the Docker network.
+* Spoken prompts are turned into text by Whisper, from whisper.cpp, inside the container. The person's voice never leaves their computer, and no AI image is involved.
 * The work happens inside the container. No AWS account is needed until the person has an application to deploy. AWS Emulator runs in the container only to prototype the person's application locally, through OfficeBuild, never for OfficeAssistant itself.
 * Signing in, later, is to OfficeHQ, a central service for managing people and booking support calls. Not to anything in the image.
 
@@ -73,6 +74,7 @@ Often non technical. So:
 
 * Every step is plain and fixed, never a sequence the AI decides.
 * Messages are plain words, saying what happened and what to do next.
+* The interface never mentions AI. OfficeAssistant is the assistant, and it is what works, answers and asks. The chosen AI is its brain, named only in the top right menu, and where the person signs in to it.
 * Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the interface, not decoration.
 * Nothing costs money without the person approving it first, and nothing surprises them with a bill.
 * The person signs in to each service themselves, agrees to terms themselves, and types passwords themselves, on a page the AI never sees.
@@ -111,6 +113,8 @@ OfficeAssistant itself has no MCP server.
 `OfficeAI_Gemini` implements the AI interface with a Google AI Studio API key, the free tier option, its own browser and home folder, and OfficeBuild's MCP tools.
 OfficeBootstrap drives the containers from its configuration. The local configuration starts both AI images. It asks which to use the first time, remembers the choice, and asks again only on Set up again. The published configuration adds them when the images are published.
 OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
-Next: voice prompts, and simplifying the answer area, then `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
+The person can also speak a prompt. Only one button shows at a time: Speak while the box is empty, and Send once words are typed or recording has started. Send ends the recording, the browser sends the sound to `POST /api/voice`, Whisper turns it into text, and `GET /api/voice` gives the text, which appears in the prompt box and is sent to the AI straight away. A typed or spoken prompt stays in the box until the AI has answered, then the box clears for the next one.
+The answer area has a toggle, Read answers aloud. Off, the answers are only shown. On, the person's own browser also reads each answer and question aloud, with nothing added to the image. The browser remembers the choice. In a browser that cannot read aloud, or has no voice to read with, the toggle is greyed, and hovering over it says so.
+Next: simplifying the answer area, then `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.

@@ -218,7 +218,7 @@ public class AiSessionLogic {
 		return ((text == null) || text.isBlank()) ? null : text;
 	}
 
-	private static String query(ServerHttpConnection connection, String name) {
+	static String query(ServerHttpConnection connection, String name) {
 		String uri = connection.getRequest().getUri();
 		int start = uri.indexOf('?');
 		if (start < 0) {
@@ -243,10 +243,10 @@ public class AiSessionLogic {
 	}
 
 	private static void unavailable(ServerHttpConnection connection) throws IOException {
-		error(connection, 503, "Your AI is not answering. It may still be starting.");
+		error(connection, 503, "OfficeAssistant is not ready. It may still be starting.");
 	}
 
-	private static void error(ServerHttpConnection connection, int status, String message) throws IOException {
+	static void error(ServerHttpConnection connection, int status, String message) throws IOException {
 		writeJson(connection, status, Map.of("message", message));
 	}
 
@@ -262,7 +262,7 @@ public class AiSessionLogic {
 		}
 	}
 
-	private static void writeJson(ServerHttpConnection connection, int status, Object value) throws IOException {
+	static void writeJson(ServerHttpConnection connection, int status, Object value) throws IOException {
 		write(connection, status, mapper.writeValueAsString(value).getBytes(StandardCharsets.UTF_8));
 	}
 

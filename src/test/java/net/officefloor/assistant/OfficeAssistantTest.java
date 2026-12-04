@@ -4,7 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.nio.file.Files;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -86,6 +89,24 @@ public class OfficeAssistantTest {
 				.method(HttpMethod.POST).header("content-type", "application/json")
 				.entity("{\"session\":\"00000000000000000000000000000000\",\"text\":\"hello\"}"));
 		assertEquals(404, response.getStatus().getStatusCode(), "Should say there is no such session");
+	}
+
+	@Test
+	public void voiceWhenWhisperIsNotInstalled() throws Exception {
+		assumeFalse(Files.isExecutable(VoiceLogic.getWhisper()), "Whisper is installed");
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/voice?last=true")
+				.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("sound"));
+		String entity = response.getEntity(null);
+		assertEquals(503, response.getStatus().getStatusCode(), "Should say voice is not ready: " + entity);
+		assertTrue(mapper.readTree(entity).get("message").asString().contains("Type"),
+				"Should say to type instead: " + entity);
+	}
+
+	@Test
+	public void textForAnUnknownRecording() throws Exception {
+		MockHttpResponse response = this.server.send(
+				MockHttpServer.mockRequest("/api/voice?recording=00000000000000000000000000000000"));
+		assertEquals(404, response.getStatus().getStatusCode(), "Should say there is no such recording");
 	}
 
 	@Test
