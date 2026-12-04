@@ -184,6 +184,7 @@ Answer `202` with no body.
 Ends the session and stops the agent's work.
 
 Answer `204` with no body.
+An unknown session answers `404`.
 
 ## When a request fails
 
@@ -197,13 +198,17 @@ OfficeAssistant decides what to do, and chooses every word the person sees.
 | `403` | The request came from a web page, as it carries an `Origin` header. OfficeAssistant calls from its server, so sends none. This stops a page the AI's own browser visits from driving the AI | Every endpoint under `/api` |
 | `404` | No session has this `id`, or no question with this `id` is waiting for an answer | Every endpoint naming a session |
 | `409` | The AI is not signed in, so cannot work. `GET /api/status` answers `ready: false` | `POST /api/sessions/{id}/messages` |
-| `415` | The request has a body that is not JSON | Any request with a body |
+| `415` | The request has a body that is not JSON, including JSON that cannot be read | Any request with a body |
+
+A request that fails more than one way answers the first that applies, in this order: `403`, `404`, `415`, `400`, `409`.
+A missing body, where one is needed, is a missing value, so `400`.
 
 Starting and ending a session work while signed out, so OfficeAssistant can open its page before the person signs in.
 A message is refused with `409`, so the person is asked to sign in before anything is sent.
 
 Once a turn has started, a failure arrives as the `error` event instead, as the request has already been answered.
 Its `reason` is one of a fixed set. The AI sends no words with it.
+A turn ends with exactly one `done` or one `error`, never both.
 
 | Reason | Means | OfficeAssistant |
 | --- | --- | --- |
@@ -217,6 +222,7 @@ Its `reason` is one of a fixed set. The AI sends no words with it.
 | `failed` | Anything else | Asks the person to try again |
 
 An AI maps each failure of its provider to one of these.
+A provider refusing the key, such as `401` or `403`, is `signed_out`. A provider asking for payment, such as `402`, is `billing`.
 A failure that fits none is `failed`, never a new reason.
 A new reason is a change to this interface, and OfficeAssistant handles it first.
 
