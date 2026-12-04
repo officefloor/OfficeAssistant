@@ -230,6 +230,10 @@ Only the AI reads words, in the person's prompts. Every other answer is a status
 
 ## What the AI may do
 
+Before working on an application, the AI reads the guide at the application's root, `AGENTS.md`, and follows it.
+It says how the application is laid out, how to add components, and the rules of each stage, such as writing no tests while prototyping.
+Each AI reads it in its own way, so one guide serves every provider.
+
 The AI container may:
 
 * Read and change the person's applications in the work folder.
