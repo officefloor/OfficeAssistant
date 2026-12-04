@@ -32,6 +32,9 @@ Usage metrics are central to every stage:
 * **Once live,** recording carries on. A small business has few visitors, so this real usage is what lets the AI give the person useful feedback and suggest improvements.
 
 The same recording works on AWS Emulator and on AWS, so it is part of every application, not added for each one.
+It is an OfficeCloud part, in the template from its first release: a small script in the front end sends each event to `/api/metrics`, and the back end writes it as a structured log line to CloudWatch Logs.
+Nothing new is deployed for it, as Lambda already sends its logs there, and a small business stays well inside the free 5 GB a month.
+The AI reads the metrics with Logs Insights queries, charged per GB scanned, cents at this size. They are kept for 13 months, then deleted by themselves.
 
 The metrics identify no one. They record pages, actions, paths through the application, timings, where people give up, and errors.
 A visit is linked only by a random id that changes each visit.
@@ -54,6 +57,8 @@ When the application exists and the person wants something new, the gathering is
 The AI then writes a short summary of the requirements, kept with the change.
 
 For a new application, OfficeAssistant then seeds the base application from the template, and prototyping begins.
+Seeding names the application from the summary, in lower case with hyphens, such as `cake-orders`, unique among the person's applications.
+That name names everything deployed for it in AWS.
 
 ## Prototyping
 
@@ -96,7 +101,7 @@ When the person is happy, they press **Changes good, release them**.
 
 The first time, the person makes two choices, then they are set up:
 
-1. **Where the application runs.** AWS first. Azure may be offered later. The person's account is set up, with the AI's help if they have none.
+1. **Where the application runs.** AWS first. Azure may be offered later. The person's account is set up, with the AI's help if they have none. The AI suggests the Region nearest the person's customers, and the person confirms it.
 2. **Where the code is kept,** always as a private repository:
    * **The cloud's own store,** such as AWS CodeCommit. It is set up by itself, in the person's own account, with no other service needed.
    * **GitHub or GitLab.** The AI helps the person set it up.
