@@ -32,10 +32,10 @@ Usage metrics are central to every stage:
 * **Once live,** recording carries on. A small business has few visitors, so this real usage is what lets the AI give the person useful feedback and suggest improvements.
 
 The same recording works on AWS Emulator and on AWS, so it is part of every application, not added for each one.
-It is an OfficeCloud part, in the template from its first release: a small script in the front end sends each event to `/api/alive`, and the back end writes it as a structured log line to CloudWatch Logs.
+It is an OfficeCloud part, in the template from its first release: a small script in the front end sends each event to `/api/alive`, and the back end writes it as a structured log line to CloudWatch Logs. OfficeCloud's Vite plugin adds the script to every page, and `UsageEndpoint` writes each line.
 Ad blockers stop requests to paths and scripts named for metrics, analytics or tracking, so neither the path nor the script uses those words.
 Nothing new is deployed for it, as Lambda already sends its logs there, and a small business stays well inside the free 5 GB a month.
-The AI reads the metrics with Logs Insights queries, charged per GB scanned, cents at this size. They are kept for 13 months, then deleted by themselves.
+The AI reads the metrics with Logs Insights queries, charged per GB scanned, cents at this size. They are kept for 30 days, as long as the function's other logs, then deleted by themselves. A small business changes its application often, and mostly cares about the last month.
 
 The metrics identify no one. They record pages, actions, paths through the application, timings, where people give up, and errors.
 A visit is linked only by a random id that changes each visit.
@@ -186,18 +186,19 @@ Done so far, on 4 December 2026:
 Done on 5 December 2026:
 
 * The Vite plugin is `@officefloor/officecloud-vite`, and the template names it by version, as it will once published, never by a `file:` path. Until then it comes from a local registry, as Maven's components come from `~/.m2/repository`. OfficeCloud's `frontend/vite-plugin/install-local.sh` tests it and publishes it to Verdaccio, in the container `officeassistant-registry` on `127.0.0.1:4873`, starting it when not running. OfficeBootstrap's local configuration starts the same registry, on its network. pnpm on this computer finds it through `~/.config/pnpm/config.yaml`, which also lets through a package published in the last day, as pnpm 12 refuses one otherwise. So `package.json` is the same locally and when published.
+* Usage metrics, decided in OfficeCloud's `docs/decisions.md`. The Vite plugin adds `alive.js` to every built page, sending pages, actions, load times and errors to `POST /api/alive`. `UsageEndpoint` in `officecloud_lambda` writes each as a line of JSON to standard output, so on Lambda to the function's log group, kept 30 days. The template links the endpoint, its test checks the page sends and the back end takes it, and `AGENTS.md` tells the AI to name each action with `data-action`. Locally the lines go to the console. Still to check on AWS: the lines in the log group and a Logs Insights query over them.
 
 ## Building it
 
 In this order. Each step is proven before the next starts.
 
 1. **The Vite plugin from a local registry.** Done, see Done so far.
-2. **Usage metrics in OfficeCloud.** A part recording page views, actions, timings and errors: a small script in the front end sends each to `/api/alive`, and the back end writes it as a structured log line to CloudWatch Logs, kept 13 months, on AWS Emulator and AWS alike. It identifies no one. Add it to the template.
+2. **Usage metrics in OfficeCloud.** Done, see Done so far.
 3. **Release the template.** A release job making one zip on Maven Central, without `target`, `node_modules` or `dist`. The platform BOM names its version, and OfficeBuild fixes its coordinates when built, with the command that unpacks it.
 4. **OfficeAssistant's image.** Install pnpm and `officecloud-vite-mcp` at fixed versions, with every other component's MCP server, so nothing is fetched while building. Locally, pnpm in the container takes `@officefloor` from the registry by its name, `http://officeassistant-registry:4873/`, with the same two settings as on this computer. The container's home is a volume, and pnpm 12 ignores `npm_config_` variables, so the local configuration points pnpm at settings of its own. OfficeBootstrap's end to end test, `./e2e/run.sh`, gains the same local form as its `local/configuration.json`: it mounts `~/.m2/repository` and starts the local registry, so it builds with every component built on this computer, nothing published. Everything is published only once that passes locally, in order: Maven Central and npm, then the images, then OfficeBootstrap's configuration, whose `site.yml` runs the tests again against what was published.
 5. **Seeding.** After requirements gathering, OfficeAssistant unpacks the template, names the application from the summary, and writes in its OfficeBuild's version and the plugin's version.
 6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right.
-7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place.
+7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place. The usage lines go to the emulator's log group, as Lambda's would, so the AI's Logs Insights queries work the same locally. The emulator keeps them only while it runs.
 8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
 9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The first release chooses AWS, the Region and where the code is kept.
 10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
