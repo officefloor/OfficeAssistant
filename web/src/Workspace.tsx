@@ -48,7 +48,7 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-interface Entry {
+export interface Entry {
   key: string;
   kind: 'answer' | 'error';
   text: string;
@@ -66,17 +66,22 @@ interface WorkspaceProps {
   // What the person asked for after a release, to send once this conversation starts
   carried: string | null;
   onCarried: () => void;
+  // What was shown before a new conversation started in the same project, so
+  // the page reads as one conversation
+  earlier: Entry[];
+  onEntries: (entries: Entry[]) => void;
   // Starts a change after a release, carrying what the person asked for into
   // its conversation. Throws with the words to show when it can not.
   onStartChange: (text: string) => Promise<void>;
 }
 
-export function Workspace({ stage, carried, onCarried, onStartChange }: WorkspaceProps) {
+export function Workspace({ stage, carried, onCarried, earlier, onEntries, onStartChange }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
-  const [entries, setEntries] = useState<Entry[]>([]);
+  const [entries, setEntries] = useState<Entry[]>(earlier);
   const [question, setQuestion] = useState<Question | null>(null);
-  const [prompt, setPrompt] = useState('');
+  // Words carried from before a change started show at once, waiting to be sent
+  const [prompt, setPrompt] = useState(carried ?? '');
   const [waiting, setWaiting] = useState(false);
   const [turn, setTurn] = useState(false);
   const [readAloud, setReadAloud] = useState(wasReadingAloud);
@@ -92,7 +97,7 @@ export function Workspace({ stage, carried, onCarried, onStartChange }: Workspac
   const lastEventId = useRef(0);
   const turnHadMessage = useRef(false);
   const created = useRef<string | null>(null);
-  const nextKey = useRef(1);
+  const nextKey = useRef(earlier.length + 1);
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -206,6 +211,10 @@ export function Workspace({ stage, carried, onCarried, onStartChange }: Workspac
       void submit(carried);
     }
   }, [sessionId]);
+
+  useEffect(() => {
+    onEntries(entries);
+  }, [entries]);
 
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -457,7 +466,7 @@ export function Workspace({ stage, carried, onCarried, onStartChange }: Workspac
           }}
           placeholder="For example, add a page where customers can book a time."
           aria-label="Your prompt"
-          disabled={!sessionId || turn || voice !== 'idle'}
+          disabled={!sessionId || turn || voice !== 'idle' || carried !== null}
         />
         <div className="prompt-actions">
           {recordable && (
@@ -465,7 +474,7 @@ export function Workspace({ stage, carried, onCarried, onStartChange }: Workspac
               type="button"
               className={speaking ? 'speaking' : undefined}
               onClick={() => void speak()}
-              disabled={!sessionId || turn || voice !== 'idle'}
+              disabled={!sessionId || turn || voice !== 'idle' || carried !== null}
             >
               Speak
             </button>
@@ -476,7 +485,7 @@ export function Workspace({ stage, carried, onCarried, onStartChange }: Workspac
               type="button"
               className="primary"
               onClick={() => void (speaking ? stopSpeaking() : send())}
-              disabled={!speaking && (voice !== 'idle' || turn || !sessionId || !prompt.trim())}
+              disabled={!speaking && (voice !== 'idle' || turn || !sessionId || !prompt.trim() || carried !== null)}
             >
               Send
             </button>

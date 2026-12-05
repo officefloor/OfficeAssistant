@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fetchAiStatus,
@@ -10,6 +10,7 @@ import {
   type Projects
 } from './api';
 import { changeFailure } from './failures';
+import type { Entry } from './Workspace';
 import { projectFailure } from './projects';
 import { Workspace } from './Workspace';
 
@@ -142,12 +143,17 @@ export function Welcome() {
   // What the person asked for after a release, carried into the conversation
   // of the change it starts
   const [carried, setCarried] = useState<string | null>(null);
+  // What the conversation showed, by project, kept for the next conversation in it
+  const shown = useRef<{ project: string | null; entries: Entry[] }>({ project: null, entries: [] });
 
   // A new conversation for each project, so the AI works in the one chosen, for
   // each change, so the AI reads its questions, and for building once they are
   // worked through
   if (ai.isSuccess && ai.data.available && ai.data.ready && active) {
     const building = change?.stage === 'prototyping';
+    // The same project, or the one before it was renamed, as its name is gone
+    const before = shown.current.project;
+    const continues = before === active || (before !== null && !projects.data!.projects.includes(before));
     const begin = async (text: string) => {
       try {
         await startChange();
@@ -163,6 +169,10 @@ export function Welcome() {
         stage={change?.stage ?? null}
         carried={change?.stage === 'released' ? null : carried}
         onCarried={() => setCarried(null)}
+        earlier={continues ? shown.current.entries : []}
+        onEntries={(entries) => {
+          shown.current = { project: active, entries };
+        }}
         onStartChange={begin}
       />
     );
