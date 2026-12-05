@@ -210,6 +210,20 @@ export interface Change {
   id: string | null;
 }
 
+// The person's application, run for them to try after each turn
+export interface Application {
+  state: 'stopped' | 'starting' | 'running' | 'failed';
+  reason: string | null;
+}
+
+export async function fetchApplication(): Promise<Application> {
+  const response = await fetch('/api/application');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
 export async function fetchProjects(): Promise<Projects> {
   const response = await fetch('/api/projects');
   if (!response.ok) {

@@ -1,0 +1,3 @@
+getApplication:
+  class: net.officefloor.assistant.ApplicationLogic
+  method: getApplication

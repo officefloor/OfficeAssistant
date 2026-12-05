@@ -109,6 +109,24 @@ public class Change {
 	}
 
 	/**
+	 * What the person tries in the application, and where what they do in it is
+	 * kept.
+	 *
+	 * @param change      Change whose usage is put back.
+	 * @param prompt      Prompt being tried, as
+	 *                    <code>&lt;change&gt;/&lt;prompt&gt;</code>.
+	 * @param startedFrom Prompt the change started from, whose usage is also put
+	 *                    back, or <code>null</code>.
+	 */
+	public record Trying(String change, String prompt, String startedFrom) {
+	}
+
+	/**
+	 * Prompt tried until prompts are kept, the first of each change.
+	 */
+	static final String FIRST_PROMPT = "0000";
+
+	/**
 	 * Folder of the changes in a project.
 	 */
 	public static final String CHANGES = "changes";
@@ -251,6 +269,37 @@ public class Change {
 				stage = released(git) ? Stage.GATHERING : Stage.NEW;
 			}
 			return new View(stage.name().toLowerCase(Locale.ROOT), id);
+		} catch (Git.GitException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Obtains what the person tries: the change being prototyped, or the last
+	 * released, so what they do before the next change's first prompt belongs to
+	 * the release.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link Trying}, or <code>null</code> when there is nothing to try
+	 *         yet, as for a new project still being asked its questions.
+	 */
+	public Trying trying(Path folder) {
+		Git git = new Git(folder);
+		if (!git.isRepository()) {
+			return null;
+		}
+		try {
+			String last = null;
+			if (git.has(Git.MAIN, CHANGES)) {
+				last = git.folders(Git.MAIN, CHANGES).stream().filter((name) -> ID.matcher(name).matches())
+						.max(String::compareTo).orElse(null);
+			}
+			String lastPrompt = (last == null) ? null : last + "/" + FIRST_PROMPT;
+			String id = changeId(git.branch());
+			if ((id != null) && git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
+				return new Trying(id, id + "/" + FIRST_PROMPT, lastPrompt);
+			}
+			return (last == null) ? null : new Trying(last, lastPrompt, null);
 		} catch (Git.GitException ex) {
 			return null;
 		}

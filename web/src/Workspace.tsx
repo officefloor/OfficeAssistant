@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   answerAiQuestion,
   createAiSession,
   deleteAiSession,
   fetchAiEvents,
+  fetchApplication,
   fetchVoiceText,
   sendAiMessage,
   sendVoice,
@@ -13,7 +14,7 @@ import {
   type AiEvent,
   type Change
 } from './api';
-import { answerFailure, messageFailure, turnFailure } from './failures';
+import { answerFailure, applicationFailure, messageFailure, turnFailure } from './failures';
 import { canSpeak, hush, say, useCanReadAloud } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
 
@@ -99,6 +100,13 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const created = useRef<string | null>(null);
   const nextKey = useRef(earlier.length + 1);
   const end = useRef<HTMLDivElement>(null);
+
+  // The application, started for the person to try once the AI has answered
+  const application = useQuery({
+    queryKey: ['application'],
+    queryFn: fetchApplication,
+    refetchInterval: 1000
+  }).data;
 
   useEffect(() => {
     let cancelled = false;
@@ -218,7 +226,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
 
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [entries, question]);
+  }, [entries, question, application?.state]);
 
   // Let go of the microphone when the page is left
   useEffect(() => {
@@ -444,6 +452,22 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
             <div className="progress-track" role="progressbar" aria-label="OfficeAssistant is working">
               <div className="progress-fill" />
             </div>
+          )}
+          {!turn && application?.state === 'starting' && (
+            <div className="application-state">
+              <p className="detail">Starting your application, so you can try it…</p>
+              <div className="progress-track" role="progressbar" aria-label="Starting your application">
+                <div className="progress-fill" />
+              </div>
+            </div>
+          )}
+          {!turn && application?.state === 'running' && (
+            <p className="detail application-state">
+              Your application is open in its own window. Try it, then say what to change.
+            </p>
+          )}
+          {!turn && application?.state === 'failed' && (
+            <p className="ai-error application-state">{applicationFailure(application.reason)}</p>
           )}
           {question && <p className="detail">OfficeAssistant is waiting for your answer.</p>}
           <div ref={end} />

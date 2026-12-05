@@ -114,6 +114,9 @@ public class AiSessionLogic {
 			error(connection, 400, "There is nothing to send.");
 			return;
 		}
+
+		// The application is changed, so stopped and its window closed first
+		Application.get().stop();
 		try {
 			byte[] request = mapper.writeValueAsString(Map.of("text", prompt)).getBytes(StandardCharsets.UTF_8);
 			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST",
@@ -425,7 +428,8 @@ public class AiSessionLogic {
 		}
 
 		/**
-		 * Takes the change's requirements once the AI has written them.
+		 * Takes the change's requirements once the AI has written them, then
+		 * starts the application for the person to try.
 		 */
 		private static void turnDone() {
 			try {
@@ -433,6 +437,11 @@ public class AiSessionLogic {
 			} catch (RuntimeException ex) {
 				// The requirements are taken after the next turn
 				System.err.println("The requirements could not be taken");
+			}
+			try {
+				Application.get().start(Projects.get().trying());
+			} catch (RuntimeException ex) {
+				System.err.println("The application could not be started");
 			}
 		}
 

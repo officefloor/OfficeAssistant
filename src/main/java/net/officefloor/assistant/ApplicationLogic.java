@@ -1,0 +1,29 @@
+package net.officefloor.assistant;
+
+import java.io.IOException;
+
+import net.officefloor.server.http.ServerHttpConnection;
+
+/**
+ * Answers <code>/api/application</code>: the state of the person's
+ * application, run for them to try.
+ * <p>
+ * Every answer is a state or a fixed reason. The page chooses the words.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ApplicationLogic {
+
+	/**
+	 * Answers <code>GET /api/application</code>: <code>stopped</code>,
+	 * <code>starting</code>, <code>running</code>, or <code>failed</code> with a
+	 * fixed reason, such as <code>build_failed</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getApplication(ServerHttpConnection connection) throws IOException {
+		AiSessionLogic.writeJson(connection, 200, Application.get().view());
+	}
+
+}

@@ -63,9 +63,59 @@ public class OfficeAssistantTest {
 		}, this.mcp::add));
 	}
 
+	/**
+	 * Fixed reason the application fails with, once started.
+	 */
+	private static final String BUILD_FAILED = "build_failed";
+
 	@AfterEach
 	public void noProjects() {
 		Projects.use(null);
+		Application.use(null);
+	}
+
+	@Test
+	public void application() throws Exception {
+		Application application = new Application(new Application.Runner() {
+
+			@Override
+			public Application.Started run(Change.Trying trying) {
+				return new Application.Started(BUILD_FAILED, null, null);
+			}
+
+			@Override
+			public void stop() {
+			}
+		}, new Application.Window() {
+
+			@Override
+			public void open(String address, java.nio.file.Path certificate) {
+			}
+
+			@Override
+			public void close() {
+			}
+		});
+		Application.use(application);
+		JsonNode stopped = this.application(200);
+		assertEquals("stopped", stopped.get("state").asString());
+		assertTrue(stopped.get("reason").isNull(), "No reason: " + stopped);
+
+		// Failed, with its fixed reason for the page to choose the words
+		application.start(new Change.Trying("2026-12-05T10-15-00Z", "2026-12-05T10-15-00Z/0000", null));
+		long end = System.currentTimeMillis() + 10_000;
+		while (!"failed".equals(this.application(200).get("state").asString())) {
+			assertTrue(System.currentTimeMillis() < end, "Should fail");
+			Thread.sleep(20);
+		}
+		assertEquals(BUILD_FAILED, this.application(200).get("reason").asString());
+	}
+
+	private JsonNode application(int status) throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/application"));
+		String entity = response.getEntity(null);
+		assertEquals(status, response.getStatus().getStatusCode(), "Should answer: " + entity);
+		return mapper.readTree(entity);
 	}
 
 	@Test

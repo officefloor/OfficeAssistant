@@ -131,9 +131,16 @@ public class Projects {
 				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
 				return status.available ? status.provider : null;
 			}, Clock.systemUTC());
+			// The application runs in the MCP server, so is stopped before it
+			// moves to another project, and started for the person to try after
+			McpFolder mcp = McpProcess.of();
+			McpFolder folder = (project) -> {
+				Application.get().stop();
+				mcp.workIn(project);
+				Application.get().start(Projects.get().trying());
+			};
 			singleton = new Projects(StatusLogic.getWorkFolder(), Path.of(System.getProperty("user.home")),
-					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), McpProcess.of(),
-					change);
+					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), folder, change);
 		}
 		return singleton;
 	}
@@ -399,6 +406,20 @@ public class Projects {
 			unique = name.substring(0, Math.min(name.length(), 40 - suffix.length())) + suffix;
 		}
 		return unique;
+	}
+
+	/**
+	 * Obtains what the person tries in the project worked on.
+	 *
+	 * @return {@link Change.Trying}, or <code>null</code> when there is nothing
+	 *         to try.
+	 */
+	public synchronized Change.Trying trying() {
+		String active = this.getActive();
+		if ((active == null) || (this.change == null)) {
+			return null;
+		}
+		return this.change.trying(this.work.resolve(active));
 	}
 
 	/**

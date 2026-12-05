@@ -45,3 +45,22 @@ export function answerFailure(status: number): string {
   }
   return 'Your answer could not be sent. Try again.';
 }
+
+// Why the application could not be started for the person to try, as
+// OfficeBuild's run gives it
+const APPLICATION: Record<string, string> = {
+  build_failed: 'Your application could not be built, so it can not be tried yet. Ask OfficeAssistant to fix it.',
+  seed_not_loaded:
+    "Your application's sample data could not be loaded, so it can not be tried yet. Ask OfficeAssistant to fix it.",
+  emulator_not_started:
+    'The place your application runs could not be started. Close OfficeAssistant, then start it again.',
+  unavailable:
+    'The tools that run your application are not answering. Close OfficeAssistant, then start it again.'
+};
+
+// The words for an application that could not be started
+export function applicationFailure(reason: unknown): string {
+  return typeof reason === 'string' && Object.hasOwn(APPLICATION, reason)
+    ? APPLICATION[reason]
+    : 'Your application could not be started, so it can not be tried yet. Ask OfficeAssistant to fix it.';
+}

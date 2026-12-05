@@ -101,6 +101,26 @@ RUN case "${TARGETARCH:-amd64}" in \
  && npm install --global "pnpm@${PNPM_VERSION}" \
  && npm cache clean --force
 
+# AWS Emulator, on which the person's application runs while they try it. The
+# latest release when the image is built, as its fixes and coverage come only
+# in the latest. OfficeBuild starts it on loopback, with telemetry off, and
+# keeps it running between runs of the application. See The application's
+# window in docs/lifecycle.md.
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64|arm64) arch="${TARGETARCH:-amd64}" ;; \
+      *) echo "No AWS Emulator for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl --fail --silent --show-error --location \
+      "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_${arch}.deb" \
+      --output /tmp/aws-emulator.deb \
+ && apt-get update \
+ && apt-get install --yes --no-install-recommends /tmp/aws-emulator.deb \
+ && rm -rf /var/lib/apt/lists/* /tmp/aws-emulator.deb \
+ && /opt/aws-emulator/bin/aws-emulator -v
+ENV PATH=/opt/aws-emulator/bin:$PATH \
+    EMULATOR_TELEMETRY=off \
+    OFFICECLOUD_EMULATOR_MODE=installed
+
 # The front end's MCP server, officecloud-vite-mcp, from the Vite plugin at the
 # version OfficeBuild was built with, so nothing is fetched while building. It
 # has no dependencies of its own, so is unpacked as it is. build-image.sh puts

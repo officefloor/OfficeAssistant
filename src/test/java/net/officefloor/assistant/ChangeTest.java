@@ -164,12 +164,17 @@ public class ChangeTest {
 	@Test
 	public void aChangeAfterAReleaseHasTheLighterQuestions() throws Exception {
 		this.change.prepare(this.project, false);
+		assertNull(this.change.trying(this.project), "Nothing to try while a new project is asked its questions");
 		this.writeRequirements("project", answer("business", "We bake cakes."), answer("name", "Cake Orders"));
 		assertNotNull(this.change.takeRequirements(this.project));
+		assertEquals(new Change.Trying("2026-12-05T10-15-00Z", "2026-12-05T10-15-00Z/0000", null),
+				this.change.trying(this.project));
 
 		// Released: merged to main
 		this.release("change/2026-12-05T10-15-00Z");
 		assertEquals(new Change.View("released", null), this.change.view(this.project));
+		Change.Trying released = new Change.Trying("2026-12-05T10-15-00Z", "2026-12-05T10-15-00Z/0000", null);
+		assertEquals(released, this.change.trying(this.project));
 
 		// Preparing again starts nothing, as it was released
 		this.change.prepare(this.project, false);
@@ -183,11 +188,14 @@ public class ChangeTest {
 		assertTrue(questions.contains("\"set\" : \"change\""), questions);
 		assertTrue(Files.readString(this.project.resolve("AGENTS.md")).contains("`skipped` set to `true`"));
 		assertEquals(Change.Status.ALREADY_STARTED, this.change.start(this.project, true));
+		assertEquals(released, this.change.trying(this.project), "What is done before its first prompt is the release's");
 
 		// A fix, so its questions are skipped, and nothing is renamed
 		this.writeRequirements("change", answer("what", "The total is wrong."), skipped("example"));
 		assertEquals(new Change.Requirements("2026-12-06T09-00-00Z", null), this.change.takeRequirements(this.project));
 		assertEquals("prototyping", this.change.view(this.project).stage());
+		assertEquals(new Change.Trying("2026-12-06T09-00-00Z", "2026-12-06T09-00-00Z/0000", "2026-12-05T10-15-00Z/0000"),
+				this.change.trying(this.project));
 	}
 
 	@Test

@@ -1,0 +1,298 @@
+package net.officefloor.assistant;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import io.modelcontextprotocol.client.McpClient;
+import io.modelcontextprotocol.client.McpSyncClient;
+import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
+import io.modelcontextprotocol.spec.McpSchema;
+
+/**
+ * <p>
+ * The person's application, run for them to try in a window of its own. It is
+ * stopped, and its window closed, when the person sends a prompt, and started
+ * again once the AI's turn ends.
+ * <p>
+ * OfficeBuild's MCP server runs it, with its <code>run</code> and
+ * <code>stop</code> tools, so it runs as the AI and a developer run it.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class Application {
+
+	/**
+	 * State of the application.
+	 */
+	public enum State {
+		STOPPED, STARTING, RUNNING, FAILED
+	}
+
+	/**
+	 * What the page is told of the application.
+	 *
+	 * @param state  {@link State}, in lower case.
+	 * @param reason Fixed reason it failed, such as <code>build_failed</code>,
+	 *               or <code>null</code>.
+	 */
+	public record View(String state, String reason) {
+	}
+
+	/**
+	 * Outcome of running the application.
+	 *
+	 * @param status      Fixed status: <code>running</code>,
+	 *                    <code>stopped</code> when stopped before it started, or
+	 *                    the reason it failed.
+	 * @param address     Address of the application, when running.
+	 * @param certificate Certificate of the application, when running.
+	 */
+	public record Started(String status, String address, Path certificate) {
+	}
+
+	/**
+	 * Runs and stops the application.
+	 */
+	public interface Runner {
+
+		/**
+		 * Runs the application, stopping it first if running, and returns once it
+		 * runs or fails.
+		 *
+		 * @param trying What is tried.
+		 * @return {@link Started}.
+		 */
+		Started run(Change.Trying trying);
+
+		/**
+		 * Stops the application, including a run still starting.
+		 */
+		void stop();
+	}
+
+	/**
+	 * The window showing the application.
+	 */
+	public interface Window {
+
+		/**
+		 * Opens the window, where it last was.
+		 *
+		 * @param address     Address of the application.
+		 * @param certificate Certificate of the application, the only one trusted.
+		 */
+		void open(String address, Path certificate);
+
+		/**
+		 * Closes the window, keeping where it was.
+		 */
+		void close();
+	}
+
+	/**
+	 * Reason given when the MCP server could not be reached.
+	 */
+	static final String UNAVAILABLE = "unavailable";
+
+	/**
+	 * Port of OfficeBuild's MCP server, in the container.
+	 */
+	private static final int MCP_PORT = 7879;
+
+	/**
+	 * Longest a run takes, building included.
+	 */
+	private static final Duration RUN_TIMEOUT = Duration.ofMinutes(15);
+
+	private static Application singleton = null;
+
+	/**
+	 * Obtains the application of the project worked on.
+	 *
+	 * @return {@link Application}.
+	 */
+	public static synchronized Application get() {
+		if (singleton == null) {
+			singleton = new Application(mcpRunner(MCP_PORT), new ApplicationWindow());
+		}
+		return singleton;
+	}
+
+	/**
+	 * Specifies the {@link Application} the web server uses, for testing.
+	 *
+	 * @param application {@link Application}.
+	 */
+	static synchronized void use(Application application) {
+		singleton = application;
+	}
+
+	/**
+	 * Obtains the {@link Runner} calling OfficeBuild's MCP server. A client is
+	 * made for each call, so a stop is never held behind a run.
+	 *
+	 * @param port Port of the MCP server.
+	 * @return {@link Runner}.
+	 */
+	static Runner mcpRunner(int port) {
+		return new Runner() {
+
+			private Map<String, Object> call(String tool, Map<String, Object> arguments) throws Exception {
+				try (McpSyncClient client = McpClient
+						.sync(HttpClientStreamableHttpTransport.builder("http://127.0.0.1:" + port).build())
+						.requestTimeout(RUN_TIMEOUT).build()) {
+					client.initialize();
+					McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest(tool, arguments));
+					Object details = result.structuredContent();
+					if (details instanceof Map<?, ?> map) {
+						Map<String, Object> read = new LinkedHashMap<>();
+						map.forEach((key, value) -> read.put(String.valueOf(key), value));
+						return read;
+					}
+					return Map.of();
+				}
+			}
+
+			@Override
+			public Started run(Change.Trying trying) {
+				Map<String, Object> arguments = new LinkedHashMap<>();
+				arguments.put("change", trying.change());
+				arguments.put("prompt", trying.prompt());
+				if (trying.startedFrom() != null) {
+					arguments.put("startedFrom", trying.startedFrom());
+				}
+				try {
+					Map<String, Object> details = this.call("run", arguments);
+					Object status = details.get("status");
+					Object address = details.get("address");
+					Object certificate = details.get("certificate");
+					return new Started((status instanceof String text) ? text : "application_not_started",
+							(address instanceof String text) ? text : null,
+							(certificate instanceof String text) ? Path.of(text) : null);
+				} catch (Exception ex) {
+					return new Started(UNAVAILABLE, null, null);
+				}
+			}
+
+			@Override
+			public void stop() {
+				try {
+					this.call("stop", Map.of());
+				} catch (Exception ex) {
+					// Not running, as the MCP server is not
+				}
+			}
+		};
+	}
+
+	/**
+	 * {@link Runner}.
+	 */
+	private final Runner runner;
+
+	/**
+	 * {@link Window}.
+	 */
+	private final Window window;
+
+	/**
+	 * {@link State}.
+	 */
+	private State state = State.STOPPED;
+
+	/**
+	 * Reason it failed, or <code>null</code>.
+	 */
+	private String reason = null;
+
+	/**
+	 * Number of the latest start or stop, so a start that finishes after a stop
+	 * is ignored.
+	 */
+	private long latest = 0;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param runner {@link Runner}.
+	 * @param window {@link Window}.
+	 */
+	public Application(Runner runner, Window window) {
+		this.runner = runner;
+		this.window = window;
+	}
+
+	/**
+	 * Obtains what the page is told.
+	 *
+	 * @return {@link View}.
+	 */
+	public synchronized View view() {
+		return new View(this.state.name().toLowerCase(Locale.ROOT), this.reason);
+	}
+
+	/**
+	 * Starts the application in the background, then opens its window.
+	 *
+	 * @param trying What is tried, or <code>null</code> when there is nothing
+	 *               to try yet, such as a new project.
+	 */
+	public void start(Change.Trying trying) {
+		if (trying == null) {
+			return;
+		}
+		long number;
+		synchronized (this) {
+			number = ++this.latest;
+			this.state = State.STARTING;
+			this.reason = null;
+		}
+		Thread thread = new Thread(() -> {
+			Started started;
+			try {
+				started = this.runner.run(trying);
+			} catch (RuntimeException ex) {
+				started = new Started("application_not_started", null, null);
+			}
+			synchronized (this) {
+				if (number != this.latest) {
+					return; // stopped, or started again, meanwhile
+				}
+				if ("running".equals(started.status()) && (started.address() != null)) {
+					this.state = State.RUNNING;
+					this.window.open(started.address(), started.certificate());
+				} else if ("stopped".equals(started.status())) {
+					this.state = State.STOPPED;
+				} else {
+					this.state = State.FAILED;
+					this.reason = started.status();
+				}
+			}
+		}, "Starting the application");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/**
+	 * Closes the window and stops the application, including one still
+	 * starting. Returns once stopped, so a start after it is never stopped by
+	 * it.
+	 */
+	public void stop() {
+		boolean isRunning;
+		synchronized (this) {
+			this.latest++;
+			isRunning = (this.state == State.STARTING) || (this.state == State.RUNNING);
+			this.state = State.STOPPED;
+			this.reason = null;
+			this.window.close();
+		}
+		if (isRunning) {
+			this.runner.stop();
+		}
+	}
+
+}
