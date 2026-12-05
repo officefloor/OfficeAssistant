@@ -1,9 +1,14 @@
 package net.officefloor.assistant;
 
 import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 /**
  * <p>
@@ -33,6 +38,16 @@ public class McpProcess implements Projects.McpFolder {
 	 * Longest to wait for the MCP server to stop, so its port is free.
 	 */
 	private static final long STOP_SECONDS = 10;
+
+	/**
+	 * Longest to wait for the MCP server to answer, once started.
+	 */
+	private static final Duration START_TIMEOUT = Duration.ofSeconds(60);
+
+	/**
+	 * Time between checks that the MCP server answers.
+	 */
+	private static final long CHECK_MILLIS = 100;
 
 	/**
 	 * Obtains the MCP server, as configured.
@@ -80,15 +95,60 @@ public class McpProcess implements Projects.McpFolder {
 		return List.of(this.command, "--http", String.valueOf(PORT), folder.toAbsolutePath().toString());
 	}
 
+	/**
+	 * <p>
+	 * Starts the MCP server in the folder, returning once it answers.
+	 * <p>
+	 * The project is shown as ready once this returns, so the AI can build in it
+	 * from the first prompt.
+	 */
 	@Override
 	public synchronized void workIn(Path folder) {
 		this.stop();
+		Process started;
 		try {
-			this.process = new ProcessBuilder(this.command(folder)).inheritIO().start();
+			started = new ProcessBuilder(this.command(folder)).inheritIO().start();
 		} catch (IOException ex) {
 			System.err.println("OfficeBuild's MCP server could not be started");
 			this.process = null;
+			return;
 		}
+		this.process = started;
+		if (!awaitListening(PORT, START_TIMEOUT, started::isAlive)) {
+			System.err.println("OfficeBuild's MCP server did not answer");
+		}
+	}
+
+	/**
+	 * Waits until a server listens on the port of this computer.
+	 *
+	 * @param port    Port.
+	 * @param timeout Longest to wait.
+	 * @param alive   Whether the server is still running. Waiting stops once it
+	 *                is not.
+	 * @return <code>true</code> once the server listens, or <code>false</code> if
+	 *         it stopped or did not listen in time.
+	 */
+	static boolean awaitListening(int port, Duration timeout, BooleanSupplier alive) {
+		long end = System.nanoTime() + timeout.toNanos();
+		while (alive.getAsBoolean()) {
+			try (Socket socket = new Socket()) {
+				socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), (int) CHECK_MILLIS);
+				return true;
+			} catch (IOException ex) {
+				// Not listening yet
+			}
+			if (System.nanoTime() - end > 0) {
+				return false;
+			}
+			try {
+				Thread.sleep(CHECK_MILLIS);
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return false;
+			}
+		}
+		return false;
 	}
 
 	/**
