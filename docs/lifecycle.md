@@ -238,7 +238,7 @@ It is committed with the change, so it reaches `main` and the code's repository 
 
 * **The questions,** `questions.json`, as downloaded when the change started.
 * **The requirements,** `requirements.json`, with each answer and who gave it. See [Requirements](#requirements).
-* **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, when the prompt was given, who gave it, the prompt as text, and the AI's response.
+* **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, `version`, when the prompt was given, `given`, who gave it, `by` with their name and login, the prompt as text, `prompt`, and the AI's response as the page showed it, `response`. Only prompts while prototyping are kept, once the AI's turn is done. Each is committed with what the AI changed for it, and with the usage of what was tried before it. A turn that fails keeps nothing, as the person sends the prompt again, and what it changed is committed with the next prompt.
 * **The usage of each prompt's change,** beside it, such as `0001.usage.jsonl`: one line for each thing the person did while trying that change. See [Usage metrics](#usage-metrics).
 * **A release file,** `release.json`, written at the release run. It holds the format's version, when it was released, and the AI's summary of the change. It is kept for the history only. That the change was released is known from its folder being on `main`.
 
@@ -330,7 +330,7 @@ Nothing is published until step 12. Every step builds and tests on this computer
        * A stopped run keeps describing itself, so `usage` asks the emulator's log group while the application is stopped and changed.
        * OfficeAssistant writes why a run failed to its container's log.
        * In CI, the end to end test takes OfficeBuild, OfficeCloud and the template, unpublished, from one Maven repository, and the Vite plugin from the local registry.
-8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
+8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`. Done: each prompt is kept as in [The change's history](#the-changes-history), and the application tries the last prompt kept. Renaming a project is committed by itself, so the first prompt holds only its own change. The application's window is closed through the display's window manager, as a person closes it, so the page sends the last of what the person did before the application stops. The end to end test checks each prompt's commit and file, and that the usage of the prompt just tried is found.
 9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The release button can then be pressed, and the prompt box, Speak and Send are greyed while it runs. The first release chooses AWS, the Region and where the code is kept.
 10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
 11. **Level 2 verification,** a real AI taken through this whole flow by hand.

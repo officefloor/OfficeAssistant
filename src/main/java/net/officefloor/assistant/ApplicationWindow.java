@@ -23,6 +23,10 @@ import java.util.regex.Pattern;
  * when it opens again. The difference between where it was asked to open and
  * where it opened, such as its frame, is taken off the next time, so it does
  * not creep.
+ * <p>
+ * It is closed as a person closes it, through the display's window manager, so
+ * the page sends what it holds, such as the last of what the person did in it,
+ * before the application stops.
  *
  * @author Daniel Sagenschneider
  */
@@ -256,11 +260,20 @@ public class ApplicationWindow implements Application.Window {
 			this.was = shown;
 		}
 		List<ProcessHandle> started = closing.descendants().toList();
-		closing.destroy();
 		try {
+			// Closed as a person closes it, so the page is told it is left
+			ProcessBuilder builder = new ProcessBuilder("wmctrl", "-x", "-c", WINDOW_CLASS)
+					.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
+			builder.environment().put("DISPLAY", DISPLAY);
+			builder.start().waitFor(5, TimeUnit.SECONDS);
 			if (!closing.waitFor(5, TimeUnit.SECONDS)) {
-				closing.destroyForcibly();
+				closing.destroy();
+				if (!closing.waitFor(5, TimeUnit.SECONDS)) {
+					closing.destroyForcibly();
+				}
 			}
+		} catch (IOException ex) {
+			closing.destroyForcibly(); // no window manager to ask
 		} catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
 		}

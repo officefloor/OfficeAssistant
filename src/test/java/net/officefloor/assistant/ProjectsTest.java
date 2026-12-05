@@ -243,6 +243,23 @@ public class ProjectsTest {
 		assertEquals("cake-orders-2", view.active());
 		assertEquals(new Change.View("prototyping", id), view.change());
 		assertEquals(this.work.resolve("cake-orders-2"), this.mcp.get(this.mcp.size() - 1));
+
+		// The application's new name committed, so the first prompt holds only its own
+		Path renamed = this.work.resolve("cake-orders-2");
+		assertEquals("Rename the application to cake-orders-2", git(renamed, "log", "-1", "--format=%s"));
+		assertEquals("", git(renamed, "status", "--porcelain"), "Everything committed");
+	}
+
+	private static String git(Path folder, String... arguments) throws Exception {
+		java.util.List<String> command = new java.util.ArrayList<>(java.util.List.of("git"));
+		command.addAll(java.util.List.of(arguments));
+		ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
+		builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
+		builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+		Process process = builder.start();
+		String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+		process.waitFor();
+		return output.trim();
 	}
 
 	@Test

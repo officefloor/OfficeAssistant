@@ -8,6 +8,7 @@ import java.net.URLDecoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -107,7 +108,8 @@ public class AiSessionLogic {
 		JsonNode body = readBody(connection);
 		String id = text(body, "session");
 		String prompt = text(body, "text");
-		if (session(connection, id) == null) {
+		AiSession session = session(connection, id);
+		if (session == null) {
 			return;
 		}
 		if ((prompt == null) || (prompt.length() > MAX_PROMPT)) {
@@ -117,12 +119,17 @@ public class AiSessionLogic {
 
 		// The application is changed, so stopped and its window closed first
 		Application.get().stop();
+		session.prompted(prompt, Instant.now());
 		try {
 			byte[] request = mapper.writeValueAsString(Map.of("text", prompt)).getBytes(StandardCharsets.UTF_8);
 			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST",
 					"/api/sessions/" + id + "/messages", request, "application/json", TIMEOUT);
+			if (answer.statusCode() != 202) {
+				session.prompted(null, null); // never started
+			}
 			writeStatus(connection, answer.statusCode());
 		} catch (Exception ex) {
+			session.prompted(null, null);
 			unavailable(connection);
 		}
 	}
@@ -324,6 +331,61 @@ public class AiSessionLogic {
 		 */
 		private Thread thread = null;
 
+		/**
+		 * Prompt of the turn under way, or <code>null</code>.
+		 */
+		private String prompt = null;
+
+		/**
+		 * When the prompt was given.
+		 */
+		private Instant given = null;
+
+		/**
+		 * What the AI said in the turn, as the page shows it.
+		 */
+		private final StringBuilder response = new StringBuilder();
+
+		/**
+		 * Starts a turn with a prompt, or ends it.
+		 *
+		 * @param prompt Prompt, or <code>null</code> when the turn never started.
+		 * @param given  When it was given.
+		 */
+		synchronized void prompted(String prompt, Instant given) {
+			this.prompt = prompt;
+			this.given = given;
+			this.response.setLength(0);
+		}
+
+		/**
+		 * Obtains the turn's prompt once it is done, ending the turn.
+		 *
+		 * @param done Text of the <code>done</code> event, shown when the AI said
+		 *             nothing else, or <code>null</code> when the turn failed.
+		 * @return {@link Change.Prompt}, or <code>null</code> when there is none,
+		 *         or the turn failed, so the person sends it again.
+		 */
+		synchronized Change.Prompt turnEnded(String done) {
+			Change.Prompt ended = null;
+			if ((this.prompt != null) && (done != null)) {
+				String said = (this.response.length() > 0) ? this.response.toString() : done;
+				ended = new Change.Prompt(this.given, this.prompt, said);
+			}
+			this.prompted(null, null);
+			return ended;
+		}
+
+		/**
+		 * Adds what the AI said.
+		 */
+		synchronized void said(String text) {
+			if (this.response.length() > 0) {
+				this.response.append("\n\n");
+			}
+			this.response.append(text);
+		}
+
 		AiSession(String id) {
 			this(id, AiClient.getAiUrl());
 		}
@@ -428,10 +490,21 @@ public class AiSessionLogic {
 		}
 
 		/**
-		 * Takes the change's requirements once the AI has written them, then
-		 * starts the application for the person to try.
+		 * Keeps the prompt while prototyping, or takes the change's requirements
+		 * once the AI has written them, then starts the application for the
+		 * person to try.
+		 *
+		 * @param prompt {@link Change.Prompt} of the turn, or <code>null</code>.
 		 */
-		private static void turnDone() {
+		private static void turnDone(Change.Prompt prompt) {
+			if (prompt != null) {
+				try {
+					// First, so a turn writing the requirements is never kept as a prompt
+					Projects.get().keepPrompt(prompt);
+				} catch (RuntimeException ex) {
+					System.err.println("The prompt could not be kept");
+				}
+			}
 			try {
 				Projects.get().takeRequirements();
 			} catch (RuntimeException ex) {
@@ -461,10 +534,15 @@ public class AiSessionLogic {
 						try {
 							JsonNode json = mapper.readTree(data.toString());
 							if (json != null) {
-								if ("done".equals(name)) {
+								if ("message".equals(name) && json.path("text").isString()) {
+									said(json.path("text").stringValue());
+								} else if ("done".equals(name)) {
 									// Before the page sees the turn end, so it then sees
 									// the change move on once the requirements are written
-									turnDone();
+									String text = json.path("text").isString() ? json.path("text").stringValue() : "";
+									turnDone(turnEnded(text));
+								} else if ("error".equals(name)) {
+									turnEnded(null);
 								}
 								add(new AiEvent((id >= 0) ? id : this.lastId + 1, name, json));
 							}

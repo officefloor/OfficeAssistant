@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -31,6 +32,9 @@ import tools.jackson.databind.node.ObjectNode;
  * into the project's <code>AGENTS.md</code>. Once the AI writes the change's
  * <code>requirements.json</code>, building starts. A change's folder is only made
  * on its branch, so one on {@link Git#MAIN} means a change was released.
+ * <p>
+ * While prototyping, each prompt is kept in the change's folder, numbered in
+ * order from <code>0001</code>, and committed with what the AI changed for it.
  *
  * @author Daniel Sagenschneider
  */
@@ -122,9 +126,29 @@ public class Change {
 	}
 
 	/**
-	 * Prompt tried until prompts are kept, the first of each change.
+	 * A prompt the person gave while prototyping, once the AI's turn is done.
+	 *
+	 * @param given    When the person gave it.
+	 * @param text     The prompt, as text.
+	 * @param response The AI's response.
+	 */
+	public record Prompt(Instant given, String text, String response) {
+	}
+
+	/**
+	 * Prompt tried before a change's first prompt, standing for the template.
 	 */
 	static final String FIRST_PROMPT = "0000";
+
+	/**
+	 * Version of the format of a prompt's file.
+	 */
+	public static final int PROMPT_VERSION = 1;
+
+	/**
+	 * A prompt's file, by its number.
+	 */
+	private static final Pattern PROMPT_FILE = Pattern.compile("(\\d{4})\\.json");
 
 	/**
 	 * Folder of the changes in a project.
@@ -275,9 +299,9 @@ public class Change {
 	}
 
 	/**
-	 * Obtains what the person tries: the change being prototyped, or the last
-	 * released, so what they do before the next change's first prompt belongs to
-	 * the release.
+	 * Obtains what the person tries: the last prompt of the change being
+	 * prototyped, or the last prompt released, so what they do before the next
+	 * change's first prompt belongs to the release.
 	 *
 	 * @param folder Folder of the project.
 	 * @return {@link Trying}, or <code>null</code> when there is nothing to try
@@ -294,14 +318,99 @@ public class Change {
 				last = git.folders(Git.MAIN, CHANGES).stream().filter((name) -> ID.matcher(name).matches())
 						.max(String::compareTo).orElse(null);
 			}
-			String lastPrompt = (last == null) ? null : last + "/" + FIRST_PROMPT;
+			String released = (last == null) ? null : last + "/" + lastPrompt(folder, last);
 			String id = changeId(git.branch());
 			if ((id != null) && git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
-				return new Trying(id, id + "/" + FIRST_PROMPT, lastPrompt);
+				String prompt = lastPrompt(folder, id);
+				if (!FIRST_PROMPT.equals(prompt)) {
+					return new Trying(id, id + "/" + prompt, released);
+				}
+				// Until its first prompt, what is tried is still what was released
+				return new Trying(id, (released != null) ? released : id + "/" + FIRST_PROMPT, released);
 			}
-			return (last == null) ? null : new Trying(last, lastPrompt, null);
-		} catch (Git.GitException ex) {
+			return (last == null) ? null : new Trying(last, released, null);
+		} catch (Git.GitException | IOException ex) {
 			return null;
+		}
+	}
+
+	/**
+	 * Keeps a prompt of the change being prototyped, once the AI's turn is done:
+	 * writes it, numbered after the last, with who gave it, then commits it with
+	 * what the AI changed for it, and the usage of what was tried before it.
+	 *
+	 * @param folder Folder of the project.
+	 * @param prompt {@link Prompt}.
+	 * @return Number of the prompt, such as <code>0001</code>, or
+	 *         <code>null</code> when not prototyping, as when the prompt answered
+	 *         the change's questions.
+	 */
+	public String keepPrompt(Path folder, Prompt prompt) {
+		Git git = new Git(folder);
+		try {
+			if (!git.isRepository()) {
+				return null;
+			}
+			String id = changeId(git.branch());
+			if ((id == null) || !git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
+				return null;
+			}
+			String number = String.format(Locale.ROOT, "%04d",
+					Integer.parseInt(lastPrompt(folder, id)) + 1);
+
+			ObjectNode kept = mapper.createObjectNode();
+			kept.put("version", PROMPT_VERSION);
+			kept.put("given", prompt.given().toString());
+			ObjectNode by = kept.putObject("by");
+			by.put("name", this.person.name());
+			by.put("login", this.person.login());
+			kept.put("prompt", prompt.text());
+			kept.put("response", prompt.response());
+			Files.writeString(folder.resolve(CHANGES).resolve(id).resolve(number + ".json"),
+					mapper.writerWithDefaultPrettyPrinter().writeValueAsString(kept) + "\n", StandardCharsets.UTF_8);
+			git.commitAll("Prompt " + number + " of the change " + id, this.author(this.provider.get()));
+			return number;
+		} catch (Git.GitException | IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Commits renaming the project, which renames the application in the
+	 * module deploying it, so the change's next commit holds only its own.
+	 *
+	 * @param folder Folder of the project, once renamed.
+	 * @return <code>true</code> when committed, or nothing was changed.
+	 */
+	public boolean renamed(Path folder) {
+		Git git = new Git(folder);
+		try {
+			if (!git.isRepository()) {
+				return true;
+			}
+			git.commitAll("Rename the application to " + folder.getFileName(), this.author(Person.OFFICEASSISTANT));
+			return true;
+		} catch (Git.GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Obtains the number of a change's last prompt.
+	 *
+	 * @param folder Folder of the project.
+	 * @param id     Identifier of the change.
+	 * @return Number, or {@link #FIRST_PROMPT} when it has none.
+	 */
+	private static String lastPrompt(Path folder, String id) throws IOException {
+		Path changeFolder = folder.resolve(CHANGES).resolve(id);
+		if (!Files.isDirectory(changeFolder)) {
+			return FIRST_PROMPT;
+		}
+		try (var files = Files.list(changeFolder)) {
+			return files.map((file) -> PROMPT_FILE.matcher(file.getFileName().toString()))
+					.filter(java.util.regex.Matcher::matches).map((matcher) -> matcher.group(1))
+					.max(String::compareTo).orElse(FIRST_PROMPT);
 		}
 	}
 

@@ -1,6 +1,7 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -60,6 +61,34 @@ public class AiSessionLogicTest {
 			session.close();
 			server.stop(0);
 		}
+	}
+
+	@Test
+	public void keepsThePromptOnceItsTurnIsDone() {
+		AiSessionLogic.AiSession session = new AiSessionLogic.AiSession("b".repeat(32), "http://127.0.0.1:1");
+		java.time.Instant given = java.time.Instant.parse("2026-12-06T09:00:00Z");
+
+		// What the AI said, as the page shows it
+		session.prompted("Add an order page.", given);
+		session.said("I added it.");
+		session.said("Try it.");
+		assertEquals(new Change.Prompt(given, "Add an order page.", "I added it.\n\nTry it."), session.turnEnded("Done"));
+		assertNull(session.turnEnded("Done"), "Kept once");
+
+		// Only the turn's end said anything
+		session.prompted("Is it saved?", given);
+		assertEquals(new Change.Prompt(given, "Is it saved?", "Yes."), session.turnEnded("Yes."));
+
+		// A failed turn keeps nothing, as the person sends the prompt again
+		session.prompted("Add a total.", given);
+		session.said("Working on it.");
+		assertNull(session.turnEnded(null));
+		session.prompted("Add a total.", given);
+		assertEquals(new Change.Prompt(given, "Add a total.", "Added."), session.turnEnded("Added."),
+				"Nothing said before the failure");
+
+		// No prompt, such as a turn started before OfficeAssistant restarted
+		assertNull(session.turnEnded("Done"));
 	}
 
 	private static AiEvents waitFor(AiSessionLogic.AiSession session, int count) throws InterruptedException {

@@ -409,6 +409,21 @@ public class Projects {
 	}
 
 	/**
+	 * Keeps a prompt of the change to the project worked on, once the AI's turn
+	 * is done, committing it with what the AI changed for it.
+	 *
+	 * @param prompt {@link Change.Prompt}.
+	 * @return Number of the prompt, or <code>null</code> when not prototyping.
+	 */
+	public synchronized String keepPrompt(Change.Prompt prompt) {
+		String active = this.getActive();
+		if ((active == null) || (this.change == null)) {
+			return null;
+		}
+		return this.change.keepPrompt(this.work.resolve(active), prompt);
+	}
+
+	/**
 	 * Obtains what the person tries in the project worked on.
 	 *
 	 * @return {@link Change.Trying}, or <code>null</code> when there is nothing
@@ -487,8 +502,13 @@ public class Projects {
 		}
 		String active = this.active(this.list());
 		Seeding.Status status = Seeding.rename(this.work, from, to);
-		if ((status == Seeding.Status.RENAMED) && from.equals(active)) {
-			this.setActive(to);
+		if (status == Seeding.Status.RENAMED) {
+			if ((this.change != null) && !this.change.renamed(this.work.resolve(to))) {
+				System.err.println("Renaming the application could not be committed");
+			}
+			if (from.equals(active)) {
+				this.setActive(to);
+			}
 		}
 		return status;
 	}

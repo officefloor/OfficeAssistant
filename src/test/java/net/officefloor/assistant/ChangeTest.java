@@ -194,8 +194,59 @@ public class ChangeTest {
 		this.writeRequirements("change", answer("what", "The total is wrong."), skipped("example"));
 		assertEquals(new Change.Requirements("2026-12-06T09-00-00Z", null), this.change.takeRequirements(this.project));
 		assertEquals("prototyping", this.change.view(this.project).stage());
-		assertEquals(new Change.Trying("2026-12-06T09-00-00Z", "2026-12-06T09-00-00Z/0000", "2026-12-05T10-15-00Z/0000"),
-				this.change.trying(this.project));
+		assertEquals(new Change.Trying("2026-12-06T09-00-00Z", "2026-12-05T10-15-00Z/0000", "2026-12-05T10-15-00Z/0000"),
+				this.change.trying(this.project), "Until its first prompt, what is tried is the release");
+	}
+
+	@Test
+	public void eachPromptIsKeptWithItsChange() throws Exception {
+		this.change.prepare(this.project, false);
+		String id = "2026-12-05T10-15-00Z";
+		Change.Prompt asking = new Change.Prompt(Instant.parse("2026-12-05T10:16:00Z"), "We bake cakes.",
+				"What is it called?");
+		assertNull(this.change.keepPrompt(this.project, asking), "Answering the questions is not a prompt");
+		this.writeRequirements("project", answer("business", "We bake cakes."), answer("name", "Cake Orders"));
+		assertNotNull(this.change.takeRequirements(this.project));
+
+		// The AI changes the application, as the person tried the template
+		Files.writeString(this.project.resolve("pom.xml"), "<project><!-- orders --></project>");
+		Files.writeString(this.changeFile("0000.usage.jsonl"), "{\"usage\":\"page\"}\n");
+		assertEquals("0001", this.change.keepPrompt(this.project, new Change.Prompt(
+				Instant.parse("2026-12-05T10:20:00Z"), "Add an order page.", "I added the order page.")));
+
+		// Committed under the person, made by the AI, with the change and the usage before it
+		assertEquals("Prompt 0001 of the change " + id, this.git("log", "-1", "--format=%s").get(0));
+		assertEquals("Jo Smith <jsmith-claude@officefloor>", this.git("log", "-1", "--format=%an <%ae>").get(0));
+		assertEquals(List.of("changes/" + id + "/0000.usage.jsonl", "changes/" + id + "/0001.json", "pom.xml"),
+				this.git("show", "--name-only", "--format=", "HEAD").stream().sorted().toList());
+		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
+		String kept = Files.readString(this.changeFile("0001.json"));
+		for (String expected : List.of("\"version\" : 1", "\"given\" : \"2026-12-05T10:20:00Z\"",
+				"\"login\" : \"jsmith\"", "\"name\" : \"Jo Smith\"", "\"prompt\" : \"Add an order page.\"",
+				"\"response\" : \"I added the order page.\"")) {
+			assertTrue(kept.contains(expected), expected + " in " + kept);
+		}
+		assertEquals(new Change.Trying(id, id + "/0001", null), this.change.trying(this.project));
+
+		// Numbered in order, even with nothing changed
+		assertEquals("0002", this.change.keepPrompt(this.project,
+				new Change.Prompt(Instant.parse("2026-12-05T10:30:00Z"), "Is it saved?", "Yes, each order is.")));
+		assertEquals(new Change.Trying(id, id + "/0002", null), this.change.trying(this.project));
+
+		// Once released, what is tried belongs to its last prompt, until the next change's first
+		this.release("change/" + id);
+		Change.Trying released = new Change.Trying(id, id + "/0002", null);
+		assertEquals(released, this.change.trying(this.project));
+		this.now.set(Instant.parse("2026-12-06T09:00:00Z"));
+		assertEquals(Change.Status.STARTED, this.change.start(this.project, true));
+		assertEquals(released, this.change.trying(this.project));
+		this.writeRequirements("change", answer("what", "The total is wrong."), skipped("example"));
+		assertNotNull(this.change.takeRequirements(this.project));
+		String next = "2026-12-06T09-00-00Z";
+		assertEquals(new Change.Trying(next, id + "/0002", id + "/0002"), this.change.trying(this.project));
+		assertEquals("0001", this.change.keepPrompt(this.project,
+				new Change.Prompt(Instant.parse("2026-12-06T09:10:00Z"), "Fix the total.", "Fixed.")));
+		assertEquals(new Change.Trying(next, next + "/0001", id + "/0002"), this.change.trying(this.project));
 	}
 
 	@Test

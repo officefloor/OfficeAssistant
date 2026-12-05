@@ -68,6 +68,7 @@ RUN apt-get update \
       fonts-noto-color-emoji \
       git \
       openjdk-17-jdk-headless \
+      wmctrl \
       xpra=7.0-r0-1 \
       xpra-x11=7.0-r0-1 \
       xvfb \
