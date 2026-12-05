@@ -1,0 +1,202 @@
+package net.officefloor.assistant;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.build.mcp.Seeding;
+
+/**
+ * Tests {@link Projects}, with a stand in for seeding.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ProjectsTest {
+
+	@TempDir
+	Path work;
+
+	@TempDir
+	Path home;
+
+	/**
+	 * Folders the MCP server was started in.
+	 */
+	private final List<Path> mcp = new CopyOnWriteArrayList<>();
+
+	/**
+	 * Writes a project, as seeding does.
+	 */
+	static void project(Path work, String name) throws Exception {
+		Path folder = work.resolve(name);
+		Files.createDirectories(folder.resolve("app"));
+		Files.writeString(folder.resolve("pom.xml"), "<project><modules><module>app</module></modules></project>");
+		Files.writeString(folder.resolve("app/pom.xml"),
+				"<project><build><plugins><plugin><artifactId>officebuild-maven-plugin</artifactId>"
+						+ "<configuration><application>" + name + "</application></configuration>"
+						+ "</plugin></plugins></build></project>");
+	}
+
+	/**
+	 * Stand in for seeding, writing the project.
+	 */
+	private static Seeding.Status seed(Path work, String name) {
+		try {
+			project(work, name);
+			return Seeding.Status.SEEDED;
+		} catch (Exception ex) {
+			return Seeding.Status.FAILED;
+		}
+	}
+
+	private Projects projects(Projects.Seeder seeder) {
+		return new Projects(this.work, this.home, seeder, this.mcp::add);
+	}
+
+	private static Projects.View waitWhileSeeding(Projects projects) throws InterruptedException {
+		long giveUp = System.currentTimeMillis() + 5000;
+		Projects.View view = projects.view();
+		while ("seeding".equals(view.state()) && (System.currentTimeMillis() < giveUp)) {
+			Thread.sleep(10);
+			view = projects.view();
+		}
+		return view;
+	}
+
+	@Test
+	public void seedsTheFirstProjectWithItsDefaultName() throws Exception {
+		CountDownLatch release = new CountDownLatch(1);
+		Projects projects = this.projects((work, name) -> {
+			try {
+				release.await(5, TimeUnit.SECONDS);
+			} catch (InterruptedException ex) {
+				return Seeding.Status.FAILED;
+			}
+			return seed(work, name);
+		});
+
+		// Seeding, so nothing to work on yet
+		Projects.View seeding = projects.view();
+		assertEquals("seeding", seeding.state());
+		assertNull(seeding.active());
+		assertNull(projects.getActive());
+
+		// Ready once seeded, with the MCP server in it
+		release.countDown();
+		Projects.View ready = waitWhileSeeding(projects);
+		assertEquals("ready", ready.state());
+		assertEquals(Projects.DEFAULT_NAME, ready.active());
+		assertEquals(List.of(Projects.DEFAULT_NAME), ready.projects());
+		assertFalse(ready.named(), "Only the first project, so the projects are not listed yet");
+		assertEquals(List.of(this.work.resolve(Projects.DEFAULT_NAME)), this.mcp);
+		assertEquals(Projects.DEFAULT_NAME, Files.readString(this.home.resolve(Projects.ACTIVE_FILE)));
+	}
+
+	@Test
+	public void seedsOnlyOnce() throws Exception {
+		project(this.work, "cake-orders");
+		Projects projects = this.projects((work, name) -> {
+			throw new AssertionError("Should not seed, as there is a project");
+		});
+		Projects.View view = projects.view();
+		assertEquals("ready", view.state());
+		assertEquals("cake-orders", view.active());
+		assertTrue(view.named());
+		assertEquals(List.of(this.work.resolve("cake-orders")), this.mcp);
+
+		// The MCP server is started only when the project changes
+		projects.view();
+		assertEquals(1, this.mcp.size());
+	}
+
+	@Test
+	public void listsOnlyApplications() throws Exception {
+		project(this.work, "cake-orders");
+		Files.createDirectories(this.work.resolve("default")); // left empty by an earlier version
+		Files.createDirectories(this.work.resolve(".seeding-other"));
+		Files.writeString(this.work.resolve("notes.txt"), "Not a project");
+		assertEquals(List.of("cake-orders"), this.projects(ProjectsTest::seed).list());
+	}
+
+	@Test
+	public void firstProjectFailsThenIsTriedAgain() throws Exception {
+		Projects projects = this.projects((work, name) -> Seeding.Status.UNPACK_FAILED);
+		Projects.View failed = waitWhileSeeding(projects);
+		assertEquals("failed", failed.state());
+		assertEquals("unpack_failed", failed.reason());
+		assertEquals("failed", projects.view().state(), "Not tried again until asked");
+
+		projects.retry();
+		assertEquals("failed", waitWhileSeeding(projects).state(), "Tried again, and failed again");
+		assertTrue(this.mcp.isEmpty());
+	}
+
+	@Test
+	public void startsANewProjectAndWorksOnIt() throws Exception {
+		project(this.work, "cake-orders");
+		Projects projects = this.projects(ProjectsTest::seed);
+		projects.view();
+		assertEquals(Seeding.Status.SEEDED, projects.start("flower-shop"));
+		Projects.View view = waitWhileSeeding(projects);
+		assertEquals("flower-shop", view.active());
+		assertEquals(List.of("cake-orders", "flower-shop"), view.projects());
+		assertEquals(List.of(this.work.resolve("cake-orders"), this.work.resolve("flower-shop")), this.mcp);
+	}
+
+	@Test
+	public void newProjectRefused() throws Exception {
+		project(this.work, "cake-orders");
+		Projects projects = this.projects(ProjectsTest::seed);
+		assertEquals(Seeding.Status.NAME_NOT_VALID, projects.start("Flower Shop"));
+		assertEquals(Seeding.Status.NAME_NOT_VALID, projects.start(null));
+		assertEquals(Seeding.Status.ALREADY_EXISTS, projects.start("cake-orders"));
+	}
+
+	@Test
+	public void worksOnAnotherProject() throws Exception {
+		project(this.work, "cake-orders");
+		project(this.work, "flower-shop");
+		Projects projects = this.projects(ProjectsTest::seed);
+		assertEquals("cake-orders", projects.view().active());
+		assertTrue(projects.activate("flower-shop"));
+		assertEquals("flower-shop", projects.getActive());
+		assertFalse(projects.activate("missing"));
+		assertFalse(projects.activate("../flower-shop"));
+		assertEquals(List.of(this.work.resolve("cake-orders"), this.work.resolve("flower-shop")), this.mcp);
+
+		// Kept for the next start
+		assertEquals("flower-shop", this.projects(ProjectsTest::seed).getActive());
+	}
+
+	@Test
+	public void renamesTheFirstProject() throws Exception {
+		Projects projects = this.projects(ProjectsTest::seed);
+		waitWhileSeeding(projects);
+		assertEquals(Seeding.Status.RENAMED, projects.rename(Projects.DEFAULT_NAME, "cake-orders"));
+		Projects.View view = projects.view();
+		assertEquals("cake-orders", view.active());
+		assertEquals(List.of("cake-orders"), view.projects());
+		assertTrue(view.named(), "Named, so the projects are listed");
+		assertEquals(List.of(this.work.resolve(Projects.DEFAULT_NAME), this.work.resolve("cake-orders")), this.mcp);
+	}
+
+	@Test
+	public void renameRefused() throws Exception {
+		project(this.work, "cake-orders");
+		Projects projects = this.projects(ProjectsTest::seed);
+		assertEquals(Seeding.Status.NAME_NOT_VALID, projects.rename("cake-orders", "Cake Orders"));
+		assertEquals(Seeding.Status.NOT_FOUND, projects.rename("missing", "flower-shop"));
+	}
+
+}

@@ -1,6 +1,65 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { fetchAiStatus, showAiSignIn } from './api';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { fetchAiStatus, fetchProjects, retryProjects, showAiSignIn, type Projects } from './api';
+import { projectFailure } from './projects';
 import { Workspace } from './Workspace';
+
+// The projects, asked often while one is being set up
+export function useProjects() {
+  return useQuery({
+    queryKey: ['projects'],
+    queryFn: fetchProjects,
+    refetchInterval: (query) => (query.state.data?.state === 'ready' ? 10000 : 1000)
+  });
+}
+
+// Seconds since the wait began, so a long wait says how long it has been
+function useSeconds(running: boolean): number {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) {
+      setSeconds(0);
+      return;
+    }
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return seconds;
+}
+
+function ProjectCard({ projects }: { projects: Projects | undefined }) {
+  const queryClient = useQueryClient();
+  const retry = useMutation({
+    mutationFn: retryProjects,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['projects'] })
+  });
+  const seeding = !projects || projects.state === 'seeding';
+  const seconds = useSeconds(seeding);
+
+  return (
+    <section className="card" aria-live="polite">
+      <h2>Your application</h2>
+      {seeding && (
+        <div className="checking">
+          <p>Setting up your application. This can take a few minutes the first time.</p>
+          <div className="progress-track" role="progressbar" aria-label="Setting up your application">
+            <div className="progress-fill" />
+          </div>
+          {seconds >= 10 && <p className="detail">Still working, for {seconds} seconds so far.</p>}
+        </div>
+      )}
+      {projects?.state === 'failed' && (
+        <>
+          <p className="problem">{projectFailure(projects.reason)}</p>
+          <button type="button" onClick={() => retry.mutate()} disabled={retry.isPending}>
+            Try again
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
 
 function AiCard() {
   const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
@@ -67,9 +126,12 @@ function AiCard() {
 
 export function Welcome() {
   const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
+  const projects = useProjects();
+  const active = projects.data?.state === 'ready' ? projects.data.active : null;
 
-  if (ai.isSuccess && ai.data.available && ai.data.ready) {
-    return <Workspace />;
+  // A new conversation for each project, so the AI works in the one chosen
+  if (ai.isSuccess && ai.data.available && ai.data.ready && active) {
+    return <Workspace key={active} />;
   }
 
   return (
@@ -80,6 +142,7 @@ export function Welcome() {
         It will build, try and look after your website and applications with you.
       </p>
       <AiCard />
+      {!active && <ProjectCard projects={projects.data} />}
     </div>
   );
 }

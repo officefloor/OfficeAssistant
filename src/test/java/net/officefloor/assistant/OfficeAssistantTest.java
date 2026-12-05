@@ -8,9 +8,17 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+
+import net.officefloor.build.mcp.Seeding;
 
 import net.officefloor.server.http.HttpMethod;
 import net.officefloor.server.http.mock.MockHttpResponse;
@@ -30,6 +38,35 @@ public class OfficeAssistantTest {
 
 	@RegisterExtension
 	public final MockWoofServerExtension server = new MockWoofServerExtension();
+
+	@TempDir
+	Path work;
+
+	@TempDir
+	Path home;
+
+	/**
+	 * Folders the MCP server was started in.
+	 */
+	private final List<Path> mcp = new CopyOnWriteArrayList<>();
+
+	@BeforeEach
+	public void useProjects() throws Exception {
+		ProjectsTest.project(this.work, "cake-orders");
+		Projects.use(new Projects(this.work, this.home, (work, name) -> {
+			try {
+				ProjectsTest.project(work, name);
+				return Seeding.Status.SEEDED;
+			} catch (Exception ex) {
+				return Seeding.Status.FAILED;
+			}
+		}, this.mcp::add));
+	}
+
+	@AfterEach
+	public void noProjects() {
+		Projects.use(null);
+	}
 
 	@Test
 	public void status() throws Exception {
@@ -107,6 +144,71 @@ public class OfficeAssistantTest {
 		MockHttpResponse response = this.server.send(
 				MockHttpServer.mockRequest("/api/voice?recording=00000000000000000000000000000000"));
 		assertEquals(404, response.getStatus().getStatusCode(), "Should say there is no such recording");
+	}
+
+	@Test
+	public void projects() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/projects"));
+		String entity = response.getEntity(null);
+		assertEquals(200, response.getStatus().getStatusCode(), "Should answer: " + entity);
+		JsonNode projects = mapper.readTree(entity);
+		assertEquals("ready", projects.get("state").asString());
+		assertEquals("cake-orders", projects.get("active").asString());
+		assertEquals("cake-orders", projects.get("projects").get(0).asString());
+		assertTrue(projects.get("named").asBoolean());
+		assertEquals(List.of(this.work.resolve("cake-orders")), this.mcp);
+	}
+
+	@Test
+	public void startProject() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/projects")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"flower-shop\"}"));
+		assertEquals(202, response.getStatus().getStatusCode(), "Should start seeding");
+		long giveUp = System.currentTimeMillis() + 5000;
+		while (!"flower-shop".equals(Projects.get().getActive()) && (System.currentTimeMillis() < giveUp)) {
+			Thread.sleep(10);
+		}
+		assertEquals("flower-shop", Projects.get().getActive());
+	}
+
+	@Test
+	public void startProjectRefused() throws Exception {
+		MockHttpResponse invalid = this.server.send(MockHttpServer.mockRequest("/api/projects")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"Flower Shop\"}"));
+		assertEquals(400, invalid.getStatus().getStatusCode());
+		assertEquals("name_not_valid", mapper.readTree(invalid.getEntity(null)).get("reason").asString());
+		MockHttpResponse exists = this.server.send(MockHttpServer.mockRequest("/api/projects")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"cake-orders\"}"));
+		assertEquals(409, exists.getStatus().getStatusCode());
+		assertEquals("already_exists", mapper.readTree(exists.getEntity(null)).get("reason").asString());
+	}
+
+	@Test
+	public void activateProject() throws Exception {
+		ProjectsTest.project(this.work, "flower-shop");
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/projects/active")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"flower-shop\"}"));
+		assertEquals(204, response.getStatus().getStatusCode());
+		assertEquals("flower-shop", Projects.get().getActive());
+		MockHttpResponse missing = this.server.send(MockHttpServer.mockRequest("/api/projects/active")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"missing\"}"));
+		assertEquals(404, missing.getStatus().getStatusCode());
+	}
+
+	@Test
+	public void noSessionWhileTheProjectIsSeeded() throws Exception {
+		Projects.use(new Projects(this.work.resolve("empty"), this.home, (work, name) -> {
+			try {
+				Thread.sleep(10_000);
+			} catch (InterruptedException ex) {
+				// Ended
+			}
+			return Seeding.Status.FAILED;
+		}, this.mcp::add));
+		this.server.send(MockHttpServer.mockRequest("/api/projects"));
+		MockHttpResponse response = this.server.send(
+				MockHttpServer.mockRequest("/api/ai/sessions").method(HttpMethod.POST));
+		assertEquals(409, response.getStatus().getStatusCode(), "Should say the application is being set up");
 	}
 
 	@Test

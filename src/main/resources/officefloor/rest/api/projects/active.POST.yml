@@ -1,0 +1,3 @@
+activateProject:
+  class: net.officefloor.assistant.ProjectsLogic
+  method: activateProject

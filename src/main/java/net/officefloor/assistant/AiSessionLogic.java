@@ -68,8 +68,15 @@ public class AiSessionLogic {
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void createSession(ServerHttpConnection connection) throws IOException {
+		// The project worked on, once ready
+		String application = Projects.get().getActive();
+		if (application == null) {
+			error(connection, 409, "Your application is still being set up.");
+			return;
+		}
 		try {
-			byte[] request = "{\"application\":\"default\"}".getBytes(StandardCharsets.UTF_8);
+			byte[] request = mapper.writeValueAsString(Map.of("application", application))
+					.getBytes(StandardCharsets.UTF_8);
 			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST", "/api/sessions", request,
 					"application/json", TIMEOUT);
 			if (answer.statusCode() == 201) {

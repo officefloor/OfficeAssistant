@@ -117,15 +117,18 @@ OfficeAssistant shows no models on its main page. It shows the choice only in th
 
 ### `POST /api/sessions`
 
-Starts a new session, such as when the person opens OfficeAssistant.
+Starts a new session, such as when the person opens OfficeAssistant, or chooses another project.
 
 Request:
 
 ```json
 {
-  "application": "default"
+  "application": "my-application"
 }
 ```
+
+`application` names the project the person works on: its folder in the work folder, such as `/work/my-application`.
+The AI reads and changes only that folder. OfficeBuild's MCP server works in the same project, as OfficeAssistant starts it again there whenever the person chooses another.
 
 Answer `201`:
 

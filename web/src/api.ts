@@ -193,3 +193,59 @@ export async function fetchVoiceText(recording: string): Promise<VoiceText> {
   }
   return response.json();
 }
+
+// The person's projects. Only the state and reasons say what happened.
+export interface Projects {
+  state: 'ready' | 'seeding' | 'failed';
+  reason: string | null;
+  active: string | null;
+  projects: string[];
+  named: boolean;
+}
+
+export async function fetchProjects(): Promise<Projects> {
+  const response = await fetch('/api/projects');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+// A project could not be started or chosen. Only the reason says why.
+export class ProjectRefused extends Error {
+  constructor(readonly reason: string) {
+    super(`The project was refused: ${reason}`);
+  }
+}
+
+async function postProject(path: string, name: string): Promise<void> {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name })
+  });
+  if (!response.ok) {
+    let reason = 'failed';
+    try {
+      reason = (await response.json()).reason ?? 'failed';
+    } catch {
+      // No reason given
+    }
+    throw new ProjectRefused(reason);
+  }
+}
+
+export async function startProject(name: string): Promise<void> {
+  await postProject('/api/projects', name);
+}
+
+export async function activateProject(name: string): Promise<void> {
+  await postProject('/api/projects/active', name);
+}
+
+export async function retryProjects(): Promise<void> {
+  const response = await fetch('/api/projects/retry', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+}

@@ -47,7 +47,7 @@ OfficeAssistant reads the application's Git status and picks the state.
 
 Each change is made on a branch of its own, started from `main`. So the commit the branch starts from is the code before prototyping, which the clean code starts from in the release run.
 
-* **No application.** It is New, and the requirements gathering starts.
+* **No application.** The first time, OfficeAssistant seeds a project from the template at once, named `my-application`, while the page shows a progress bar. It is New, and the requirements gathering starts.
 * **A change under way.** There are changes not yet merged to `main`, on disk or on the change's branch. It is Prototyping. The application is started with its seed data. The AI is asked for the next steps of the change, and OfficeAssistant shows them, so the person carries on where they left off.
 * **Clean, as just released.** Everything is merged to `main`. It is Released. The application is started with its seed data. The live usage metrics are drawn from AWS, and the AI suggests improvements from them. The person chooses those, or describes something new, which starts a small requirements gathering.
 
@@ -57,9 +57,17 @@ When the application is new, the AI asks the person plain questions until it und
 When the application exists and the person wants something new, the gathering is small, about that change only.
 The AI then writes a short summary of the requirements, kept with the change.
 
-For a new application, OfficeAssistant then seeds the base application from the template, and prototyping begins.
-Seeding names the application from the summary, in lower case with hyphens, such as `cake-orders`, unique among the person's applications.
-That name names everything deployed for it in AWS.
+The first application is already seeded, with the name `my-application`, so the person starts at once and never has to choose between projects.
+Once its requirements are gathered, it is renamed from the summary, in lower case with hyphens, such as `cake-orders`, unique among the person's applications. Then prototyping begins.
+That name names everything deployed for it in AWS, so it is renamed only before the first release.
+
+### Projects
+
+Each application is a project, a folder in the work folder.
+A small business owner rarely needs more than one, so the projects stay hidden until the first is renamed.
+Then the menu at the top right lists every project, with the one worked on marked, and offers Start new project.
+Starting a second project asks the person for its name, as by then they know enough to choose one. OfficeAssistant turns the words typed into a name, such as `Flower Shop` into `flower-shop`, and shows it before starting.
+Choosing another project starts OfficeBuild's MCP server again in its folder, and a new conversation with the AI in it.
 
 ## Prototyping
 
@@ -187,8 +195,16 @@ Done on 5 December 2026:
 
 * The Vite plugin is `@officefloor/officecloud-vite`, and the template names it by version, as it will once published, never by a `file:` path. Until then it comes from a local registry, as Maven's components come from `~/.m2/repository`. OfficeCloud's `frontend/vite-plugin/install-local.sh` tests it and publishes it to Verdaccio, in the container `officeassistant-registry` on `127.0.0.1:4873`, starting it when not running. OfficeBootstrap's local configuration starts the same registry, on its network. pnpm on this computer finds it through `~/.config/pnpm/config.yaml`, which also lets through a package published in the last day, as pnpm 12 refuses one otherwise. So `package.json` is the same locally and when published.
 * Usage metrics, decided in OfficeCloud's `docs/decisions.md`. The Vite plugin adds `alive.js` to every built page, sending pages, actions, load times and errors to `POST /api/alive`. `UsageEndpoint` in `officecloud_lambda` writes each as a line of JSON to standard output, so on Lambda to the function's log group, kept 30 days. The template links the endpoint, its test checks the page sends and the back end takes it, and `AGENTS.md` tells the AI to name each action with `data-action`. Locally the lines go to the console. Still to check on AWS: the lines in the log group and a Logs Insights query over them.
-* The template is packaged as one zip, `net.officefloor.build:template:<version>:zip`, by OfficeTemplate's `release/pom.xml`, holding every file Git tracks apart from `release/` and `.github/`. `mvn -f release/pom.xml install` puts it in `~/.m2/repository`. The platform BOM names its version, and OfficeBuild's `Template` holds its coordinates and the one Maven command that unpacks it, needing no project. An application unpacked from it builds and passes its tests. Its release job, `.github/workflows/release.yml`, is written, and first runs in step 12.
+* The template is packaged as one zip, `net.officefloor.build:template:<version>:zip`, by OfficeTemplate's `release/pom.xml`, holding every file Git tracks apart from `release/`, `.github/`, `build-local.sh` and `test-local.sh`. `mvn -f release/pom.xml install` puts it in `~/.m2/repository`. The platform BOM names its version, and OfficeBuild's `Template` holds its coordinates and the one Maven command that unpacks it, needing no project. An application unpacked from it builds and passes its tests. Its release job, `.github/workflows/release.yml`, is written, and first runs in step 12.
 * OfficeAssistant's image holds Node 22, checked against nodejs.org, pnpm 12 with its native binary, and `officecloud-vite-mcp`, unpacked from the Vite plugin at the version the platform names, which OfficeBuild's `Template` gives. `build-image.sh` takes the plugin from the local registry, checked against its integrity, and the image workflow packs it from OfficeCloud until it is published. Nothing is fetched while building. Locally, OfficeBootstrap gives the container `pnpm_config_registry`, the local registry by its name, which passes every other package on to npm, and `pnpm_config_minimum_release_age_exclude`, as pnpm 12 reads `pnpm_config_` variables though not `npm_config_` ones. The template's front end installs and builds inside the image. OfficeBootstrap's `./e2e/run.sh`, with the local image, mounts `~/.m2/repository` and joins the local registry to its network, checking OfficeAssistant finds the plugin there, and passes.
+
+Done on 5 December 2026, step 5:
+
+* Seeding, in OfficeBuild's `Seeding`. It unpacks the template with Maven in a folder of its own, beside the project, writes in the platform's version as `officebuild-version` and the project's name as `<application>`, then moves it into place, so a half seeded project is never seen. Renaming changes the folder and `<application>`. Each answers a fixed status, such as `seeded`, `name_not_valid`, `already_exists`, `unpack_failed` or `plugin_not_matching`.
+* The Vite plugin's version is never written in. A front end builds with its lock file frozen, and the lock file holds the plugin with its integrity, so the template must already name the platform's version. Seeding refuses one that does not. OfficeBuild's `PlatformTemplateTest` seeds the real template the platform names and checks its `package.json` and lock file both name the platform's plugin, so a platform naming a template that disagrees can not be released.
+* OfficeAssistant seeds the first project, `my-application`, when its page first opens, with a progress bar. `GET /api/projects` gives the projects, the one worked on, and a state, `ready`, `seeding` or `failed` with its reason. `POST /api/projects` starts a new one the person names, and `POST /api/projects/active` chooses another. The one worked on is kept in the person's settings. `Projects.rename` renames one, with nothing yet calling it.
+* OfficeAssistant starts OfficeBuild's MCP server itself, in the project worked on, and starts it again when that changes. Each conversation with the AI names that project. `OfficeAI_Claude` and `OfficeAI_Gemini` work in any project named, no longer only `default`, and the mock's `/write` writes into the newest session's project.
+* OfficeBootstrap's `./e2e/run.sh` proves the first project is seeded from the template in `~/.m2/repository`, then builds in it.
 
 ## Building it
 
@@ -200,7 +216,7 @@ Nothing is published until step 12. Every step builds and tests on this computer
 2. **Usage metrics in OfficeCloud.** Done, see Done so far.
 3. **Package the template.** Done, see Done so far.
 4. **OfficeAssistant's image.** Done, see Done so far.
-5. **Seeding.** After requirements gathering, OfficeAssistant unpacks the template, names the application from the summary, and writes in its OfficeBuild's version and the plugin's version.
+5. **Seeding.** Done, see Done so far. What starts the rename once requirements are gathered is part of step 6, with the New state.
 6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right.
 7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place. The usage lines go to the emulator's log group, as Lambda's would, so the AI's Logs Insights queries work the same locally. The emulator keeps them only while it runs.
 8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
@@ -208,7 +224,7 @@ Nothing is published until step 12. Every step builds and tests on this computer
 10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
 11. **Level 2 verification,** a real AI taken through this whole flow by hand.
 12. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:
-    1. **Maven Central:** OfficeCloud, then OfficeBuild, then the template.
+    1. **Maven Central:** OfficeCloud, then the template, naming OfficeCloud's Vite plugin, then OfficeBuild, whose `PlatformTemplateTest` checks the template it names agrees with it. The template's release only packages its files, so needs no platform.
     2. **npm:** the Vite plugin, by a job in OfficeCloud's release using npm's trusted publishing from GitHub Actions, so no token is stored. The first version is published once by hand, then the package is linked to the workflow. Before that, the coordinator turns on two factor authentication for the npm account and enforces it for the organisation.
     3. **Wait a day,** as pnpm refuses a package published in the last day, so the platform pins the plugin only after that.
     4. **The images:** OfficeAssistant and each AI, pinned in OfficeBootstrap's configuration.

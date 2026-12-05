@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchAiStatus, fetchStatus, setAiModel, type Folder } from './api';
+import { activateProject, fetchAiStatus, fetchStatus, ProjectRefused, setAiModel, startProject, type Folder } from './api';
+import { projectFailure, projectName } from './projects';
+import { useProjects } from './Welcome';
 
 function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
   return (
@@ -73,6 +75,94 @@ function AgentMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) 
   );
 }
 
+function ProjectsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () => void; onDone: () => void }) {
+  const projects = useProjects();
+  const queryClient = useQueryClient();
+  const [starting, setStarting] = useState(false);
+  const [typed, setTyped] = useState('');
+  const name = projectName(typed);
+  const refused = (error: unknown) => projectFailure(error instanceof ProjectRefused ? error.reason : 'failed');
+  const done = () => {
+    setStarting(false);
+    setTyped('');
+    onDone();
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
+  };
+  const choose = useMutation({ mutationFn: activateProject, onSuccess: done });
+  const start = useMutation({ mutationFn: startProject, onSuccess: done });
+
+  // Listed only once the first project has its own name
+  if (!projects.isSuccess || projects.data.state !== 'ready' || !projects.data.named) {
+    return null;
+  }
+  const active = projects.data.active;
+
+  return (
+    <div className="projects">
+      <button type="button" className="projects-button" aria-expanded={open} aria-haspopup="dialog" onClick={onToggle}>
+        {active}
+      </button>
+      {open && (
+        <div className="projects-menu" role="dialog" aria-label="Your projects">
+          <p className="projects-menu-title">Your projects</p>
+          <ul className="projects-list">
+            {projects.data.projects.map((project) => (
+              <li key={project}>
+                <button
+                  type="button"
+                  className={project === active ? 'project current' : 'project'}
+                  aria-current={project === active ? 'true' : undefined}
+                  disabled={choose.isPending || start.isPending}
+                  onClick={() => (project === active ? onDone() : choose.mutate(project))}
+                >
+                  <span className="mark" aria-hidden="true">{project === active ? '✓' : ''}</span>
+                  {project}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {choose.isError && <p className="problem">{refused(choose.error)}</p>}
+          {!starting && (
+            <button type="button" className="project-new" onClick={() => setStarting(true)}>
+              Start new project
+            </button>
+          )}
+          {starting && (
+            <form
+              className="project-form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (name) {
+                  start.mutate(name);
+                }
+              }}
+            >
+              <label htmlFor="project-name">Name of the new project</label>
+              <input
+                id="project-name"
+                value={typed}
+                autoFocus
+                maxLength={60}
+                onChange={(event) => setTyped(event.target.value)}
+              />
+              {name && <p className="detail">It will be named {name}.</p>}
+              {start.isError && <p className="problem">{refused(start.error)}</p>}
+              <div className="project-form-actions">
+                <button type="submit" disabled={!name || start.isPending}>
+                  {start.isPending ? 'Starting…' : 'Start'}
+                </button>
+                <button type="button" className="secondary" onClick={() => setStarting(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
 
@@ -128,7 +218,7 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
 }
 
 export function TopBar() {
-  const [menu, setMenu] = useState<'agent' | 'settings' | null>(null);
+  const [menu, setMenu] = useState<'projects' | 'agent' | 'settings' | null>(null);
   const bar = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -146,6 +236,11 @@ export function TopBar() {
 
   return (
     <div className="masthead-actions" ref={bar}>
+      <ProjectsMenu
+        open={menu === 'projects'}
+        onToggle={() => setMenu(menu === 'projects' ? null : 'projects')}
+        onDone={() => setMenu(null)}
+      />
       <AgentMenu open={menu === 'agent'} onToggle={() => setMenu(menu === 'agent' ? null : 'agent')} />
       <SettingsMenu open={menu === 'settings'} onToggle={() => setMenu(menu === 'settings' ? null : 'settings')} />
     </div>

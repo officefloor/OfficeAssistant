@@ -1,0 +1,3 @@
+getProjects:
+  class: net.officefloor.assistant.ProjectsLogic
+  method: getProjects

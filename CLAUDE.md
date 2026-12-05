@@ -91,6 +91,7 @@ The rules of OfficeCloud apply here too: see `~/OfficeCloud/CLAUDE.md`. In parti
 
 ## Building
 
+* `build-local.sh` builds this repository and puts what it makes where local development takes it from, running no tests. `test-local.sh` runs its tests, against every part as built locally. OfficeBootstrap's `build-all.sh` runs them for every repository, in order, so how this repository builds and tests is decided here, in these two scripts.
 * Everything builds and runs locally with nothing published: components with `mvn install` to the local Maven repository, including OfficeBuild, then the image to the local container cache, and OfficeBootstrap run locally to start it.
 * `mvn package` builds the front end and back end and tests them. `-Dweb.skip` skips the front end.
 * `./build-image.sh` builds the image `ghcr.io/officefloor/officeassistant:local`. `./run-image.sh` runs it. `~/OfficeBootstrap/try.sh --local` starts it through OfficeBootstrap. Both mount `~/.m2/repository`.
@@ -107,7 +108,8 @@ When the AI is signed in, the page shows two areas side by side: prompts on the 
 While the AI is not signed in, the AI panel shows instead, with one Sign in button.
 The welcome page shows its check with a plain message and a progress bar, so the person knows it is working.
 The image starts the server, then a short testing window on the xpra display, while OfficeAssistant opens in the person's own browser.
-OfficeBuild's MCP server and command line tools are contained in the image. The MCP server listens on 7879 on the Docker network for the AI container.
+OfficeBuild's MCP server and command line tools are contained in the image. The MCP server listens on 7879 on the Docker network for the AI container. OfficeAssistant's server starts it, through `OFFICEASSISTANT_MCP_COMMAND`, in the project worked on, and starts it again when that changes.
+Each application is a project, a folder of `/work`. When the page first opens, the first project is seeded from OfficeBuild's template as `my-application`, with a progress bar, through `GET /api/projects`. Once a project has its own name, the menu at the top right lists them, marks the one worked on, and offers Start new project, through `POST /api/projects` and `POST /api/projects/active`. Each conversation with the AI names the project worked on. `Projects.rename` renames one, for when requirements gathering names it, with nothing yet calling it.
 OfficeAssistant itself has no MCP server.
 `OfficeAI_Claude` implements the AI interface, with its own browser and home folder, and reaches OfficeBuild's MCP tools.
 `OfficeAI_Gemini` implements the AI interface with a Google AI Studio API key, the free tier option, its own browser and home folder, and OfficeBuild's MCP tools.
@@ -115,6 +117,6 @@ OfficeBootstrap drives the containers from its configuration. The local configur
 OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
 The person can also speak a prompt. Only one button shows at a time: Speak while the box is empty, and Send once words are typed or recording has started. Send ends the recording, the browser sends the sound to `POST /api/voice`, Whisper turns it into text, and `GET /api/voice` gives the text, which appears in the prompt box and is sent to the AI straight away. A typed or spoken prompt stays in the box until the AI has answered, then the box clears for the next one.
 The answer area has a toggle, Read answers aloud. Off, the answers are only shown. On, the person's own browser also reads each answer and question aloud, with nothing added to the image. The browser remembers the choice. In a browser that cannot read aloud, or has no voice to read with, the toggle is greyed, and hovering over it says so.
-Next: the steps in Building it, in [docs/lifecycle.md](docs/lifecycle.md), starting with publishing the Vite plugin. Then simplifying the answer area, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
+Next: the steps in Building it, in [docs/lifecycle.md](docs/lifecycle.md), starting with step 6, states from Git status. Then simplifying the answer area, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.

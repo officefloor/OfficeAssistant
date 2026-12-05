@@ -5,8 +5,9 @@
 # OfficeAssistant contains OfficeBuild in its image and provides the web
 # interface that drives it. OfficeAssistant has no MCP server of its own.
 #
-# The container starts it over HTTP, for the AI container:
-#   officebuild-mcp --http 7879 /work/default
+# OfficeAssistant starts it over HTTP, for the AI container, in the project
+# the person works on:
+#   officebuild-mcp --http 7879 /work/<project>
 #
 # For development it can also be started over standard input and output:
 #   docker exec -i officeassistant officebuild-mcp <application folder>
