@@ -14,8 +14,9 @@ OfficeAssistant is always in one of these states, known from the application's G
 
 | State | Means | What the person sees |
 | --- | --- | --- |
-| New | There is no application yet | Questions about what to build |
-| Prototyping | A change is under way, not released | The application running, and the prompt |
+| New | The first change of a new project, with its questions not yet answered | Questions about what to build |
+| Gathering | A change after a release, with its questions not yet answered | Questions about the new feature or the fix |
+| Prototyping | A change is under way, with its questions answered, not released | The application running, and the prompt |
 | Releasing | The person is happy, and the release run is going | A progress bar, and no prompt |
 | Final review | The release candidate is running for a last look | The application running, and a choice to release or ask for a fix |
 | Going live | The release is deploying to AWS | A progress bar |
@@ -45,28 +46,67 @@ No IP address, name, email or content is kept, so the business needs no consent 
 
 OfficeAssistant reads the application's Git status and picks the state.
 
-Each change is made on a branch of its own, started from `main`. So the commit the branch starts from is the code before prototyping, which the clean code starts from in the release run.
+Each change is made on a branch of its own, started from `main`, such as `change/2026-12-05T10-15-00Z`. So the point the branch leaves `main` is the code before prototyping, which the clean code starts from in the release run. It is found from Git each time, never kept as a commit id, so rewriting the commits before the first push, in [Who made each change](#who-made-each-change), never loses it.
 
-* **No application.** The first time, OfficeAssistant seeds a project from the template at once, named `my-application`, while the page shows a progress bar. It is New, and the requirements gathering starts.
-* **A change under way.** There are changes not yet merged to `main`, on disk or on the change's branch. It is Prototyping. The application is started with its seed data. The AI is asked for the next steps of the change, and OfficeAssistant shows them, so the person carries on where they left off.
-* **Clean, as just released.** Everything is merged to `main`. It is Released. The application is started with its seed data. The live usage metrics are drawn from AWS, and the AI suggests improvements from them. The person chooses those, or describes something new, which starts a small requirements gathering.
+The states are read from Git and from files OfficeAssistant knows, never from the AI's words:
+
+| State | Git shows |
+| --- | --- |
+| New | Never released, and the change has no `requirements.json` |
+| Gathering | Released before, and the change has no `requirements.json` |
+| Prototyping | On a change's branch with its `requirements.json` |
+| Released | On `main`, with nothing to commit, and a change's folder, `changes/<change>`, on `main` |
+
+A change's folder is made only on its branch, so one on `main` means a change was released. Merging the branch to `main` is what releases it, so what the folder holds is never read to know.
+Releasing, Final review and Going live are added with the release run, final review and going live.
+
+* **No application.** The first time, OfficeAssistant seeds a project from the template at once, named `my-application`, while the page shows a progress bar. It makes the project a Git repository, commits the template on `main`, and starts the first change's branch. It is New, and the questions start.
+* **A change under way.** There are changes not yet merged to `main`, on disk or on the change's branch. It is New or Gathering while the questions are still being answered, and Prototyping after. While prototyping, the application is started with its seed data. The AI is asked for the next steps of the change, and OfficeAssistant shows them, so the person carries on where they left off.
+* **Clean, as just released.** Everything is merged to `main`. It is Released. The application is started with its seed data. The live usage metrics are drawn from AWS, and the AI suggests improvements from them. The person chooses those, or describes something new, which starts a new change, in Gathering.
 
 ## Requirements gathering
 
-When the application is new, the AI asks the person plain questions until it understands what is to be built.
-When the application exists and the person wants something new, the gathering is small, about that change only.
-The AI then writes a short summary of the requirements, kept with the change.
+Every change starts with questions, before anything is built. There are two sets:
+
+* **A new project.** Its first change starts from nothing, so its questions draw out the whole project: what the business does, who will use the application, and what it must do. They are fuller than a change's, but never so many that they put the person off the first time.
+* **A change.** Every change after the first release, whether something new or a fix. The application already gives the context, so the questions are few and light. The AI skips any the request or the application already answers, which for a small fix may be all of them.
+
+OfficeAssistant knows the set from Git: the new project set until the first release, then the change set. The person never chooses.
+
+The AI asks the questions, guided by them. It asks each in plain words, and asks again when an answer is vague, until it understands.
+Prototyping goes on gathering requirements, from how the person tries each change. The questions only give the change a clear start.
+
+### The questions
+
+The questions are downloaded, so they can be improved without a release of OfficeAssistant.
+They are in OfficeBootstrap's `site/questions.json`, published with its configuration at `https://bootstrap.officefloor.net/questions.json`. The configuration gives OfficeAssistant the address.
+Each set holds its questions, and its guidance for the AI on how to work through them, as the two are changed together.
+The file has a format version, so a later format can be read only by an OfficeAssistant that knows it.
+
+OfficeAssistant downloads them when a change starts, sending nothing about the person, and keeps the last copy in its settings folder for when the computer is offline.
+Locally, the configuration points at `site/questions.json` on the computer, so a change to the questions is tried without publishing it.
+
+When a change starts, OfficeAssistant writes the set's guidance into a marked section of the application's `AGENTS.md`, and the questions into the change's folder, `changes/<change>/questions.json`.
+Both are committed as the change starts, so the history shows which questions and guidance each change followed.
+
+### Requirements
+
+Once the questions are worked through, the AI writes `changes/<change>/requirements.json`: the format's version, the set, and each question asked with the person's answer, in their words, with the AI's short summary.
+For a new project every question needs an answer, which OfficeAssistant checks. For a change, the questions the AI skipped are marked as skipped.
+OfficeAssistant names the person who gave the answers. This is the point the first build starts.
+OfficeAssistant then commits it, and starts a new conversation with the AI for prototyping, which reads the requirements from the file.
 
 The first application is already seeded, with the name `my-application`, so the person starts at once and never has to choose between projects.
-Once its requirements are gathered, it is renamed from the summary, in lower case with hyphens, such as `cake-orders`, unique among the person's applications. Then prototyping begins.
+One of the new project questions asks its name. Once the requirements are written, the project is renamed from the person's answer, in lower case with hyphens, such as `Cake Orders` into `cake-orders`, unique among the person's applications.
 That name names everything deployed for it in AWS, so it is renamed only before the first release.
+Renaming moves the project's folder, which is why prototyping starts a new conversation, in the folder's new place.
 
 ### Projects
 
 Each application is a project, a folder in the work folder.
 A small business owner rarely needs more than one, so the projects stay hidden until the first is renamed.
 Then the menu at the top right lists every project, with the one worked on marked, and offers Start new project.
-Starting a second project asks the person for its name, as by then they know enough to choose one. OfficeAssistant turns the words typed into a name, such as `Flower Shop` into `flower-shop`, and shows it before starting.
+Starting a second project asks the person for its name, as by then they know enough to choose one. OfficeAssistant turns the words typed into a name, such as `Flower Shop` into `flower-shop`, and shows it before starting. Its questions then skip asking the name, and it is not renamed.
 Choosing another project starts OfficeBuild's MCP server again in its folder, and a new conversation with the AI in it.
 
 ## Prototyping
@@ -90,6 +130,20 @@ No tests are written while prototyping. The focus is a working application the p
 Once a prompt's change builds and the application starts, OfficeAssistant commits it to the change's branch by itself.
 So nothing is lost, each prompt is a step that can be undone, and the person never needs to save.
 The commits stay on the person's computer until the first release sets up where the code is kept.
+
+### Who made each change
+
+The AI makes the changes, but a person asked for each, so every commit is made under the person, with the AI named in its email.
+OfficeBootstrap reads who is running it from the system, their login and their full name where the system gives one, and gives both to OfficeAssistant.
+
+* **The author's name** is the person's full name, or their login when the system gives no name.
+* **The author's email** is `<login>-<ai>@officefloor`, such as `daniel-claude@officefloor`, with the AI making that commit. It can receive no mail, so the person is never asked for an address, and never wonders whether it means sales emails.
+
+The records in `changes/` name the person too: the requirements, and each prompt.
+
+The person signs in to where the code is kept at the first release. Before the first push, OfficeAssistant changes the email on every commit not yet pushed, to the email of that sign in. Nothing has left the computer yet, so changing the commits is safe. From then on each commit uses that email at once, and a pushed commit is never rewritten, so a team sharing the code never sees its history change.
+
+Signing in to OfficeAssistant itself may come later. It would only change where the person is read from.
 
 ### Seed data
 
@@ -146,7 +200,7 @@ The limit is set in OfficeBootstrap's configuration and given to OfficeAssistant
 
 ## Going live
 
-1. The change is merged to `main`, and pushed to where the code is kept.
+1. The change is merged to `main`, and pushed to where the code is kept. Before the first push, the commits' email becomes the person's, as in [Who made each change](#who-made-each-change).
 2. The change's history is kept in the application, for later review. This is why spoken prompts are turned into text first. See [The change's history](#the-changes-history).
 3. The application is built from `main` and deployed to AWS. No AI takes part: OfficeCloud's components describe their own CloudFormation, so the deployment is fixed.
 4. The person is told the application's public address, at first a CloudFront address.
@@ -158,8 +212,10 @@ A domain name of the person's own comes later.
 Each change keeps its whole history, in a folder named by when the change started, such as `changes/2026-12-04T10-15-00Z/`.
 It is committed with the change, so it reaches `main` and the code's repository with the code.
 
-* **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, when the prompt was given, the prompt as text, and the AI's response.
-* **A release file,** `release.json`, written at the release run. It holds the format's version, when it was released, and the AI's summary of the change.
+* **The questions,** `questions.json`, as downloaded when the change started.
+* **The requirements,** `requirements.json`, with each answer and who gave it. See [Requirements](#requirements).
+* **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, when the prompt was given, who gave it, the prompt as text, and the AI's response.
+* **A release file,** `release.json`, written at the release run. It holds the format's version, when it was released, and the AI's summary of the change. It is kept for the history only. That the change was released is known from its folder being on `main`.
 
 The version lets the format change later while older history can still be read.
 
@@ -167,8 +223,13 @@ The version lets the format change later while older history can still be read.
 
 The page stays very simple, as the person is rarely technical. The fewer buttons the better.
 
-* **The left** shows the AI's answers, and what is happening.
-* **The right** holds what the person does next: the prompt box, the Speak or Send button, and below them the release button.
+Both sides are in one panel, so the conversation and what the person does next never look apart.
+
+* **The left** shows the AI's answers, and what is happening. It is the focus.
+* **The right** holds what the person does next: the prompt box, the Speak button with the Send button beneath it, and below them the release button.
+
+Send stays where it is, as most of the time the person wants to send.
+While the person is speaking, a Cancel button shows beside Send. It throws away what was said, sending nothing, so they can start again.
 
 While prototyping, the release button is always shown below the prompt box, so the person knows it is there.
 It can be pressed only when the last change has built, the application is running, and the AI is not working. At other times it is greyed.
@@ -177,8 +238,9 @@ There is always something on the right prompting the person to act, or a progres
 
 ## Testing this flow
 
-* **With the mock AI, in CI.** OfficeBootstrap's end to end tests take the mock through every state. The mock writes the files, so every fixed step and every state change is proven on each push.
-* **With a real AI, by hand.** OfficeBootstrap's `verify.sh` checks each AI image meets the AI interface. A second level, still to write, takes a real AI through this whole flow with one very clear request, to show it builds the application and makes it ready to release.
+* **With the mock AI, in CI.** OfficeBootstrap's end to end tests take the mock through every state. The mock writes the files, so every fixed step and every state change is proven on each push. The project's folder is on the computer, so the tests check its Git history there, such as each change's branch and who made each commit.
+* **Where the code is kept, in CI.** A bare repository in the test's own folder stands in for it, reached by `file://`. It needs no service and no secrets, and proves pushing, branches and the email rewritten before the first push.
+* **With a real AI, by hand.** OfficeBootstrap's `verify.sh` checks each AI image meets the AI interface. A second level, still to write, takes a real AI through this whole flow with one very clear request, to show it builds the application and makes it ready to release. It pushes to a real private repository on GitHub and on CodeCommit, which need real accounts.
 
 ## Status
 
@@ -217,7 +279,13 @@ Nothing is published until step 12. Every step builds and tests on this computer
 3. **Package the template.** Done, see Done so far.
 4. **OfficeAssistant's image.** Done, see Done so far.
 5. **Seeding.** Done, see Done so far. What starts the rename once requirements are gathered is part of step 6, with the New state.
-6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right.
+6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right. In this order:
+    1. **This plan,** written here.
+    2. **OfficeBootstrap** reads who is running it, and gives their login and name to OfficeAssistant's container through new placeholders. `site/questions.json` holds the two sets, a new project's and a change's, with their guidance, and both configurations give its address, `local/configuration.json` the file on the computer.
+    3. **OfficeAssistant** has `git` in its image. Seeding makes the project a repository, with the template committed on `main` under the person. `Change` gives the state from Git. Each change gets its branch, its questions and the guidance in `AGENTS.md`. Once `requirements.json` is written, the project is renamed if new, and a new conversation starts for prototyping.
+    4. **OfficeTemplate's `AGENTS.md`** has the marked section for the guidance, and says to write `requirements.json` once every question is answered.
+    5. **The page:** one panel, answers on the left, the prompt on the right with Send beneath Speak, Cancel while speaking, and the release button greyed until the release run.
+    6. **End to end,** with the mock answering the new project's questions, then the test checks the rename, the branch and the author, and builds as before.
 7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place. The usage lines go to the emulator's log group, as Lambda's would, so the AI's Logs Insights queries work the same locally. The emulator keeps them only while it runs.
 8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
 9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The first release chooses AWS, the Region and where the code is kept.
