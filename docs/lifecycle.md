@@ -28,7 +28,7 @@ The aim is not only to build software, but an IT solution that grows with the bu
 So every application records how it is used, from its first start while prototyping, and on once it is live.
 Usage metrics are central to every stage:
 
-* **While prototyping,** the application records how the person uses it as they try each change. The metrics are tied to the change they followed, by its commit, so the AI can tell what the person did after each change. The AI reviews this to help shape the next change.
+* **While prototyping,** the application records how the person uses it as they try each change. The metrics are tied to the prompt whose change the person was trying, so the AI can tell what the person did after each change. The AI reviews this to help shape the next change.
 * **In the release run,** the AI writes the tests from what the person asked for and from what they did after each change. When several features were added, the AI sees what the person looked at for each, and writes a test that confirms each one keeps working.
 * **Once live,** recording carries on. A small business has few visitors, so this real usage is what lets the AI give the person useful feedback and suggest improvements.
 
@@ -37,6 +37,17 @@ It is an OfficeCloud part, in the template from its first release: a small scrip
 Ad blockers stop requests to paths and scripts named for metrics, analytics or tracking, so neither the path nor the script uses those words.
 Nothing new is deployed for it, as Lambda already sends its logs there, and a small business stays well inside the free 5 GB a month.
 The AI reads the metrics with Logs Insights queries, charged per GB scanned, cents at this size. They are kept for 30 days, as long as the function's other logs, then deleted by themselves. A small business changes its application often, and mostly cares about the last month.
+
+While prototyping, the lines go to the AWS Emulator's log group for the function, as Lambda's would, so the AI's Logs Insights queries are the same locally and live.
+The person always tries the application as the last prompt built it, so what they do belongs to that prompt:
+
+* **During a change,** to the change's last prompt that built, such as `changes/<change>/0003.json`.
+* **Before a change's first prompt,** such as while its questions are worked through, the application is still the one released. So what is tried belongs to the last prompt of the change released before it.
+* **Before anything is released,** the application is the template, which counts as the first change's prompt `0000`.
+
+Each line is kept beside its prompt, in a file named for it, such as `changes/<change>/0003.usage.jsonl`. As the person tries prompt 3's change after it is committed, its usage is committed with the next prompt's change, or with the release. Prompt files are only ever added to, so a released change's folder gains only usage, never a change to what it held.
+The run tool adds the change and the prompt to each line, as `change` and `prompt`, so a query can ask what was done after any one prompt.
+The emulator holds everything in memory, and is started afresh with each build, so the seed data is loaded afresh. So after each start the usage of the change, and of the prompt the change started from, is put back into the log group. The AI sees everything tried during the change, and the release run reads the same files.
 
 The metrics identify no one. They record pages, actions, paths through the application, timings, where people give up, and errors.
 A visit is linked only by a random id that changes each visit.
@@ -125,6 +136,15 @@ The application runs on AWS Emulator inside OfficeAssistant's container.
 OfficeAssistant shows it in a browser of its own in that container, on the person's screen through xpra, as it shows its testing window.
 So OfficeAssistant fully controls the window: it closes it while building, and opens it again once the application runs, in the same place and size where xpra allows.
 
+How it runs:
+
+* **AWS Emulator** is installed in OfficeAssistant's image from its Linux package, the latest release when the image is built, with telemetry off. It runs inside the container on `127.0.0.1:9297`, never reachable from outside it.
+* **The emulator does not run Java functions,** and the container has no Docker for AWS's Lambda image. So the application's function runs in a JVM of its own in the container, behind the local function URL OfficeCloud already has, `LocalFunctionUrl`, serving the built front end on the same HTTPS address, as CloudFront does. It reaches the emulator through `AWS_ENDPOINT_URL`, with the run's keys, as on Lambda.
+* **OfficeBuild's `run` tool** does each start, with fixed statuses: build, start the emulator afresh, deploy the application's stacks to it, load the seed data, put back the change's usage lines, then start the application. OfficeAssistant tells it which prompt's change is running. The stacks deploy with stand ins for what the emulator can not run, the function, its URL and the front end's distribution. This is the deployer's emulator mode, which OfficeCloud's `docs/aws-emulator.md` names as still to come. While it runs, each line the application writes goes to the function's log group, and each usage line also to the usage file of the prompt being tried, with that prompt named in the line.
+* **OfficeAssistant** decides when. It stops the application and closes its window when the person sends a prompt, and starts it once the AI's turn ends. `GET /api/application` gives its state, `stopped`, `starting`, `running` or `failed` with a fixed reason, such as `build_failed`. The page shows a progress bar while it starts, and says plainly when it could not. The release button needs it running.
+* **The window** is Chromium with a profile of its own, opened on the application's address, trusting only the application's own certificate. Its place and size are read before it closes, and given when it opens again.
+* **The AI** reads the usage lines through OfficeBuild's MCP server, with a `usage` tool running a Logs Insights query. Locally it asks the emulator. Once live, it asks AWS.
+
 No tests are written while prototyping. The focus is a working application the person can try.
 
 Once a prompt's change builds and the application starts, OfficeAssistant commits it to the change's branch by itself.
@@ -155,6 +175,7 @@ The AI writes and updates the seed data while prototyping. It is kept in the app
 * The files and pictures in S3.
 
 Each start loads it afresh, so every try begins the same way.
+Each OfficeCloud part that holds data loads its own seed data, after the application's stacks are deployed to the emulator, from a folder of `seed` named for it. The key value store is first: `seed/store/<table>.json`, each key with its fields. Sign in users, storage and the database follow, each as it is first used. The database waits until the emulator runs JPA.
 The black box tests take the seed data as their starting point, but keep their own copy, versioned with the tests. So a later change to the seed data, made while prototyping, never breaks a test.
 Seed data is local only, never deployed to AWS. The live application starts empty, apart from its first administrator, made at the first release.
 
@@ -215,6 +236,7 @@ It is committed with the change, so it reaches `main` and the code's repository 
 * **The questions,** `questions.json`, as downloaded when the change started.
 * **The requirements,** `requirements.json`, with each answer and who gave it. See [Requirements](#requirements).
 * **One JSON file for each prompt,** numbered in order, such as `0001.json`. It holds the format's version, when the prompt was given, who gave it, the prompt as text, and the AI's response.
+* **The usage of each prompt's change,** beside it, such as `0001.usage.jsonl`: one line for each thing the person did while trying that change. See [Usage metrics](#usage-metrics).
 * **A release file,** `release.json`, written at the release run. It holds the format's version, when it was released, and the AI's summary of the change. It is kept for the history only. That the change was released is known from its folder being on `main`.
 
 The version lets the format change later while older history can still be read.
@@ -269,6 +291,14 @@ Done on 5 December 2026, step 5:
 * OfficeAssistant starts OfficeBuild's MCP server itself, in the project worked on, and starts it again when that changes. Each conversation with the AI names that project. `OfficeAI_Claude` and `OfficeAI_Gemini` work in any project named, no longer only `default`, and the mock's `/write` writes into the newest session's project.
 * OfficeBootstrap's `./e2e/run.sh` proves the first project is seeded from the template in `~/.m2/repository`, then builds in it.
 
+Done on 5 December 2026, step 6:
+
+* OfficeBootstrap gives OfficeAssistant who is running it, their login and full name, and the address of the questions, `site/questions.json`, published beside the configuration. Locally, the file in the repository.
+* Each project is a Git repository. The template is committed on `main`, then each change starts on its own branch, `change/<when it started>`, with its questions and their guidance in the marked section of `AGENTS.md`. `Change` gives the state from Git: new, gathering, prototyping or released. Commits are made under the person, with the AI in the email, `<login>-<ai>@officefloor`.
+* Once the AI writes a complete `requirements.json`, OfficeAssistant adds who gave the answers, commits it, renames a new project from its answer, and the page starts a new conversation for building, still showing what was said. After a release, the next prompt starts a change, with the lighter questions, carried into its new conversation.
+* The page is one panel: answers on the left, the prompt on the right with Send beneath Speak, Cancel while speaking, and the release button greyed while prototyping.
+* OfficeBootstrap's end to end test proves the whole flow with the mock AI.
+
 ## Building it
 
 In this order. Each step is proven before the next starts.
@@ -280,14 +310,15 @@ Nothing is published until step 12. Every step builds and tests on this computer
 3. **Package the template.** Done, see Done so far.
 4. **OfficeAssistant's image.** Done, see Done so far.
 5. **Seeding.** Done, see Done so far. What starts the rename once requirements are gathered is part of step 6, with the New state.
-6. **States from Git status,** with a branch for each change, and the new page: answers on the left, the prompt and the release button on the right. In this order:
-    1. **This plan,** written here.
-    2. **OfficeBootstrap** reads who is running it, and gives their login and name to OfficeAssistant's container through new placeholders. `site/questions.json` holds the two sets, a new project's and a change's, with their guidance, and both configurations give its address, `local/configuration.json` the file on the computer.
-    3. **OfficeAssistant** has `git` in its image. Seeding makes the project a repository, with the template committed on `main` under the person. `Change` gives the state from Git. Each change gets its branch, its questions and the guidance in `AGENTS.md`. Once `requirements.json` is written, the project is renamed if new, and a new conversation starts for prototyping.
-    4. **OfficeTemplate's `AGENTS.md`** has the marked section for the guidance, and says to write `requirements.json` once every question is answered.
-    5. **The page:** one panel, answers on the left, the prompt on the right with Send beneath Speak, Cancel while speaking, and the release button greyed until the release run.
-    6. **End to end,** with the mock answering the new project's questions, then the test checks the rename, the branch and the author, and builds as before. It then merges the change, as the release run will, and checks the next prompt starts a change with the lighter questions, carried into its new conversation. The page keeps what was said when a new conversation starts in the same project, so it reads as one conversation.
-7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place. The usage lines go to the emulator's log group, as Lambda's would, so the AI's Logs Insights queries work the same locally. The emulator keeps them only while it runs.
+6. **States from Git status.** Done, see Done so far.
+7. **The application's window,** as in [The application's window](#the-applications-window). In this order:
+    1. **This plan,** written here. The usage files are keyed by prompt number from the start. Until step 8 writes the prompt files, every line goes to the first change's `0000`, or to the released change's last prompt, and step 8's test checks it moves on to `0001`.
+    2. **Tried first,** each by hand in OfficeAssistant's image, before building on it: the emulator's Linux package installed and started as the container's user, and how long it takes to start; the template's stacks deployed to it with stand ins; the application's JVM reaching it through `AWS_ENDPOINT_URL`; Logs Insights over usage lines on the latest release, already seen working on 1.0.825; and the window's place and size kept across closing and opening through xpra.
+    3. **OfficeCloud:** how each part loads its seed data after deploying, and the key value store's loader.
+    4. **OfficeBuild:** the deployer's emulator mode, the `run` tool with its fixed statuses, the usage lines to the log group and to the usage file of the prompt being tried, each naming its change and prompt, and the MCP server's `usage` tool. Its tests start the emulator in Docker, as its others do.
+    5. **OfficeAssistant:** the emulator in its image, starting and stopping the application around each turn, `GET /api/application`, the window, and the page's progress bar and plain messages while it starts.
+    6. **OfficeTemplate:** `run-local` uses OfficeBuild's `run`, so a developer runs it the same way. `seed/README.md` gives the seed folders, and `AGENTS.md` tells the AI to keep the seed data up to date and to ask `usage` what the person tried.
+    7. **End to end.** The build test changes the template's own application, as it is runnable, in place of writing a plain Maven project over it. It checks the application starts after a turn, answers inside the container, its window opens and closes, a usage line reaches the log group and the usage file of the prompt being tried, naming it, and the mock's `usage` call answers it. A usage line made before the first prompt of the next change belongs to the released change's last prompt.
 8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
 9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The release button can then be pressed, and the prompt box, Speak and Send are greyed while it runs. The first release chooses AWS, the Region and where the code is kept.
 10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
