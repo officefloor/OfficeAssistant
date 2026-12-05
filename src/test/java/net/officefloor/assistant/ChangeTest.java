@@ -111,6 +111,20 @@ public class ChangeTest {
 	}
 
 	@Test
+	public void writesIntoTheTemplatesSection() throws Exception {
+		// As OfficeTemplate's AGENTS.md marks it
+		Files.writeString(this.project.resolve("AGENTS.md"), "# Guide\n\nIntro.\n\n" + Change.SECTION_START
+				+ "\n## This change\n\nWritten when each change starts.\n" + Change.SECTION_END + "\n\n## The application\n");
+		this.change.prepare(this.project, false);
+		String agents = Files.readString(this.project.resolve("AGENTS.md"));
+		assertTrue(agents.startsWith("# Guide\n\nIntro.\n\n" + Change.SECTION_START + "\n## This change\n\nThis change is"),
+				agents);
+		assertTrue(agents.endsWith(Change.SECTION_END + "\n\n## The application\n"), agents);
+		assertFalse(agents.contains("Written when each change starts."), agents);
+		assertEquals(1, agents.split(Change.SECTION_START, -1).length - 1, agents);
+	}
+
+	@Test
 	public void aProjectThePersonNamedIsNotAskedItsName() throws Exception {
 		this.change.prepare(this.project, true);
 		assertFalse(Files.readString(this.changeFile("questions.json")).contains("What would you like to call it?"));
