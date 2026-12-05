@@ -4,8 +4,11 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import net.officefloor.build.mcp.Maven;
@@ -24,6 +27,9 @@ import net.officefloor.build.mcp.Template;
  * <p>
  * OfficeBuild's MCP server works in one project, so it is started again in the
  * project the person works on whenever that changes.
+ * <p>
+ * Each project is a Git repository, and its {@link Change} under way gives its
+ * state.
  *
  * @author Daniel Sagenschneider
  */
@@ -101,8 +107,11 @@ public class Projects {
 	 * @param named    Whether a project has been named, so the person is shown
 	 *                 their projects. Until then there is only the first, with
 	 *                 its default name.
+	 * @param change   {@link Change.View} of the project worked on, or
+	 *                 <code>null</code> when not known.
 	 */
-	public record View(String state, String reason, String active, List<String> projects, boolean named) {
+	public record View(String state, String reason, String active, List<String> projects, boolean named,
+			Change.View change) {
 	}
 
 	/**
@@ -118,8 +127,13 @@ public class Projects {
 	public static synchronized Projects get() {
 		if (singleton == null) {
 			Seeding seeding = new Seeding(Template.of(), Maven.installed());
+			Change change = new Change(Questions.of(), Person.of(), () -> {
+				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
+				return status.available ? status.provider : null;
+			}, Clock.systemUTC());
 			singleton = new Projects(StatusLogic.getWorkFolder(), Path.of(System.getProperty("user.home")),
-					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), McpProcess.of());
+					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), McpProcess.of(),
+					change);
 		}
 		return singleton;
 	}
@@ -154,6 +168,23 @@ public class Projects {
 	private final McpFolder mcp;
 
 	/**
+	 * {@link Change}, or <code>null</code> when changes are not followed, such as
+	 * in tests of the projects alone.
+	 */
+	private final Change change;
+
+	/**
+	 * Longest between tries at making a project ready for its changes, when it
+	 * failed, so the page asking each second does not wait each time.
+	 */
+	private static final long PREPARE_RETRY_MILLIS = 60_000;
+
+	/**
+	 * When each project last failed to be made ready for its changes.
+	 */
+	private final Map<String, Long> prepareFailed = new ConcurrentHashMap<>();
+
+	/**
 	 * Project being seeded, or <code>null</code>.
 	 */
 	private String seeding = null;
@@ -183,10 +214,24 @@ public class Projects {
 	 * @param mcp    {@link McpFolder}.
 	 */
 	public Projects(Path work, Path home, Seeder seeder, McpFolder mcp) {
+		this(work, home, seeder, mcp, null);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param work   Work folder, holding a folder for each project.
+	 * @param home   Person's settings folder.
+	 * @param seeder {@link Seeder}.
+	 * @param mcp    {@link McpFolder}.
+	 * @param change {@link Change}, or <code>null</code> to not follow changes.
+	 */
+	public Projects(Path work, Path home, Seeder seeder, McpFolder mcp, Change change) {
 		this.work = work;
 		this.home = home;
 		this.seeder = seeder;
 		this.mcp = mcp;
+		this.change = change;
 	}
 
 	/**
@@ -230,8 +275,130 @@ public class Projects {
 				: (active != null) ? State.READY : (this.failure != null) ? State.FAILED : State.SEEDING;
 		String reason = (state == State.FAILED) ? this.failure.name().toLowerCase(Locale.ROOT) : null;
 		boolean named = projects.stream().anyMatch((project) -> !DEFAULT_NAME.equals(project));
+		Change.View changeView = (state == State.READY) ? this.changeView(active) : null;
 		return new View(state.name().toLowerCase(Locale.ROOT), reason, (state == State.READY) ? active : null,
-				projects, named);
+				projects, named, changeView);
+	}
+
+	/**
+	 * Obtains the change of a project, first making it ready for changes when it
+	 * is not yet, such as a project from before changes were followed.
+	 */
+	private Change.View changeView(String project) {
+		if (this.change == null) {
+			return null;
+		}
+		Path folder = this.work.resolve(project);
+		Change.View view = this.change.view(folder);
+		Long failed = this.prepareFailed.get(project);
+		if (needsPreparing(view)
+				&& ((failed == null) || (System.currentTimeMillis() - failed > PREPARE_RETRY_MILLIS))) {
+			this.prepare(project);
+			view = this.change.view(folder);
+		}
+		return view;
+	}
+
+	/**
+	 * Determines whether a project is not yet ready for its changes: not a
+	 * repository, or never released with no change started.
+	 */
+	private static boolean needsPreparing(Change.View view) {
+		return (view == null)
+				|| ((view.id() == null) && Change.Stage.NEW.name().toLowerCase(Locale.ROOT).equals(view.stage()));
+	}
+
+	/**
+	 * Makes a project ready for its changes. A project the person named is not
+	 * asked its name.
+	 */
+	private void prepare(String project) {
+		try {
+			this.change.prepare(this.work.resolve(project), !DEFAULT_NAME.equals(project));
+			if (needsPreparing(this.change.view(this.work.resolve(project)))) {
+				// Such as when the questions could not be read
+				this.prepareFailed.put(project, System.currentTimeMillis());
+			} else {
+				this.prepareFailed.remove(project);
+			}
+		} catch (Git.GitException ex) {
+			System.err.println("The project " + project + " could not be made ready for its changes");
+			this.prepareFailed.put(project, System.currentTimeMillis());
+		}
+	}
+
+	/**
+	 * Starts a change to the project worked on, after a release.
+	 *
+	 * @return {@link Change.Status}.
+	 */
+	public synchronized Change.Status startChange() {
+		String active = this.getActive();
+		if ((active == null) || (this.change == null)) {
+			return Change.Status.FAILED;
+		}
+		return this.change.start(this.work.resolve(active), true);
+	}
+
+	/**
+	 * <p>
+	 * Takes the requirements of the change to the project worked on, once the AI
+	 * has written them, after each of its turns.
+	 * <p>
+	 * A new project asked its name is renamed from the person's answer, unique
+	 * among their projects.
+	 *
+	 * @return {@link Change.Requirements}, or <code>null</code> when there were
+	 *         none to take.
+	 */
+	public synchronized Change.Requirements takeRequirements() {
+		String active = this.getActive();
+		if ((active == null) || (this.change == null)) {
+			return null;
+		}
+		Change.Requirements requirements = this.change.takeRequirements(this.work.resolve(active));
+		if ((requirements != null) && (requirements.name() != null)) {
+			String name = this.uniqueName(projectName(requirements.name()), active);
+			if ((name != null) && !name.equals(active)) {
+				Seeding.Status renamed = this.rename(active, name);
+				if (renamed != Seeding.Status.RENAMED) {
+					System.err.println("The project could not be renamed: " + renamed.name().toLowerCase(Locale.ROOT));
+				}
+			}
+		}
+		return requirements;
+	}
+
+	/**
+	 * Obtains the name of a project from the words the person gave: lower case
+	 * letters, digits and hyphens, starting with a letter, up to 40 long. The
+	 * page names a new project the same way.
+	 *
+	 * @param words Words the person gave.
+	 * @return Name, or empty if the words give none.
+	 */
+	static String projectName(String words) {
+		String name = words.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "-").replaceAll("^[^a-z]+", "");
+		if (name.length() > 40) {
+			name = name.substring(0, 40);
+		}
+		return name.replaceAll("-+$", "");
+	}
+
+	/**
+	 * Obtains a name not yet used by another project, adding a number when it
+	 * is.
+	 */
+	private String uniqueName(String name, String current) {
+		if (!Seeding.isValidName(name)) {
+			return null;
+		}
+		String unique = name;
+		for (int number = 2; Files.exists(this.work.resolve(unique)) && !unique.equals(current); number++) {
+			String suffix = "-" + number;
+			unique = name.substring(0, Math.min(name.length(), 40 - suffix.length())) + suffix;
+		}
+		return unique;
 	}
 
 	/**
@@ -317,6 +484,12 @@ public class Projects {
 				status = this.seeder.seed(this.work, name);
 			} catch (RuntimeException ex) {
 				status = Seeding.Status.FAILED;
+			}
+			if ((status == Seeding.Status.SEEDED) && (this.change != null)) {
+				// Ready for its first change before it is shown. Not holding the
+				// lock, as reading the questions may take a while, and the page
+				// is not shown the project until seeding ends.
+				this.prepare(name);
 			}
 			synchronized (this) {
 				this.seeding = null;

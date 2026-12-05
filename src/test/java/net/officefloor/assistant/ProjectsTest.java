@@ -199,4 +199,58 @@ public class ProjectsTest {
 		assertEquals(Seeding.Status.NOT_FOUND, projects.rename("missing", "flower-shop"));
 	}
 
+
+	/**
+	 * Projects following their changes, with questions of the test's own.
+	 */
+	private Projects projectsWithChanges() throws Exception {
+		Path questions = this.home.resolve("questions.json");
+		Files.writeString(questions, QuestionsTest.QUESTIONS);
+		Change change = new Change(new Questions(questions.toString(), this.home),
+				Person.of("jsmith", "Jo Smith", "assistant"), () -> "mock", java.time.Clock.systemUTC());
+		return new Projects(this.work, this.home, ProjectsTest::seed, this.mcp::add, change);
+	}
+
+	@Test
+	public void theFirstProjectStartsWithItsQuestions() throws Exception {
+		Projects projects = this.projectsWithChanges();
+		Projects.View view = waitWhileSeeding(projects);
+		assertEquals("ready", view.state());
+		assertEquals("new", view.change().stage());
+		assertTrue(Files.isRegularFile(this.work.resolve(Projects.DEFAULT_NAME).resolve("changes")
+				.resolve(view.change().id()).resolve(Change.QUESTIONS_FILE)));
+		assertNull(projects.takeRequirements(), "None written yet");
+	}
+
+	@Test
+	public void renamedFromTheAnswerOnceTheRequirementsAreWritten() throws Exception {
+		Projects projects = this.projectsWithChanges();
+		String id = waitWhileSeeding(projects).change().id();
+
+		// A project of that name already, so the next is used
+		project(this.work, "cake-orders");
+
+		Path requirements = this.work.resolve(Projects.DEFAULT_NAME).resolve("changes").resolve(id)
+				.resolve(Change.REQUIREMENTS_FILE);
+		Files.writeString(requirements, "{ \"version\": 1, \"set\": \"project\", \"summary\": \"Cake orders.\", "
+				+ "\"answers\": [ { \"id\": \"business\", \"question\": \"Asked\", \"answer\": \"We bake.\" }, "
+				+ "{ \"id\": \"name\", \"question\": \"Asked\", \"answer\": \"Cake Orders!\" } ] }");
+		Change.Requirements taken = projects.takeRequirements();
+		assertEquals("Cake Orders!", taken.name());
+
+		// Renamed, with the MCP server working in it, and building starts
+		Projects.View view = projects.view();
+		assertEquals("cake-orders-2", view.active());
+		assertEquals(new Change.View("prototyping", id), view.change());
+		assertEquals(this.work.resolve("cake-orders-2"), this.mcp.get(this.mcp.size() - 1));
+	}
+
+	@Test
+	public void projectNameFromTheWords() {
+		assertEquals("cake-orders", Projects.projectName("Cake Orders"));
+		assertEquals("jo-s-bakery", Projects.projectName("  Jo's Bakery! "), "As the page names it");
+		assertEquals("shop", Projects.projectName("123 Shop"));
+		assertEquals("", Projects.projectName("!!!"));
+	}
+
 }

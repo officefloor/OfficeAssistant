@@ -85,6 +85,33 @@ public class ProjectsLogic {
 	}
 
 	/**
+	 * Answers <code>POST /api/changes</code>: starts a change to the project
+	 * worked on, after a release, with its questions. Answers <code>201</code>
+	 * once started, else a status and its fixed reason.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void startChange(ServerHttpConnection connection) throws IOException {
+		Change.Status status = Projects.get().startChange();
+		switch (status) {
+		case STARTED:
+			connection.getResponse().setStatus(HttpStatus.CREATED);
+			break;
+		case ALREADY_STARTED:
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", reason(status)));
+			break;
+		default:
+			AiSessionLogic.writeJson(connection, 503, Map.of("reason", reason(status)));
+			break;
+		}
+	}
+
+	private static String reason(Change.Status status) {
+		return status.name().toLowerCase(Locale.ROOT);
+	}
+
+	/**
 	 * Reads the project's name from the request.
 	 */
 	private static String name(ServerHttpConnection connection) throws IOException {

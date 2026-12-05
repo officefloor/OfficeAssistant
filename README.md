@@ -38,6 +38,9 @@ docker run --detach --name officeassistant \
 	--volume ~/.officefloor/user:/home/assistant \
 	--volume ~/.officefloor/dev:/work \
 	--volume ~/.officefloor/m2:/home/assistant/.m2 \
+	--env OFFICEASSISTANT_PERSON_LOGIN="$(id -un)" \
+	--env OFFICEASSISTANT_PERSON_NAME="Your Name" \
+	--env OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json \
 	ghcr.io/officefloor/officeassistant:latest
 xpra attach tcp://127.0.0.1:14500
 ```
@@ -48,6 +51,8 @@ OfficeAssistant opens in your own browser at http://localhost:7878. The xpra win
 | --- | --- |
 | `127.0.0.1:7878` | OfficeAssistant's web interface. Only your own computer can reach it |
 | `127.0.0.1:14500` | The xpra connection for the testing window. Only your own computer can reach it |
+| `OFFICEASSISTANT_PERSON_LOGIN`, `OFFICEASSISTANT_PERSON_NAME` | Who you are, so each change to your applications is made under you. The AI making it is named in each commit's email, such as `jo-claude@officefloor`, which receives no mail |
+| `OFFICEASSISTANT_QUESTIONS` | The questions worked through before each change is built, downloaded so they improve without a new image |
 | `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |

@@ -128,10 +128,13 @@ export function Welcome() {
   const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
   const projects = useProjects();
   const active = projects.data?.state === 'ready' ? projects.data.active : null;
+  const change = projects.data?.change;
 
-  // A new conversation for each project, so the AI works in the one chosen
+  // A new conversation for each project, so the AI works in the one chosen, and
+  // for building once a change's questions are worked through
   if (ai.isSuccess && ai.data.available && ai.data.ready && active) {
-    return <Workspace key={active} />;
+    const building = change?.stage === 'prototyping';
+    return <Workspace key={`${active}/${change?.id ?? ''}/${building ? 'building' : 'asking'}`} />;
   }
 
   return (

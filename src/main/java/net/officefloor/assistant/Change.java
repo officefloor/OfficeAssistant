@@ -1,0 +1,502 @@
+package net.officefloor.assistant;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.regex.Pattern;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * <p>
+ * The change being made to a project, known from its Git status, never from
+ * the AI's words.
+ * <p>
+ * Each change is on a branch of its own, started from {@link Git#MAIN}, with a
+ * folder of its own in <code>changes</code>. It starts with questions, which the
+ * AI works through with the person, guided by the section OfficeAssistant writes
+ * into the project's <code>AGENTS.md</code>. Once the AI writes the change's
+ * <code>requirements.json</code>, building starts. A change's folder is only made
+ * on its branch, so one on {@link Git#MAIN} means a change was released.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class Change {
+
+	/**
+	 * The state of the project.
+	 */
+	public enum Stage {
+
+		/**
+		 * The first change of a new project, with its questions not yet answered.
+		 */
+		NEW,
+
+		/**
+		 * A change after a release, with its questions not yet answered.
+		 */
+		GATHERING,
+
+		/**
+		 * A change with its questions answered, being built.
+		 */
+		PROTOTYPING,
+
+		/**
+		 * The last change is released, with nothing under way.
+		 */
+		RELEASED
+	}
+
+	/**
+	 * Why a change could not be started, or that it was.
+	 */
+	public enum Status {
+
+		/**
+		 * The change was started.
+		 */
+		STARTED,
+
+		/**
+		 * A change is already under way.
+		 */
+		ALREADY_STARTED,
+
+		/**
+		 * The questions could not be read, nor a copy kept from before.
+		 */
+		QUESTIONS_UNAVAILABLE,
+
+		/**
+		 * Git could not start it.
+		 */
+		FAILED
+	}
+
+	/**
+	 * What the page is told of the change.
+	 *
+	 * @param stage {@link Stage}, in lower case.
+	 * @param id    Identifier of the change under way, or <code>null</code> when
+	 *              none is.
+	 */
+	public record View(String stage, String id) {
+	}
+
+	/**
+	 * The requirements, once taken.
+	 *
+	 * @param id   Identifier of the change.
+	 * @param name The person's answer naming a new project, to rename it from, or
+	 *             <code>null</code> when not asked.
+	 */
+	public record Requirements(String id, String name) {
+	}
+
+	/**
+	 * Folder of the changes in a project.
+	 */
+	public static final String CHANGES = "changes";
+
+	/**
+	 * Start of the branch of each change.
+	 */
+	public static final String BRANCH = "change/";
+
+	/**
+	 * File of a change's questions.
+	 */
+	public static final String QUESTIONS_FILE = "questions.json";
+
+	/**
+	 * File of a change's requirements, written by the AI.
+	 */
+	public static final String REQUIREMENTS_FILE = "requirements.json";
+
+	/**
+	 * Format of the requirements.
+	 */
+	public static final int REQUIREMENTS_VERSION = 1;
+
+	/**
+	 * File guiding the AI, holding the section OfficeAssistant writes.
+	 */
+	public static final String AGENTS_FILE = "AGENTS.md";
+
+	/**
+	 * Start of the section OfficeAssistant writes into {@link #AGENTS_FILE}.
+	 */
+	static final String SECTION_START = "<!-- officeassistant:change -->";
+
+	/**
+	 * End of the section OfficeAssistant writes into {@link #AGENTS_FILE}.
+	 */
+	static final String SECTION_END = "<!-- /officeassistant:change -->";
+
+	/**
+	 * Format of a change's identifier: when it started.
+	 */
+	private static final DateTimeFormatter ID_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss'Z'",
+			Locale.ROOT);
+
+	/**
+	 * Pattern of a change's identifier.
+	 */
+	private static final Pattern ID = Pattern.compile("\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}Z");
+
+	/**
+	 * Largest requirements file read.
+	 */
+	private static final long MAX_REQUIREMENTS = 256 * 1024;
+
+	/**
+	 * JSON mapper.
+	 */
+	private static final JsonMapper mapper = JsonMapper.builder().build();
+
+	/**
+	 * {@link Questions}, or <code>null</code> when none were given.
+	 */
+	private final Questions questions;
+
+	/**
+	 * {@link Person} asking for the changes.
+	 */
+	private final Person person;
+
+	/**
+	 * Obtains the AI's provider, such as <code>claude</code>, or
+	 * <code>null</code> when not known.
+	 */
+	private final Supplier<String> provider;
+
+	/**
+	 * {@link Clock}, for when each change starts.
+	 */
+	private final Clock clock;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param questions {@link Questions}, or <code>null</code> when none were
+	 *                  given.
+	 * @param person    {@link Person} asking for the changes.
+	 * @param provider  Obtains the AI's provider, such as <code>claude</code>.
+	 * @param clock     {@link Clock}.
+	 */
+	public Change(Questions questions, Person person, Supplier<String> provider, Clock clock) {
+		this.questions = questions;
+		this.person = person;
+		this.provider = provider;
+		this.clock = clock;
+	}
+
+	/**
+	 * Makes a project ready for its changes: a Git repository with what is there
+	 * committed on {@link Git#MAIN}, then its first change started when it has
+	 * never been released.
+	 *
+	 * @param folder Folder of the project.
+	 * @param named  Whether the person named the project when starting it, so
+	 *               its name is not asked.
+	 * @throws Git.GitException If Git fails.
+	 */
+	public void prepare(Path folder, boolean named) throws Git.GitException {
+		Git git = new Git(folder);
+		if (!git.isRepository()) {
+			git.init();
+			git.commitAll("Set up " + folder.getFileName() + " from the template", this.author(Person.OFFICEASSISTANT));
+		}
+		if (Git.MAIN.equals(git.branch()) && !released(git)) {
+			this.start(folder, named);
+		}
+	}
+
+	/**
+	 * Obtains the state of the project.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link View}, or <code>null</code> if it is not yet a repository.
+	 */
+	public View view(Path folder) {
+		Git git = new Git(folder);
+		if (!git.isRepository()) {
+			return null;
+		}
+		try {
+			String branch = git.branch();
+			String id = changeId(branch);
+			Stage stage;
+			if (id == null) {
+				stage = released(git) ? Stage.RELEASED : Stage.NEW;
+			} else if (git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
+				// Taken, as committed once every question is worked through
+				stage = Stage.PROTOTYPING;
+			} else {
+				stage = released(git) ? Stage.GATHERING : Stage.NEW;
+			}
+			return new View(stage.name().toLowerCase(Locale.ROOT), id);
+		} catch (Git.GitException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Starts a change: its branch from {@link Git#MAIN}, its questions, and the
+	 * guidance for working through them in <code>AGENTS.md</code>.
+	 *
+	 * @param folder Folder of the project.
+	 * @param named  Whether the person named the project when starting it, so
+	 *               its name is not asked.
+	 * @return {@link Status}.
+	 */
+	public Status start(Path folder, boolean named) {
+		Git git = new Git(folder);
+		try {
+			if (!Git.MAIN.equals(git.branch())) {
+				return Status.ALREADY_STARTED;
+			}
+			boolean released = released(git);
+			Questions.Set set = (this.questions == null) ? null
+					: this.questions.get(released ? Questions.CHANGE : Questions.PROJECT);
+			if (set == null) {
+				return Status.QUESTIONS_UNAVAILABLE;
+			}
+			if (released || named) {
+				// Only a new project the person has not named is asked its name
+				set = set.without(Questions.NAME);
+			}
+
+			String id = ID_FORMAT.format(this.clock.instant().atOffset(ZoneOffset.UTC));
+			git.startBranch(BRANCH + id, Git.MAIN);
+			Path changeFolder = folder.resolve(CHANGES).resolve(id);
+			Files.createDirectories(changeFolder);
+			Files.writeString(changeFolder.resolve(QUESTIONS_FILE), questionsJson(set), StandardCharsets.UTF_8);
+			writeSection(folder, askingSection(id, set));
+			git.commitAll("Start the change " + id + ", with its questions", this.author(Person.OFFICEASSISTANT));
+			return Status.STARTED;
+		} catch (Git.GitException | IOException ex) {
+			return Status.FAILED;
+		}
+	}
+
+	/**
+	 * Takes the change's requirements, once the AI has written them: checks every
+	 * question is worked through, adds who gave the answers, and commits them, so
+	 * building starts.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link Requirements}, or <code>null</code> while there are none to
+	 *         take, or they are not yet complete.
+	 */
+	public Requirements takeRequirements(Path folder) {
+		Git git = new Git(folder);
+		try {
+			if (!git.isRepository()) {
+				return null;
+			}
+			String id = changeId(git.branch());
+			if (id == null) {
+				return null;
+			}
+			String path = CHANGES + "/" + id + "/" + REQUIREMENTS_FILE;
+			Path file = folder.resolve(path);
+			if (!Files.isRegularFile(file) || (Files.size(file) > MAX_REQUIREMENTS) || git.has("HEAD", path)) {
+				// None yet, or already taken
+				return null;
+			}
+			JsonNode asked = mapper.readTree(Files.readString(folder.resolve(CHANGES).resolve(id).resolve(QUESTIONS_FILE),
+					StandardCharsets.UTF_8));
+			JsonNode written = mapper.readTree(Files.readString(file, StandardCharsets.UTF_8));
+			String name = complete(asked, written);
+			if (name == null) {
+				return null;
+			}
+
+			// Who gave the answers, as the AI does not know
+			ObjectNode requirements = (ObjectNode) written;
+			ObjectNode by = requirements.putObject("by");
+			by.put("name", this.person.name());
+			by.put("login", this.person.login());
+			Files.writeString(file, mapper.writerWithDefaultPrettyPrinter().writeValueAsString(requirements) + "\n",
+					StandardCharsets.UTF_8);
+			writeSection(folder, buildingSection(id));
+			git.commitAll("Write the requirements of the change " + id, this.author(this.provider.get()));
+			return new Requirements(id, name.isEmpty() ? null : name);
+		} catch (Git.GitException | IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Checks the requirements work through every question.
+	 *
+	 * @param asked   The change's questions.
+	 * @param written The requirements the AI wrote.
+	 * @return The answer naming the project, empty when not asked, or
+	 *         <code>null</code> if not complete.
+	 */
+	static String complete(JsonNode asked, JsonNode written) {
+		if (!written.isObject() || (written.path("version").asInt(-1) != REQUIREMENTS_VERSION)) {
+			return null;
+		}
+		String set = asked.path("set").asString("");
+		if (!set.equals(written.path("set").asString("")) || written.path("summary").asString("").isBlank()) {
+			return null;
+		}
+		Map<String, JsonNode> answers = new HashMap<>();
+		for (JsonNode answer : written.path("answers")) {
+			answers.put(answer.path("id").asString(""), answer);
+		}
+		String name = "";
+		for (JsonNode question : asked.path("questions")) {
+			String id = question.path("id").asString("");
+			JsonNode answer = answers.get(id);
+			if (answer == null) {
+				return null;
+			}
+			String text = answer.path("answer").asString("");
+			boolean skipped = answer.path("skipped").asBoolean(false);
+			if (text.isBlank() && !(skipped && Questions.CHANGE.equals(set))) {
+				// Only a change's questions may be skipped
+				return null;
+			}
+			if (Questions.NAME.equals(id)) {
+				name = text.strip();
+			}
+		}
+		return name;
+	}
+
+	/**
+	 * Obtains the author of a commit made for the person.
+	 *
+	 * @param maker Who makes the change: the AI's provider, or
+	 *              {@link Person#OFFICEASSISTANT}.
+	 * @return {@link Git.Author}.
+	 */
+	private Git.Author author(String maker) {
+		return new Git.Author(this.person.name(), this.person.email(maker));
+	}
+
+	/**
+	 * Obtains the identifier of the change on a branch.
+	 *
+	 * @param branch Branch, or <code>null</code>.
+	 * @return Identifier, or <code>null</code> if not a change's branch.
+	 */
+	static String changeId(String branch) {
+		if ((branch == null) || !branch.startsWith(BRANCH)) {
+			return null;
+		}
+		String id = branch.substring(BRANCH.length());
+		return ID.matcher(id).matches() ? id : null;
+	}
+
+	/**
+	 * Determines whether a change was released: its folder is on
+	 * {@link Git#MAIN}.
+	 */
+	private static boolean released(Git git) throws Git.GitException {
+		if (!git.has(Git.MAIN, CHANGES)) {
+			return false;
+		}
+		return git.folders(Git.MAIN, CHANGES).stream().anyMatch((folder) -> ID.matcher(folder).matches());
+	}
+
+	/**
+	 * The change's questions, as the AI reads them.
+	 */
+	private static String questionsJson(Questions.Set set) {
+		Map<String, Object> json = new LinkedHashMap<>();
+		json.put("version", Questions.VERSION);
+		json.put("set", set.id());
+		json.put("title", set.title());
+		List<Map<String, String>> questions = new ArrayList<>();
+		for (Questions.Question question : set.questions()) {
+			questions.add(Map.of("id", question.id(), "text", question.text()));
+		}
+		json.put("questions", questions);
+		return mapper.writerWithDefaultPrettyPrinter().writeValueAsString(json) + "\n";
+	}
+
+	/**
+	 * The section guiding the AI while the questions are worked through.
+	 */
+	static String askingSection(String id, Questions.Set set) {
+		StringBuilder section = new StringBuilder();
+		section.append("## This change\n\n");
+		section.append("This change is `").append(id).append("`, ").append(lowerFirst(set.title()))
+				.append(". Nothing is built until its questions are worked through with the person.\n\n");
+		section.append("The questions are in `").append(CHANGES).append('/').append(id).append('/')
+				.append(QUESTIONS_FILE).append("`. Work through them like this:\n\n");
+		for (String line : set.guidance()) {
+			section.append("* ").append(line).append('\n');
+		}
+		section.append("\nThen write `").append(CHANGES).append('/').append(id).append('/').append(REQUIREMENTS_FILE)
+				.append("`, and stop. OfficeAssistant then starts the building, in a new conversation.\n");
+		section.append("It holds `version` ").append(REQUIREMENTS_VERSION).append(", `set` `").append(set.id())
+				.append("`, your short `summary` of what is to be built, and `answers`: for each question its `id`, ")
+				.append("the `question` as you asked it, and the person's `answer`, in their own words.\n");
+		if (Questions.CHANGE.equals(set.id())) {
+			section.append("A question you skipped, as the request or the application already answer it, has ")
+					.append("`skipped` set to `true` in place of an answer.\n");
+		} else {
+			section.append("Every question needs an answer.\n");
+		}
+		section.append("\n```json\n{\n  \"version\": ").append(REQUIREMENTS_VERSION).append(",\n  \"set\": \"")
+				.append(set.id()).append("\",\n  \"summary\": \"A short summary of what is to be built.\",\n")
+				.append("  \"answers\": [\n    { \"id\": \"").append(set.questions().get(0).id())
+				.append("\", \"question\": \"The question as asked.\", \"answer\": \"The person's answer.\" }\n")
+				.append("  ]\n}\n```\n");
+		return section.toString();
+	}
+
+	/**
+	 * The section guiding the AI once the requirements are written.
+	 */
+	static String buildingSection(String id) {
+		return "## This change\n\nThis change is `" + id + "`. Its requirements are in `" + CHANGES + "/" + id + "/"
+				+ REQUIREMENTS_FILE + "`. Build what they ask for, and ask the person when something is unclear.\n";
+	}
+
+	/**
+	 * Writes the section into <code>AGENTS.md</code>, in place of the one before,
+	 * keeping the rest.
+	 */
+	static void writeSection(Path folder, String section) throws IOException {
+		Path file = folder.resolve(AGENTS_FILE);
+		String agents = Files.isRegularFile(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
+		String marked = SECTION_START + "\n" + section + SECTION_END;
+		int start = agents.indexOf(SECTION_START);
+		int end = agents.indexOf(SECTION_END);
+		String updated;
+		if ((start >= 0) && (end > start)) {
+			updated = agents.substring(0, start) + marked + agents.substring(end + SECTION_END.length());
+		} else {
+			updated = agents + ((agents.isEmpty() || agents.endsWith("\n\n")) ? "" : agents.endsWith("\n") ? "\n" : "\n\n")
+					+ marked + "\n";
+		}
+		Files.writeString(file, updated, StandardCharsets.UTF_8);
+	}
+
+	private static String lowerFirst(String text) {
+		return text.isEmpty() ? text : Character.toLowerCase(text.charAt(0)) + text.substring(1);
+	}
+
+}

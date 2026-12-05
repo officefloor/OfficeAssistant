@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   answerAiQuestion,
   createAiSession,
@@ -59,6 +60,7 @@ interface Question {
 }
 
 export function Workspace() {
+  const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [question, setQuestion] = useState<Question | null>(null);
@@ -131,6 +133,8 @@ export function Workspace() {
         if (!turnHadMessage.current && data.text) {
           add('answer', data.text);
         }
+        // The turn may have written the requirements, which moves the change on
+        void queryClient.invalidateQueries({ queryKey: ['projects'] });
         turnHadMessage.current = false;
         setWaiting(false);
         setQuestion(null);

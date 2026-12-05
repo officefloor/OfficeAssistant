@@ -201,6 +201,13 @@ export interface Projects {
   active: string | null;
   projects: string[];
   named: boolean;
+  // The change under way in the project worked on, known from its Git status
+  change: Change | null;
+}
+
+export interface Change {
+  stage: 'new' | 'gathering' | 'prototyping' | 'released';
+  id: string | null;
 }
 
 export async function fetchProjects(): Promise<Projects> {

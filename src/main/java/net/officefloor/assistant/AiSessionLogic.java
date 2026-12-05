@@ -424,6 +424,18 @@ public class AiSessionLogic {
 			}
 		}
 
+		/**
+		 * Takes the change's requirements once the AI has written them.
+		 */
+		private static void turnDone() {
+			try {
+				Projects.get().takeRequirements();
+			} catch (RuntimeException ex) {
+				// The requirements are taken after the next turn
+				System.err.println("The requirements could not be taken");
+			}
+		}
+
 		private static void pause() throws InterruptedException {
 			Thread.sleep(1000);
 		}
@@ -440,6 +452,11 @@ public class AiSessionLogic {
 						try {
 							JsonNode json = mapper.readTree(data.toString());
 							if (json != null) {
+								if ("done".equals(name)) {
+									// Before the page sees the turn end, so it then sees
+									// the change move on once the requirements are written
+									turnDone();
+								}
 								add(new AiEvent((id >= 0) ? id : this.lastId + 1, name, json));
 							}
 						} catch (Exception ex) {

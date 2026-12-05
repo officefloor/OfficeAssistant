@@ -49,6 +49,19 @@ fi
 
 # Replace any OfficeAssistant already running. Its settings and work are kept,
 # as they are in folders of the person's own.
+# Who is running it, so each change is made under them, as OfficeBootstrap gives
+LOGIN="$(id -un)"
+NAME="$(getent passwd "$LOGIN" 2> /dev/null | cut -d: -f5 | cut -d, -f1 || true)"
+RUN+=(--env "OFFICEASSISTANT_PERSON_LOGIN=$LOGIN" --env "OFFICEASSISTANT_PERSON_NAME=${NAME:-$LOGIN}")
+# The questions: OfficeBootstrap's beside this repository, so a change to them is
+# tried unpublished, else the published ones
+QUESTIONS="$(cd "$(dirname "$0")/.." && pwd)/OfficeBootstrap/site/questions.json"
+if [[ "$TAG" == "local" && -f "$QUESTIONS" ]]; then
+	RUN+=(--volume "$QUESTIONS:/opt/officeassistant/questions.json:ro" \
+		--env "OFFICEASSISTANT_QUESTIONS=/opt/officeassistant/questions.json")
+else
+	RUN+=(--env "OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json")
+fi
 "$ENGINE" rm --force officeassistant > /dev/null 2>&1 || true
 
 # The user folder and the code of the person's applications

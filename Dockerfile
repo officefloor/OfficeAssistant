@@ -55,8 +55,9 @@ RUN apt-get update \
  && echo "deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists bookworm main" \
       > /etc/apt/sources.list.d/xpra.list
 
-# The browser and its display, Java for the server, and the JDK and Maven that
-# OfficeBuild's tools build the person's applications with. Chromium is the open
+# The browser and its display, Java for the server, the JDK and Maven that
+# OfficeBuild's tools build the person's applications with, and Git, which keeps
+# each change to them on a branch of its own. Chromium is the open
 # source browser Chrome is built on, so it runs and updates from Debian.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
@@ -65,6 +66,7 @@ RUN apt-get update \
       curl \
       fonts-liberation \
       fonts-noto-color-emoji \
+      git \
       maven \
       openjdk-17-jdk-headless \
       xpra=7.0-r0-1 \
