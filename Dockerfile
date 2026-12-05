@@ -55,8 +55,8 @@ RUN apt-get update \
  && echo "deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists bookworm main" \
       > /etc/apt/sources.list.d/xpra.list
 
-# The browser and its display, Java for the server, the JDK and Maven that
-# OfficeBuild's tools build the person's applications with, and Git, which keeps
+# The browser and its display, Java for the server, the JDK that OfficeBuild's
+# tools build the person's applications with, and Git, which keeps
 # each change to them on a branch of its own. Chromium is the open
 # source browser Chrome is built on, so it runs and updates from Debian.
 RUN apt-get update \
@@ -67,12 +67,26 @@ RUN apt-get update \
       fonts-liberation \
       fonts-noto-color-emoji \
       git \
-      maven \
       openjdk-17-jdk-headless \
       xpra=7.0-r0-1 \
       xpra-x11=7.0-r0-1 \
       xvfb \
  && rm -rf /var/lib/apt/lists/*
+
+# Maven, which builds the person's applications, from Apache, checked, as
+# Debian's is too old for current plugins. The same as a developer uses, so an
+# application builds the same way in OfficeAssistant and in their IDE. Apache 2.0.
+ARG MAVEN_VERSION=3.9.16
+ARG MAVEN_SHA512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
+RUN curl --fail --silent --show-error --location \
+      "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+      --output /tmp/maven.tar.gz \
+ && echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum --check \
+ && mkdir -p /opt/maven \
+ && tar --extract --gzip --file /tmp/maven.tar.gz --strip-components=1 --directory /opt/maven \
+ && rm /tmp/maven.tar.gz \
+ && ln -s /opt/maven/bin/mvn /usr/local/bin/mvn \
+ && mvn --version
 
 # Node and pnpm, which build the front ends of the person's applications. Node
 # from nodejs.org, checked, as Debian's is too old for Vite. MIT licensed.
@@ -120,6 +134,18 @@ RUN case "${TARGETARCH:-amd64}" in \
 ENV PATH=/opt/aws-emulator/bin:$PATH \
     EMULATOR_TELEMETRY=off \
     OFFICECLOUD_EMULATOR_MODE=installed
+
+# The browser the black box tests of the person's applications run in:
+# Playwright's own build of Chromium, headless, with the libraries it needs.
+# Its version is the one OfficeBuild names, which the template's tests are
+# checked to name, given by build-image.sh and the image's workflow from
+# OfficeBuild. Fixed here, so a test never downloads it.
+ARG PLAYWRIGHT_VERSION
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN test -n "${PLAYWRIGHT_VERSION}" \
+ && pnpm dlx "playwright@${PLAYWRIGHT_VERSION}" install --with-deps --only-shell chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.cache /root/.local/share/pnpm \
+ && chmod -R a+rX /opt/ms-playwright
 
 # The front end's MCP server, officecloud-vite-mcp, from the Vite plugin at the
 # version OfficeBuild was built with, so nothing is fetched while building. It

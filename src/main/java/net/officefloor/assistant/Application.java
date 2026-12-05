@@ -167,12 +167,17 @@ public class Application {
 				try {
 					Map<String, Object> details = this.call("run", arguments);
 					Object status = details.get("status");
+					if (!"running".equals(status) && !"stopped".equals(status)) {
+						// Kept in the container's log, so why it failed can be found
+						System.err.println("The application did not start: " + status + ": " + details.get("message"));
+					}
 					Object address = details.get("address");
 					Object certificate = details.get("certificate");
 					return new Started((status instanceof String text) ? text : "application_not_started",
 							(address instanceof String text) ? text : null,
 							(certificate instanceof String text) ? Path.of(text) : null);
 				} catch (Exception ex) {
+					System.err.println("The application could not be run, as OfficeBuild's MCP server did not answer: " + ex);
 					return new Started(UNAVAILABLE, null, null);
 				}
 			}
@@ -215,6 +220,11 @@ public class Application {
 	private long latest = 0;
 
 	/**
+	 * What is being started, or <code>null</code>.
+	 */
+	private Change.Trying startingFor = null;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param runner {@link Runner}.
@@ -246,9 +256,15 @@ public class Application {
 		}
 		long number;
 		synchronized (this) {
+			if ((this.state == State.STARTING) && trying.equals(this.startingFor)) {
+				// Already starting, with what the turn left, such as when the
+				// project is renamed as the turn ends
+				return;
+			}
 			number = ++this.latest;
 			this.state = State.STARTING;
 			this.reason = null;
+			this.startingFor = trying;
 		}
 		Thread thread = new Thread(() -> {
 			Started started;

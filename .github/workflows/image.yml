@@ -119,6 +119,11 @@ jobs:
           npm pack --pack-destination target/npm ./.deps/OfficeCloud/frontend/vite-plugin
           mv target/npm/officefloor-officecloud-vite-*.tgz target/npm/officecloud-vite.tgz
 
+      # Playwright's browser, at the version OfficeBuild names, as the template's tests do
+      - name: Read Playwright's version
+        id: playwright
+        run: echo "version=$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties | sed -n 's/^playwrightVersion=//p')" >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v4
 
       # A release is for Intel and ARM, as Apple silicon Macs run ARM containers
@@ -151,6 +156,7 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
+          build-args: PLAYWRIGHT_VERSION=${{ steps.playwright.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
@@ -161,6 +167,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
+          build-args: PLAYWRIGHT_VERSION=${{ steps.playwright.outputs.version }}
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
           outputs: type=docker,dest=${{ runner.temp }}/image.tar
 

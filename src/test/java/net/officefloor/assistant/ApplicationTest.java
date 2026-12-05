@@ -87,6 +87,21 @@ public class ApplicationTest {
 	}
 
 	@Test
+	public void startedOnceWhileStarting() throws Exception {
+		this.application.start(TRYING);
+		this.application.start(new Change.Trying(TRYING.change(), TRYING.prompt(), null));
+		this.letGo.countDown();
+		this.await(() -> this.application.view().state(), "running");
+		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000", "open https://localhost:8443 certificate.pem"),
+				this.happened, "Run once");
+
+		// Once running, a turn's end starts it again, as its code changed
+		this.application.start(TRYING);
+		this.await(() -> this.happened.size(), 4);
+		assertEquals("run 2026-12-05T10-15-00Z/0000", this.happened.get(2));
+	}
+
+	@Test
 	public void stoppedWhileStarting() throws Exception {
 		this.outcome = new Application.Started("stopped", null, null);
 		this.application.start(TRYING);

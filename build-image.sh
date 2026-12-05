@@ -12,6 +12,8 @@
 # @officefloor/officecloud-vite, at the version OfficeBuild was built with,
 # from the local registry, as OfficeCloud's frontend/vite-plugin/install-local.sh
 # puts it there. Set OFFICEASSISTANT_NPM_REGISTRY for another registry.
+# Playwright's browser, for the person's black box tests, at the version
+# OfficeBuild names, as the template's tests do.
 # Uses Docker, or Podman when Docker is not installed. Set CONTAINER_ENGINE to choose.
 
 set -euo pipefail
@@ -57,7 +59,9 @@ if [[ "sha512-$(openssl dgst -sha512 -binary target/npm/officecloud-vite.tgz | b
 	echo "@officefloor/officecloud-vite@$VITE_VERSION does not match its integrity" >&2
 	exit 1
 fi
-"$ENGINE" build --tag "$IMAGE" .
+PLAYWRIGHT_VERSION="$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties \
+	| sed -n 's/^playwrightVersion=//p')"
+"$ENGINE" build --build-arg "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" --tag "$IMAGE" .
 
 echo
 echo "Built $IMAGE"
