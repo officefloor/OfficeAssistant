@@ -30,6 +30,14 @@ export function messageFailure(status: number): string {
   return 'Your message could not be sent. Try again.';
 }
 
+// The words for a change that could not be started
+export function changeFailure(reason: unknown): string {
+  if (reason === 'questions_unavailable') {
+    return 'The questions for your change could not be read. Check you are online, then send again.';
+  }
+  return 'Your change could not be started. Try again.';
+}
+
 // The words for an answer the AI would not take
 export function answerFailure(status: number): string {
   if (status === 404) {

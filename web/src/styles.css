@@ -237,13 +237,14 @@ h1 {
 
 .workspace {
   display: grid;
-  grid-template-columns: minmax(18rem, 0.9fr) minmax(0, 1.3fr);
-  gap: 1rem;
+  grid-template-columns: minmax(0, 1.4fr) minmax(18rem, 0.9fr);
+  gap: 1.5rem;
   align-items: start;
 }
 
-.workspace > .card + .card {
-  margin-top: 0;
+.workspace-prompt {
+  border-left: 1px solid var(--border);
+  padding-left: 1.5rem;
 }
 
 .prompt-input {
@@ -265,12 +266,35 @@ h1 {
 
 .prompt-actions {
   display: flex;
-  align-items: center;
-  gap: 1rem;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
   margin-top: 0.75rem;
 }
 
-.prompt-actions button {
+.send-row {
+  display: flex;
+  gap: 0.75rem;
+}
+
+.release {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.release button {
+  font: inherit;
+  padding: 0.6rem 1.1rem;
+}
+
+.release button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.prompt-actions button,
+.send-row button {
   font: inherit;
   padding: 0.6rem 1.1rem;
   cursor: pointer;
@@ -567,6 +591,13 @@ p.problem {
 @media (max-width: 760px) {
   .workspace {
     grid-template-columns: 1fr;
+  }
+
+  .workspace-prompt {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
   }
 
   .answers-scroll {

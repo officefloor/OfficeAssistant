@@ -145,17 +145,14 @@ So every action and every wait follows these rules:
 This covers waits on the AI, and every long button step, such as Prepare release and Push live.
 OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
-When the AI is signed in, the page has two areas side by side.
-The left is where the person types or speaks a prompt.
-The right is a rolling window of the AI's answers.
-For now it shows only the AI's output. The area will be simplified as the conversation grows.
-
-Only one button shows under the prompt box at a time, so there is never a choice to puzzle over.
-While the box is empty it is Speak. Once the person types, it is Send.
+When the AI is signed in, the page is one panel, so the conversation and what the person does next never look apart.
+The left is a rolling window of the AI's answers and what is happening. It is the focus.
+The right is where the person types or speaks a prompt, with Speak, then Send beneath it, and below them the release button while prototyping, greyed until it can be pressed.
 
 The person speaks a prompt with two presses.
-Speak starts recording, the page says it is listening and for how long, and the button becomes Send.
+Speak starts recording, and the page says it is listening and for how long.
 Send ends the recording, and the page shows a progress bar while the words are turned into text.
+Cancel, beside Send while listening, throws away what was said, sending nothing.
 The text then appears in the prompt box and is sent to the AI straight away. The AI copes with a word or two heard wrongly.
 A recording stops and is sent by itself just before two minutes.
 

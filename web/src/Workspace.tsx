@@ -10,7 +10,8 @@ import {
   sendVoice,
   AiRefused,
   VoiceProblem,
-  type AiEvent
+  type AiEvent,
+  type Change
 } from './api';
 import { answerFailure, messageFailure, turnFailure } from './failures';
 import { canSpeak, hush, say, useCanReadAloud } from './speech';
@@ -59,7 +60,18 @@ interface Question {
   options: string[];
 }
 
-export function Workspace() {
+interface WorkspaceProps {
+  // The stage of the change, from Git, or null when not known
+  stage: Change['stage'] | null;
+  // What the person asked for after a release, to send once this conversation starts
+  carried: string | null;
+  onCarried: () => void;
+  // Starts a change after a release, carrying what the person asked for into
+  // its conversation. Throws with the words to show when it can not.
+  onStartChange: (text: string) => Promise<void>;
+}
+
+export function Workspace({ stage, carried, onCarried, onStartChange }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -186,6 +198,15 @@ export function Workspace() {
     };
   }, [sessionId]);
 
+  // What the person asked for after a release, now its change has started
+  useEffect(() => {
+    if (sessionId && carried) {
+      onCarried();
+      setPrompt(carried);
+      void submit(carried);
+    }
+  }, [sessionId]);
+
   useEffect(() => {
     end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [entries, question]);
@@ -237,6 +258,14 @@ export function Workspace() {
         setProblem(microphoneProblem(failure));
       }
     }
+  };
+
+  // Throws away what was said, sending nothing, so the person can start again
+  const cancelSpeaking = () => {
+    recording.current?.cancel();
+    recording.current = null;
+    setSpoken(0);
+    setVoice('idle');
   };
 
   const stopSpeaking = async () => {
@@ -314,6 +343,19 @@ export function Workspace() {
     turnHadMessage.current = false;
     setTurn(true);
     setWaiting(true);
+    if (stage === 'released') {
+      // A new change, whose questions start a new conversation, which sends this
+      try {
+        await onStartChange(text);
+      } catch (failure) {
+        if (mounted.current) {
+          setWaiting(false);
+          setTurn(false);
+          setProblem(failure instanceof Error ? failure.message : 'Your change could not be started. Try again.');
+        }
+      }
+      return;
+    }
     try {
       await sendAiMessage(sessionId, text);
     } catch (failure) {
@@ -346,71 +388,12 @@ export function Workspace() {
     }
   };
 
-  return (
-    <div className="workspace">
-      <section className="card prompt-card">
-        <h2>What would you like to build?</h2>
-        <p className="detail">Tell OfficeAssistant what you need. It will build and try it for you.</p>
-        <textarea
-          ref={input}
-          className="prompt-input"
-          value={prompt}
-          onChange={(event) => setPrompt(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              void send();
-            }
-          }}
-          placeholder="For example, add a page where customers can book a time."
-          aria-label="Your prompt"
-          disabled={!sessionId || turn || voice !== 'idle'}
-        />
-        <div className="prompt-actions">
-          {/* One button at a time: Speak for an empty box, Send once there are words */}
-          {voice === 'listening' && (
-            <button type="button" className="primary speaking" onClick={() => void stopSpeaking()}>
-              Send
-            </button>
-          )}
-          {voice === 'idle' && !turn && (prompt.trim() || !canRecord()) && (
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void send()}
-              disabled={!sessionId || !prompt.trim()}
-            >
-              Send
-            </button>
-          )}
-          {voice === 'idle' && !turn && !prompt.trim() && canRecord() && (
-            <button type="button" onClick={() => void speak()} disabled={!sessionId}>
-              Speak
-            </button>
-          )}
-          {waiting && voice === 'idle' && <span className="detail">OfficeAssistant is working…</span>}
-        </div>
-        <div className="voice" aria-live="polite">
-          {voice === 'starting' && <p className="detail">Getting your microphone ready…</p>}
-          {voice === 'listening' && (
-            <p className="detail">
-              <span className="listening-mark" aria-hidden="true" />
-              Listening. {clock(spoken)}. Press Send when you have finished.
-            </p>
-          )}
-          {voice === 'working' && (
-            <>
-              <p className="detail">Turning your words into text. They will appear in the box above.</p>
-              <div className="progress-track" role="progressbar" aria-label="Turning your words into text">
-                <div className="progress-fill" />
-              </div>
-            </>
-          )}
-        </div>
-        {problem && <p className="problem">{problem}</p>}
-      </section>
+  const speaking = voice === 'listening';
+  const recordable = canRecord();
 
-      <section className="card answers-card" aria-live="polite">
+  return (
+    <section className="card workspace">
+      <div className="workspace-answers" aria-live="polite">
         <div className="answers-head">
           <h2>OfficeAssistant</h2>
           <label
@@ -456,7 +439,83 @@ export function Workspace() {
           {question && <p className="detail">OfficeAssistant is waiting for your answer.</p>}
           <div ref={end} />
         </div>
-      </section>
-    </div>
+      </div>
+
+      <div className="workspace-prompt">
+        <h2>What would you like to build?</h2>
+        <p className="detail">Tell OfficeAssistant what you need. It will build and try it for you.</p>
+        <textarea
+          ref={input}
+          className="prompt-input"
+          value={prompt}
+          onChange={(event) => setPrompt(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+          placeholder="For example, add a page where customers can book a time."
+          aria-label="Your prompt"
+          disabled={!sessionId || turn || voice !== 'idle'}
+        />
+        <div className="prompt-actions">
+          {recordable && (
+            <button
+              type="button"
+              className={speaking ? 'speaking' : undefined}
+              onClick={() => void speak()}
+              disabled={!sessionId || turn || voice !== 'idle'}
+            >
+              Speak
+            </button>
+          )}
+          {/* Send stays beneath Speak, as most of the time the person wants to send */}
+          <div className="send-row">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => void (speaking ? stopSpeaking() : send())}
+              disabled={!speaking && (voice !== 'idle' || turn || !sessionId || !prompt.trim())}
+            >
+              Send
+            </button>
+            {speaking && (
+              <button type="button" onClick={cancelSpeaking}>
+                Cancel
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="voice" aria-live="polite">
+          {voice === 'starting' && <p className="detail">Getting your microphone ready…</p>}
+          {speaking && (
+            <p className="detail">
+              <span className="listening-mark" aria-hidden="true" />
+              Listening. {clock(spoken)}. Press Send when you have finished, or Cancel to start again.
+            </p>
+          )}
+          {voice === 'working' && (
+            <>
+              <p className="detail">Turning your words into text. They will appear in the box above.</p>
+              <div className="progress-track" role="progressbar" aria-label="Turning your words into text">
+                <div className="progress-fill" />
+              </div>
+            </>
+          )}
+          {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
+        </div>
+        {problem && <p className="problem">{problem}</p>}
+        {stage === 'prototyping' && (
+          <div className="release">
+            {/* Pressed only once the release run is built: when the change has
+                built, the application is running, and the AI is not working */}
+            <button type="button" disabled title="Releasing is not yet available.">
+              Release
+            </button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

@@ -233,6 +233,7 @@ While the person is speaking, a Cancel button shows beside Send. It throws away 
 
 While prototyping, the release button is always shown below the prompt box, so the person knows it is there.
 It can be pressed only when the last change has built, the application is running, and the AI is not working. At other times it is greyed.
+Once pressed, the prompt box, Speak and Send are greyed until the release ends, while its progress bars show each stage, so nothing is asked of the AI mid release.
 
 There is always something on the right prompting the person to act, or a progress bar saying what is happening.
 
@@ -288,7 +289,7 @@ Nothing is published until step 12. Every step builds and tests on this computer
     6. **End to end,** with the mock answering the new project's questions, then the test checks the rename, the branch and the author, and builds as before.
 7. **The application's window.** Run the application on AWS Emulator with its seed data, shown in a browser in OfficeAssistant's container through xpra, closed while building and opened again in place. The usage lines go to the emulator's log group, as Lambda's would, so the AI's Logs Insights queries work the same locally. The emulator keeps them only while it runs.
 8. **The prototyping loop,** committing each prompt's change and writing its history in `changes`.
-9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The first release chooses AWS, the Region and where the code is kept.
+9. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The release button can then be pressed, and the prompt box, Speak and Send are greyed while it runs. The first release chooses AWS, the Region and where the code is kept.
 10. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
 11. **Level 2 verification,** a real AI taken through this whole flow by hand.
 12. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:

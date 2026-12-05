@@ -250,6 +250,20 @@ export async function activateProject(name: string): Promise<void> {
   await postProject('/api/projects/active', name);
 }
 
+// Starts a change after a release. One already started is taken as started.
+export async function startChange(): Promise<void> {
+  const response = await fetch('/api/changes', { method: 'POST' });
+  if (!response.ok && response.status !== 409) {
+    let reason = 'failed';
+    try {
+      reason = (await response.json()).reason ?? 'failed';
+    } catch {
+      // No reason given
+    }
+    throw new ProjectRefused(reason);
+  }
+}
+
 export async function retryProjects(): Promise<void> {
   const response = await fetch('/api/projects/retry', { method: 'POST' });
   if (!response.ok) {

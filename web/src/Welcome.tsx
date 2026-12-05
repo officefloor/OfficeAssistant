@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchAiStatus, fetchProjects, retryProjects, showAiSignIn, type Projects } from './api';
+import {
+  fetchAiStatus,
+  fetchProjects,
+  ProjectRefused,
+  retryProjects,
+  showAiSignIn,
+  startChange,
+  type Projects
+} from './api';
+import { changeFailure } from './failures';
 import { projectFailure } from './projects';
 import { Workspace } from './Workspace';
 
@@ -127,14 +136,36 @@ function AiCard() {
 export function Welcome() {
   const ai = useQuery({ queryKey: ['ai'], queryFn: fetchAiStatus, refetchInterval: 3000 });
   const projects = useProjects();
+  const queryClient = useQueryClient();
   const active = projects.data?.state === 'ready' ? projects.data.active : null;
   const change = projects.data?.change;
+  // What the person asked for after a release, carried into the conversation
+  // of the change it starts
+  const [carried, setCarried] = useState<string | null>(null);
 
-  // A new conversation for each project, so the AI works in the one chosen, and
-  // for building once a change's questions are worked through
+  // A new conversation for each project, so the AI works in the one chosen, for
+  // each change, so the AI reads its questions, and for building once they are
+  // worked through
   if (ai.isSuccess && ai.data.available && ai.data.ready && active) {
     const building = change?.stage === 'prototyping';
-    return <Workspace key={`${active}/${change?.id ?? ''}/${building ? 'building' : 'asking'}`} />;
+    const begin = async (text: string) => {
+      try {
+        await startChange();
+      } catch (failure) {
+        throw new Error(changeFailure(failure instanceof ProjectRefused ? failure.reason : 'failed'));
+      }
+      setCarried(text);
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    };
+    return (
+      <Workspace
+        key={`${active}/${change?.id ?? ''}/${building ? 'building' : 'asking'}`}
+        stage={change?.stage ?? null}
+        carried={change?.stage === 'released' ? null : carried}
+        onCarried={() => setCarried(null)}
+        onStartChange={begin}
+      />
+    );
   }
 
   return (
