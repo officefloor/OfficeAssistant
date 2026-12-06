@@ -188,11 +188,10 @@ public class AiSessionLogic {
 		}
 
 		if (opening) {
-			// Nothing is changed, so what the person tries is left running
 			session.opened();
 		} else {
-			// The application is changed, so stopped and its window closed first
-			Application.get().stop();
+			// What the person tries keeps running, so the AI sees and works its
+			// window, until the AI first builds it
 			session.prompted(prompt, Instant.now());
 		}
 		try {
@@ -629,7 +628,7 @@ public class AiSessionLogic {
 				System.err.println("The requirements could not be taken");
 			}
 			try {
-				Application.get().start(Projects.get().trying());
+				Application.get().start(Projects.get().trying(), Projects.get().version());
 			} catch (RuntimeException ex) {
 				System.err.println("The application could not be started");
 			}

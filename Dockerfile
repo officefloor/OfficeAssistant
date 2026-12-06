@@ -159,6 +159,18 @@ RUN mkdir -p /opt/officecloud-vite \
  && chmod 755 /opt/officecloud-vite/bin/officecloud-vite-mcp.js \
  && ln -s /opt/officecloud-vite/bin/officecloud-vite-mcp.js /usr/local/bin/officecloud-vite-mcp
 
+# Playwright's MCP server, attached to the window where the person tries the
+# application, so the AI sees and works it through OfficeBuild's MCP server.
+# At a fixed version, its scripts not run, as it uses the window's own browser.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
+RUN mkdir -p /opt/playwright-mcp \
+ && cd /opt/playwright-mcp \
+ && pnpm add --ignore-scripts "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
+ && rm -rf /root/.cache /root/.local/share/pnpm \
+ && chmod -R a+rX /opt/playwright-mcp \
+ && printf '#!/bin/sh\nexec node /opt/playwright-mcp/node_modules/@playwright/mcp/cli.js "$@"\n' > /usr/local/bin/playwright-mcp \
+ && chmod 755 /usr/local/bin/playwright-mcp
+
 # A person of its own, never root, with its home for settings, sign ins and the
 # browser profile, and a folder for the code of the person's applications.
 # Created here so a new volume mounted on either starts owned by this person.

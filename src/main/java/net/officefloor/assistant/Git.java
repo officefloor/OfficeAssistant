@@ -154,6 +154,28 @@ public class Git {
 	}
 
 	/**
+	 * Obtains what is committed at the top of the project, leaving out a folder,
+	 * so two commits with the same files there give the same.
+	 *
+	 * @param excluded Folder left out, such as <code>changes</code>.
+	 * @return Each entry with its object, or <code>null</code> when nothing is
+	 *         committed.
+	 */
+	public String tree(String excluded) {
+		try {
+			StringBuilder tree = new StringBuilder();
+			for (String line : this.run("list the project", "ls-tree", "HEAD").split("\\R")) {
+				if (!line.isBlank() && !line.endsWith("\t" + excluded)) {
+					tree.append(line.strip()).append('\n');
+				}
+			}
+			return tree.toString();
+		} catch (GitException ex) {
+			return null;
+		}
+	}
+
+	/**
 	 * Determines whether a branch has a path, without changing what is on disk.
 	 *
 	 * @param branch Branch.

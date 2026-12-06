@@ -137,7 +137,7 @@ public class Projects {
 			McpFolder folder = (project) -> {
 				Application.get().stop();
 				mcp.workIn(project);
-				Application.get().start(Projects.get().trying());
+				Application.get().start(Projects.get().trying(), Projects.get().version());
 			};
 			singleton = new Projects(StatusLogic.getWorkFolder(), Path.of(System.getProperty("user.home")),
 					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), folder, change);
@@ -435,6 +435,17 @@ public class Projects {
 			return null;
 		}
 		return this.change.trying(this.work.resolve(active));
+	}
+
+	/**
+	 * Obtains the version of the application of the project worked on, as
+	 * committed.
+	 *
+	 * @return Version, or <code>null</code> when not known.
+	 */
+	public synchronized String version() {
+		String active = this.getActive();
+		return (active == null) ? null : Change.version(this.work.resolve(active));
 	}
 
 	/**

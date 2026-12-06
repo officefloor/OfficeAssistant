@@ -72,6 +72,19 @@ public class ApplicationWindow implements Application.Window {
 	static final String WINDOW_CLASS = "OfficeAssistantApplication";
 
 	/**
+	 * Port the window's browser listens on for remote debugging, on
+	 * <code>127.0.0.1</code> inside the container only, never published.
+	 * Playwright's MCP server attaches to it, so the AI sees and works the window.
+	 */
+	static final int DEBUGGING_PORT = 9222;
+
+	/**
+	 * Remote debugging address of the window's browser, given to OfficeBuild's
+	 * MCP server.
+	 */
+	static final String DEBUGGING_ADDRESS = "http://127.0.0.1:" + DEBUGGING_PORT;
+
+	/**
 	 * Size of the window the first time it opens, when the person's screen is
 	 * not known.
 	 */
@@ -298,7 +311,8 @@ public class ApplicationWindow implements Application.Window {
 	List<String> command(String address, String trusted, Geometry at, Screen screen) {
 		List<String> command = new ArrayList<>(List.of("chromium", "--no-sandbox", "--test-type",
 				"--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-				"--password-store=basic", "--class=" + WINDOW_CLASS, "--user-data-dir=" + this.profile));
+				"--password-store=basic", "--class=" + WINDOW_CLASS, "--user-data-dir=" + this.profile,
+				"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + DEBUGGING_PORT));
 		if (trusted != null) {
 			command.add("--ignore-certificate-errors-spki-list=" + trusted);
 		}

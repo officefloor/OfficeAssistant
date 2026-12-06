@@ -77,6 +77,8 @@ public class ApplicationWindowTest {
 		assertTrue(first.contains("--class=OfficeAssistantApplication"));
 		assertTrue(first.contains("--ignore-certificate-errors-spki-list=" + HASH));
 		assertTrue(first.contains("--user-data-dir=" + this.folder.resolve("profile")), "A profile of its own");
+		assertTrue(first.contains("--remote-debugging-port=9222"), "The AI sees and works it");
+		assertTrue(first.contains("--remote-debugging-address=127.0.0.1"), "Inside the container only");
 		assertEquals("--app=https://localhost:8443", first.get(first.size() - 1));
 
 		List<String> again = window.command("https://localhost:8443", HASH,

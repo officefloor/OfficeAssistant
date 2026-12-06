@@ -128,6 +128,9 @@ OfficeBootstrap runs an `xpra attach` for each, which shows the testing window a
 
 The person signs in to each service themselves in the AI's browser, and the AI never sees a password.
 
+The application being tried has a window of its own, Chromium in OfficeAssistant's container, shown on the same xpra display as the testing window.
+The AI sees and works it a little through Playwright's MCP server, attached to that Chromium inside the container, whose chosen tools OfficeBuild's MCP server passes on. See The application's window in [lifecycle](lifecycle.md#the-applications-window).
+
 ## The interface
 
 The web interface in the person's browser is where the person works.

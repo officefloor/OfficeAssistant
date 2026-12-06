@@ -13,9 +13,13 @@ import io.modelcontextprotocol.spec.McpSchema;
 
 /**
  * <p>
- * The person's application, run for them to try in a window of its own. It is
- * stopped, and its window closed, when the person sends a prompt, and started
- * again once the AI's turn ends.
+ * The person's application, run for them to try in a window of its own. It
+ * keeps running while the AI works, as the person left it, so the AI sees and
+ * works its window. Changing its code changes nothing that runs, so it runs
+ * until the AI first builds it, when OfficeBuild's MCP server stops it. Its
+ * window is then closed, showing the person it is being built. Once the AI's
+ * turn ends, it is started again with what was built, or left running if
+ * nothing was.
  * <p>
  * OfficeBuild's MCP server runs it, with its <code>run</code> and
  * <code>stop</code> tools, so it runs as the AI and a developer run it.
@@ -71,6 +75,26 @@ public class Application {
 		 * Stops the application, including a run still starting.
 		 */
 		void stop();
+
+		/**
+		 * Indicates whether the application still answers at its address, as it
+		 * stops when built.
+		 *
+		 * @param address Address of the application.
+		 * @return <code>true</code> if it answers.
+		 */
+		default boolean isAnswering(String address) {
+			try {
+				java.net.URI uri = java.net.URI.create(address);
+				int port = (uri.getPort() > 0) ? uri.getPort() : ("https".equals(uri.getScheme()) ? 443 : 80);
+				try (java.net.Socket socket = new java.net.Socket()) {
+					socket.connect(new java.net.InetSocketAddress(uri.getHost(), port), 1000);
+					return true;
+				}
+			} catch (Exception ex) {
+				return false;
+			}
+		}
 	}
 
 	/**
@@ -106,6 +130,11 @@ public class Application {
 	 * Longest a run takes, building included.
 	 */
 	private static final Duration RUN_TIMEOUT = Duration.ofMinutes(15);
+
+	/**
+	 * How often a running application is checked to still answer.
+	 */
+	static Duration watchInterval = Duration.ofSeconds(1);
 
 	private static Application singleton = null;
 
@@ -220,6 +249,11 @@ public class Application {
 	private long latest = 0;
 
 	/**
+	 * Version of the application started, or <code>null</code> when not known.
+	 */
+	private String version = null;
+
+	/**
 	 * What is being started, or <code>null</code>.
 	 */
 	private Change.Trying startingFor = null;
@@ -251,6 +285,23 @@ public class Application {
 	 *               to try yet, such as a new project.
 	 */
 	public void start(Change.Trying trying) {
+		this.start(trying, null);
+	}
+
+	/**
+	 * <p>
+	 * Starts the application in the background, then opens its window.
+	 * <p>
+	 * Left running if its version is the one running, as nothing was changed or
+	 * built, so it stays as the person, and the AI, left it. What the person
+	 * does then still belongs to the prompt it was started for.
+	 *
+	 * @param trying  What is tried, or <code>null</code> when there is nothing
+	 *                to try yet, such as a new project.
+	 * @param version Version of the application, as committed, or
+	 *                <code>null</code> when not known, so it is started again.
+	 */
+	public void start(Change.Trying trying, String version) {
 		if (trying == null) {
 			return;
 		}
@@ -261,6 +312,12 @@ public class Application {
 				// project is renamed as the turn ends
 				return;
 			}
+			if ((this.state == State.RUNNING) && (version != null) && version.equals(this.version)) {
+				// Nothing was changed or built in the turn, so it runs as the
+				// person, and the AI, left it
+				return;
+			}
+			this.version = version;
 			number = ++this.latest;
 			this.state = State.STARTING;
 			this.reason = null;
@@ -280,6 +337,7 @@ public class Application {
 				if ("running".equals(started.status()) && (started.address() != null)) {
 					this.state = State.RUNNING;
 					this.window.open(started.address(), started.certificate());
+					this.watch(number, started.address());
 				} else if ("stopped".equals(started.status())) {
 					this.state = State.STOPPED;
 				} else {
@@ -288,6 +346,41 @@ public class Application {
 				}
 			}
 		}, "Starting the application");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/**
+	 * Watches the running application, closing its window once it no longer
+	 * answers, as when OfficeBuild's MCP server stops it to build.
+	 *
+	 * @param number  Number of the start.
+	 * @param address Address of the application.
+	 */
+	private void watch(long number, String address) {
+		Thread thread = new Thread(() -> {
+			int missed = 0;
+			while (missed < 2) { // twice, so never on a moment's delay
+				try {
+					Thread.sleep(watchInterval.toMillis());
+				} catch (InterruptedException ex) {
+					return;
+				}
+				synchronized (this) {
+					if ((number != this.latest) || (this.state != State.RUNNING)) {
+						return; // stopped, or started again, meanwhile
+					}
+				}
+				missed = this.runner.isAnswering(address) ? 0 : (missed + 1);
+			}
+			synchronized (this) {
+				if ((number == this.latest) && (this.state == State.RUNNING)) {
+					this.latest++;
+					this.state = State.STOPPED;
+					this.window.close();
+				}
+			}
+		}, "Watching the application");
 		thread.setDaemon(true);
 		thread.start();
 	}

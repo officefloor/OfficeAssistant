@@ -342,6 +342,18 @@ public class Change {
 	}
 
 	/**
+	 * Obtains the version of the application, as committed: its files, without
+	 * the history of its changes, which never changes what runs.
+	 *
+	 * @param folder Folder of the project.
+	 * @return Version, or <code>null</code> when not known.
+	 */
+	public static String version(Path folder) {
+		Git git = new Git(folder);
+		return git.isRepository() ? git.tree(CHANGES) : null;
+	}
+
+	/**
 	 * Keeps a prompt of the change being prototyped, once the AI's turn is done:
 	 * writes it, numbered after the last, with who gave it, then commits it with
 	 * what the AI changed for it, and the usage of what was tried before it.

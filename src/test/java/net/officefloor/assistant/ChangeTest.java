@@ -1,6 +1,7 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -228,14 +229,19 @@ public class ChangeTest {
 			assertTrue(kept.contains(expected), expected + " in " + kept);
 		}
 		assertEquals(new Change.Trying(id, id + "/0001", null), this.change.trying(this.project));
+		String version = Change.version(this.project);
+		assertNotNull(version);
 
 		// Numbered in order, even with nothing changed
+		Files.writeString(this.changeFile("0001.usage.jsonl"), "{\"usage\":\"page\"}\n");
 		assertEquals("0002", this.change.keepPrompt(this.project,
 				new Change.Prompt(Instant.parse("2026-12-05T10:30:00Z"), "Is it saved?", "Yes, each order is.")));
 		assertEquals(new Change.Trying(id, id + "/0002", null), this.change.trying(this.project));
+		assertEquals(version, Change.version(this.project), "Its history changes nothing that runs");
 
 		// Once released, what is tried belongs to its last prompt, until the next change's first
 		this.release("change/" + id);
+		assertEquals(version, Change.version(this.project), "Released as it was");
 		Change.Trying released = new Change.Trying(id, id + "/0002", null);
 		assertEquals(released, this.change.trying(this.project));
 		this.now.set(Instant.parse("2026-12-06T09:00:00Z"));
@@ -245,8 +251,10 @@ public class ChangeTest {
 		assertNotNull(this.change.takeRequirements(this.project));
 		String next = "2026-12-06T09-00-00Z";
 		assertEquals(new Change.Trying(next, id + "/0002", id + "/0002"), this.change.trying(this.project));
+		Files.writeString(this.project.resolve("pom.xml"), "<project><!-- total --></project>");
 		assertEquals("0001", this.change.keepPrompt(this.project,
 				new Change.Prompt(Instant.parse("2026-12-06T09:10:00Z"), "Fix the total.", "Fixed.")));
+		assertNotEquals(version, Change.version(this.project), "Changed");
 		assertEquals(new Change.Trying(next, next + "/0001", id + "/0002"), this.change.trying(this.project));
 	}
 
