@@ -10,6 +10,8 @@ import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -18,6 +20,12 @@ import java.util.regex.Pattern;
  * <p>
  * The application's window: Chromium with a profile of its own, on the xpra
  * display the person sees, trusting only the application's own certificate.
+ * <p>
+ * The first time, it opens in the middle of the person's main screen, large
+ * enough to use, over OfficeAssistant's page, as the person mostly listens to
+ * the assistant then. It is scaled as the person's desktop scales, which xpra
+ * knows but Chromium is not told, so it is not small on a screen of many
+ * pixels.
  * <p>
  * Its place and size are read from the display before it closes, and given
  * when it opens again. The difference between where it was asked to open and
@@ -44,6 +52,16 @@ public class ApplicationWindow implements Application.Window {
 	}
 
 	/**
+	 * The person's main screen, as their xpra client tells the display.
+	 *
+	 * @param workarea Area free for windows, such as below the desktop's bar, in
+	 *                 the display's pixels.
+	 * @param scale    Scale the person's desktop shows things at.
+	 */
+	public record Screen(Geometry workarea, double scale) {
+	}
+
+	/**
 	 * xpra display the person sees, started by <code>officeassistant-start</code>.
 	 */
 	static final String DISPLAY = ":100";
@@ -54,9 +72,41 @@ public class ApplicationWindow implements Application.Window {
 	static final String WINDOW_CLASS = "OfficeAssistantApplication";
 
 	/**
-	 * Size of the window the first time it opens.
+	 * Size of the window the first time it opens, when the person's screen is
+	 * not known.
 	 */
 	private static final String FIRST_SIZE = "1280,900";
+
+	/**
+	 * Share of the main screen's width the window takes the first time it opens.
+	 */
+	private static final double FIRST_WIDTH = 0.7;
+
+	/**
+	 * Share of the main screen's height the window takes the first time it opens.
+	 */
+	private static final double FIRST_HEIGHT = 0.85;
+
+	/**
+	 * Dots per inch shown at a scale of one.
+	 */
+	private static final double DPI = 96;
+
+	/**
+	 * A setting, as <code>xpra info</code> lists it.
+	 */
+	private static final Pattern SETTING = Pattern.compile("^([^=\\s]+)=(.*)$");
+
+	/**
+	 * An area, as <code>xpra info</code> gives it.
+	 */
+	private static final Pattern AREA = Pattern
+			.compile("^\\(\\s*(-?\\d+),\\s*(-?\\d+),\\s*(\\d+),\\s*(\\d+)\\s*\\)$");
+
+	/**
+	 * A monitor's setting, as <code>xpra info</code> lists it.
+	 */
+	private static final Pattern MONITOR = Pattern.compile("^client\\.0\\.monitors\\.(\\d+)\\.(\\w+)$");
 
 	/**
 	 * Longest to wait for the window to show, to learn where it opened.
@@ -95,6 +145,81 @@ public class ApplicationWindow implements Application.Window {
 			}
 		}
 		return largest;
+	}
+
+	/**
+	 * Finds the person's main screen in what <code>xpra info</code> lists: the
+	 * area free for windows on the primary monitor, or the first if none is
+	 * primary, and the scale from the dots per inch xpra gives the display.
+	 *
+	 * @param info What is listed.
+	 * @return {@link Screen}, or <code>null</code> if no client is attached.
+	 */
+	static Screen screen(String info) {
+		Map<Integer, Geometry> workareas = new TreeMap<>();
+		Integer primary = null;
+		double dpi = 0;
+		for (String line : info.split("\n")) {
+			Matcher setting = SETTING.matcher(line.trim());
+			if (!setting.matches()) {
+				continue;
+			}
+			String name = setting.group(1);
+			String value = setting.group(2).trim();
+			if ("display.dpi.value".equals(name)) {
+				try {
+					dpi = Double.parseDouble(value);
+				} catch (NumberFormatException ex) {
+					dpi = 0;
+				}
+				continue;
+			}
+			Matcher monitor = MONITOR.matcher(name);
+			if (!monitor.matches()) {
+				continue;
+			}
+			int number = Integer.parseInt(monitor.group(1));
+			switch (monitor.group(2)) {
+			case "workarea" -> {
+				Matcher area = AREA.matcher(value);
+				if (area.matches() && (Integer.parseInt(area.group(3)) > 0) && (Integer.parseInt(area.group(4)) > 0)) {
+					workareas.put(number, new Geometry(Integer.parseInt(area.group(1)),
+							Integer.parseInt(area.group(2)), Integer.parseInt(area.group(3)),
+							Integer.parseInt(area.group(4))));
+				}
+			}
+			case "primary" -> {
+				if ("True".equalsIgnoreCase(value)) {
+					primary = number;
+				}
+			}
+			default -> {
+			}
+			}
+		}
+		Geometry workarea = ((primary != null) && workareas.containsKey(primary)) ? workareas.get(primary)
+				: workareas.values().stream().findFirst().orElse(null);
+		if (workarea == null) {
+			return null;
+		}
+		// To the nearest quarter, as desktops scale, and never smaller
+		double scale = Math.max(1, Math.round(dpi / DPI * 4) / 4.0);
+		return new Screen(workarea, scale);
+	}
+
+	/**
+	 * Obtains where the window opens the first time: in the middle of the
+	 * screen, large enough to use.
+	 *
+	 * @param screen {@link Screen}.
+	 * @return {@link Geometry}, in the display's pixels.
+	 */
+	static Geometry first(Screen screen) {
+		Geometry area = screen.workarea();
+		int width = (int) Math.round(area.width() * FIRST_WIDTH);
+		int height = (int) Math.round(area.height() * FIRST_HEIGHT);
+		return new Geometry(area.x() + ((area.width() - width) / 2), area.y() + ((area.height() - height) / 2),
+				width, height);
 	}
 
 	/**
@@ -165,19 +290,30 @@ public class ApplicationWindow implements Application.Window {
 	 *
 	 * @param address Address of the application.
 	 * @param trusted Hash of the public key trusted, or <code>null</code>.
-	 * @param at      Where to open it, or <code>null</code> for the first time.
+	 * @param at      Where to open it, in the display's pixels, or
+	 *                <code>null</code> for the first time.
+	 * @param screen  Person's main screen, or <code>null</code> if not known.
 	 * @return Command.
 	 */
-	List<String> command(String address, String trusted, Geometry at) {
+	List<String> command(String address, String trusted, Geometry at, Screen screen) {
 		List<String> command = new ArrayList<>(List.of("chromium", "--no-sandbox", "--test-type",
 				"--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 				"--password-store=basic", "--class=" + WINDOW_CLASS, "--user-data-dir=" + this.profile));
 		if (trusted != null) {
 			command.add("--ignore-certificate-errors-spki-list=" + trusted);
 		}
+		if ((at == null) && (screen != null)) {
+			at = first(screen);
+		}
+		double scale = (screen != null) ? screen.scale() : 1;
+		if (scale != 1) {
+			command.add("--force-device-scale-factor="
+					+ ((scale == Math.rint(scale)) ? String.valueOf((int) scale) : String.valueOf(scale)));
+		}
 		if (at != null) {
-			command.add("--window-position=" + at.x() + "," + at.y());
-			command.add("--window-size=" + at.width() + "," + at.height());
+			// Chromium is given its place and size in its scaled pixels
+			command.add("--window-position=" + Math.round(at.x() / scale) + "," + Math.round(at.y() / scale));
+			command.add("--window-size=" + Math.round(at.width() / scale) + "," + Math.round(at.height() / scale));
 		} else {
 			command.add("--window-size=" + FIRST_SIZE);
 		}
@@ -205,7 +341,7 @@ public class ApplicationWindow implements Application.Window {
 			for (String lock : List.of("SingletonLock", "SingletonCookie", "SingletonSocket")) {
 				Files.deleteIfExists(this.profile.resolve(lock));
 			}
-			ProcessBuilder builder = new ProcessBuilder(this.command(address, trusted, at))
+			ProcessBuilder builder = new ProcessBuilder(this.command(address, trusted, at, screen()))
 					.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
 			builder.environment().put("DISPLAY", DISPLAY);
 			this.browser = builder.start();
@@ -279,6 +415,25 @@ public class ApplicationWindow implements Application.Window {
 		}
 		for (ProcessHandle left : started) {
 			left.destroyForcibly();
+		}
+	}
+
+	/**
+	 * Obtains the person's main screen, from the display's xpra server.
+	 *
+	 * @return {@link Screen}, or <code>null</code> if not known.
+	 */
+	private static Screen screen() {
+		try {
+			Process process = new ProcessBuilder("xpra", "info", DISPLAY).redirectErrorStream(true).start();
+			String info = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			process.waitFor(5, TimeUnit.SECONDS);
+			return screen(info);
+		} catch (IOException ex) {
+			return null;
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return null;
 		}
 	}
 
