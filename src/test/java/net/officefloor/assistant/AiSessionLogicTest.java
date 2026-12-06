@@ -112,6 +112,52 @@ public class AiSessionLogicTest {
 		assertEquals(new Change.Prompt(given, "We bake cakes.", "Who orders them?"), session.turnEnded("Who orders them?"));
 	}
 
+	@Test
+	public void endsASessionThePageStoppedReading() throws Exception {
+		String read = "d".repeat(32);
+		String unread = "e".repeat(32);
+		CountDownLatch ended = new CountDownLatch(1);
+		AtomicReference<String> endedPath = new AtomicReference<>();
+		HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.createContext("/api/sessions/", (exchange) -> {
+			if ("DELETE".equals(exchange.getRequestMethod())) {
+				endedPath.set(exchange.getRequestURI().getPath());
+				ended.countDown();
+			}
+			exchange.sendResponseHeaders(204, -1);
+			exchange.close();
+		});
+		server.start();
+		String url = "http://127.0.0.1:" + server.getAddress().getPort();
+		AiSessionLogic.AiSession kept = new AiSessionLogic.AiSession(read, url);
+		AiSessionLogic.AiSession left = new AiSessionLogic.AiSession(unread, url);
+		try {
+			AiSessionLogic.keep(kept);
+			AiSessionLogic.keep(left);
+			java.time.Instant now = java.time.Instant.now();
+
+			// Read a moment ago, as the page reads every second
+			kept.poll(0);
+			assertFalse(kept.isUnread(now.plusSeconds(60)));
+			assertFalse(left.isUnread(now.plus(AiSessionLogic.UNREAD).minusSeconds(5)), "Not yet too long");
+
+			// Ten minutes later, only the session still read is kept
+			java.time.Instant later = now.plus(AiSessionLogic.UNREAD).plusSeconds(5);
+			kept.readAt(later);
+			AiSessionLogic.endUnread(later);
+			assertTrue(AiSessionLogic.isKept(read));
+			assertFalse(AiSessionLogic.isKept(unread), "The page went without saying so");
+			assertTrue(left.poll(0).closed);
+
+			// The AI is told, so its program for the session ends
+			assertTrue(ended.await(3, TimeUnit.SECONDS));
+			assertEquals("/api/sessions/" + unread, endedPath.get());
+		} finally {
+			AiSessionLogic.endUnread(java.time.Instant.now().plus(AiSessionLogic.UNREAD).plusSeconds(60));
+			server.stop(0);
+		}
+	}
+
 	private static AiEvents waitFor(AiSessionLogic.AiSession session, int count) throws InterruptedException {
 		long giveUp = System.currentTimeMillis() + 3000;
 		while (System.currentTimeMillis() < giveUp) {

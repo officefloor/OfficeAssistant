@@ -187,6 +187,8 @@ Answer `202` with no body.
 
 Ends the session and stops the agent's work.
 
+OfficeAssistant ends a session as its page closes or reloads. It also ends any session its page has not read for 10 minutes, as from a browser that stopped. So the AI keeps nothing running for a page that has gone, such as a session's own program.
+
 Answer `204` with no body.
 An unknown session answers `404`.
 

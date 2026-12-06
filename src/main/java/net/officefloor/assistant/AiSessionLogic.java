@@ -63,12 +63,79 @@ public class AiSessionLogic {
 	private static final Map<String, AiSession> sessions = new ConcurrentHashMap<>();
 
 	/**
+	 * How long a session may go unread before it is ended. The page reads its
+	 * session every second, and at least once a minute while hidden. So a session
+	 * unread this long belongs to a page that went without saying so, such as a
+	 * browser that stopped. Each session holds the AI's program, so is not kept.
+	 */
+	static final Duration UNREAD = Duration.ofMinutes(10);
+
+	/**
+	 * Keeps a session.
+	 *
+	 * @param session {@link AiSession}.
+	 */
+	static void keep(AiSession session) {
+		sessions.put(session.id, session);
+	}
+
+	/**
+	 * Whether a session is kept.
+	 *
+	 * @param id Identifier of the session.
+	 * @return Whether kept.
+	 */
+	static boolean isKept(String id) {
+		return sessions.containsKey(id);
+	}
+
+	/**
+	 * Ends the sessions that have gone unread too long.
+	 *
+	 * @param now Time now.
+	 */
+	static void endUnread(Instant now) {
+		for (AiSession session : sessions.values()) {
+			if (session.isUnread(now)) {
+				end(session.id, session.aiUrl);
+			}
+		}
+	}
+
+	/**
+	 * Ends a session, here and in the AI container. The AI container is told in
+	 * the background, so the page never waits on it.
+	 *
+	 * @param id    Identifier of the session.
+	 * @param aiUrl Address of the AI container, for a session not kept here, such
+	 *              as one started before OfficeAssistant restarted.
+	 */
+	private static void end(String id, String aiUrl) {
+		AiSession session = sessions.remove(id);
+		if (session != null) {
+			session.close();
+		}
+		String url = (session != null) ? session.aiUrl : aiUrl;
+		Thread ending = new Thread(() -> {
+			try {
+				AiClient.send(url, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+			} catch (Exception ex) {
+				// Ending the session locally is enough
+			}
+		}, "ai-session-end-" + id);
+		ending.setDaemon(true);
+		ending.start();
+	}
+
+	/**
 	 * Answers <code>POST /api/ai/sessions</code>: starts a session with the AI.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void createSession(ServerHttpConnection connection) throws IOException {
+		endUnread(Instant.now());
+
 		// The project worked on, once ready
 		String application = Projects.get().getActive();
 		if (application == null) {
@@ -157,6 +224,7 @@ public class AiSessionLogic {
 		}
 		long after = longValue(query(connection, "after"), 0);
 		writeJson(connection, 200, session.poll(after));
+		endUnread(Instant.now());
 	}
 
 	/**
@@ -196,16 +264,8 @@ public class AiSessionLogic {
 	 */
 	public void deleteSession(ServerHttpConnection connection) throws IOException {
 		String id = query(connection, "session");
-		AiSession session = (id != null) ? sessions.remove(id) : null;
-		if (session != null) {
-			session.close();
-		}
 		if ((id != null) && SESSION_ID.matcher(id).matches()) {
-			try {
-				AiClient.send(AiClient.getAiUrl(), "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
-			} catch (Exception ex) {
-				// Ending the session locally is enough
-			}
+			end(id, AiClient.getAiUrl());
 		}
 		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
@@ -323,6 +383,11 @@ public class AiSessionLogic {
 		 * Whether the session has ended.
 		 */
 		private volatile boolean closed = false;
+
+		/**
+		 * When the page last read the session.
+		 */
+		private volatile Instant read = Instant.now();
 
 		/**
 		 * Whether the AI container lost the session.
@@ -446,6 +511,7 @@ public class AiSessionLogic {
 		 * @return {@link AiEvents}.
 		 */
 		synchronized AiEvents poll(long after) {
+			this.readAt(Instant.now());
 			List<AiEvent> found = new ArrayList<>();
 			for (AiEvent event : this.events) {
 				if (event.id > after) {
@@ -453,6 +519,25 @@ public class AiSessionLogic {
 				}
 			}
 			return new AiEvents(found, this.lastId, this.closed, this.lost);
+		}
+
+		/**
+		 * Notes when the page read the session.
+		 *
+		 * @param at When read.
+		 */
+		void readAt(Instant at) {
+			this.read = at;
+		}
+
+		/**
+		 * Whether the page has not read the session for too long.
+		 *
+		 * @param now Time now.
+		 * @return Whether unread too long.
+		 */
+		boolean isUnread(Instant now) {
+			return this.read.plus(UNREAD).isBefore(now);
 		}
 
 		/**

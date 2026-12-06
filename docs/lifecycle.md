@@ -251,7 +251,7 @@ The page stays very simple, as the person is rarely technical. The fewer buttons
 
 It is one column, read down like a document, so the conversation and what the person does next never look apart.
 
-* **First** come the AI's answers, and what is happening. They are the focus. Read aloud, the page follows the words down.
+* **First** comes the conversation, and what is happening. It is the focus. As in a messaging app, the AI's bubbles are on the left and the person's on the right, in another shade. An answered question stays, with the person's answer under it. Read aloud, the page follows the words down.
 * **Beneath** is one bar for what the person does next: the prompt box, with one big button to its right, and below it the release button.
 
 The big button is Speak while the box is empty, and Send once something is typed, so the person never chooses between two buttons.
@@ -301,7 +301,7 @@ Done on 5 December 2026, step 6:
 * OfficeBootstrap gives OfficeAssistant who is running it, their login and full name, and the address of the questions, `site/questions.json`, published beside the configuration. Locally, the file in the repository.
 * Each project is a Git repository. The template is committed on `main`, then each change starts on its own branch, `change/<when it started>`, with its questions and their guidance in the marked section of `AGENTS.md`. `Change` gives the state from Git: new, gathering, prototyping or released. Commits are made under the person, with the AI in the email, `<login>-<ai>@officefloor`.
 * Once the AI writes a complete `requirements.json`, OfficeAssistant adds who gave the answers, commits it, renames a new project from its answer, and the page starts a new conversation for building, still showing what was said. After a release, the next prompt starts a change, with the lighter questions, carried into its new conversation.
-* The page is one column: the answers, then one bar of the prompt box and a big button that is Speak while the box is empty and Send otherwise, with Cancel while speaking, and the release button greyed while prototyping.
+* The page is one column: the conversation, in bubbles as a messaging app, then one bar of the prompt box and a big button that is Speak while the box is empty and Send otherwise, with Cancel while speaking, and the release button greyed while prototyping.
 * OfficeBootstrap's end to end test proves the whole flow with the mock AI.
 
 ## Building it

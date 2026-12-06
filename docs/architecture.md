@@ -146,7 +146,7 @@ This covers waits on the AI, and every long button step, such as Prepare release
 OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
 When the AI is signed in, the page is one column, read down like a document, so the conversation and what the person does next never look apart.
-The AI's answers and what is happening come first. They are the focus.
+The conversation comes first, and is the focus. It reads like a messaging app, familiar to the person: the AI's answers and questions in bubbles on the left, and what the person said in bubbles of another shade on the right. Sending empties the box, as a message does, and a send that fails puts the words back.
 Beneath them is one bar: the prompt box, with one big button to its right, as tall as the box. Below it is the release button while prototyping, greyed until it can be pressed.
 The big button is Speak, with a microphone, while the box is empty, and Send once something is typed. Emptying the box makes it Speak again. So one button moves between speaking and sending typed words.
 While answers are read aloud, the page follows the words being read down, and ends at the bar.

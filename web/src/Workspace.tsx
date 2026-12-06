@@ -80,11 +80,20 @@ function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
+// What was said, shown as a conversation. The AI's answers, its failures and
+// the questions it asked are on the left, and what the person said on the right.
 export interface Entry {
   key: string;
-  kind: 'answer' | 'error';
+  kind: 'answer' | 'error' | 'asked' | 'person';
   text: string;
 }
+
+const ENTRY_CLASS: Record<Entry['kind'], string> = {
+  answer: 'bubble ai-answer',
+  error: 'bubble ai-error',
+  asked: 'bubble ai-asked',
+  person: 'bubble person-said',
+};
 
 interface Question {
   id: string;
@@ -112,8 +121,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>(earlier);
   const [question, setQuestion] = useState<Question | null>(null);
-  // Words carried from before a change started show at once, waiting to be sent
-  const [prompt, setPrompt] = useState(carried ?? '');
+  const [prompt, setPrompt] = useState('');
   const [waiting, setWaiting] = useState(false);
   // What the AI is doing while it runs one of OfficeBuild's tools, or null
   const [working, setWorking] = useState<string | null>(null);
@@ -136,7 +144,8 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   // Whether the page follows the reading, until the person scrolls themselves
   const following = useRef(true);
   // The prompt of the turn, put aside while the box takes an answer to a question
-  const promptAside = useRef('');
+  // What the person last sent, put back in the box if it could not be done
+  const sent = useRef('');
 
   // Follows the reading of what is shown down the page, then shows the box to
   // answer in once nothing else is to be read
@@ -183,13 +192,28 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           setProblem('OfficeAssistant could not start. Try closing and opening it again.');
         }
       });
-    return () => {
-      cancelled = true;
+    // Closing or reloading the page does not remove it, so the session is
+    // ended as the page goes. Each session holds the AI's own program.
+    const leaving = () => {
       const id = created.current;
       created.current = null;
       if (id) {
         void deleteAiSession(id);
       }
+    };
+    // A page the browser kept aside, and shows again, has no session, so starts again
+    const returning = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        window.location.reload();
+      }
+    };
+    window.addEventListener('pagehide', leaving);
+    window.addEventListener('pageshow', returning);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pagehide', leaving);
+      window.removeEventListener('pageshow', returning);
+      leaving();
     };
   }, []);
 
@@ -236,16 +260,12 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
         turnHadMessage.current = false;
         setWaiting(false);
         setQuestion(null);
-        // The prompt stays, so the person can send it again
+        // What was sent goes back in the box, so the person can send it again
+        setPrompt((current) => current || sent.current);
         setTurn(false);
       } else if (event.name === 'question') {
         const asked = data.text ?? 'OfficeAssistant needs an answer.';
         setQuestion({ id: String(data.id ?? ''), text: asked, options: data.options ?? ['OK'] });
-        // The box takes the person's own answer, so the prompt is put aside until answered
-        setPrompt((current) => {
-          promptAside.current = current;
-          return '';
-        });
         if (isReadingAloud()) {
           following.current = true;
           say(asked, followReading(() => questionBox.current));
@@ -287,9 +307,9 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   // one, so the person never has to start them.
   useEffect(() => {
     if (sessionId && carried) {
+      // Already shown as said, in the conversation before the change started
       onCarried();
-      setPrompt(carried);
-      void submit(carried);
+      void submit(carried, true);
     } else if (sessionId && (stage === 'new' || stage === 'gathering')) {
       void openConversation();
     }
@@ -439,9 +459,16 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   }, [voice, spoken]);
 
-  // Sends the prompt. It stays in the box until the AI has answered. While the
-  // AI waits on a question, it is the person's own answer to it.
-  const submit = async (text: string) => {
+  // Shows what the person said, on their side of the conversation
+  const showSaid = (text: string) => {
+    const key = String(nextKey.current++);
+    setEntries((current) => [...current, { key, kind: 'person', text }]);
+    following.current = true;
+  };
+
+  // Sends the prompt, shown as said, emptying the box as a message does. While
+  // the AI waits on a question, it is the person's own answer to it.
+  const submit = async (text: string, shown = false) => {
     if (question && text) {
       await answer(text);
       return;
@@ -449,6 +476,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     if (!sessionId || !text || turn) {
       return;
     }
+    if (!shown) {
+      showSaid(text);
+    }
+    sent.current = text;
+    setPrompt('');
     hush();
     setProblem(null);
     turnHadMessage.current = false;
@@ -462,6 +494,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
         if (mounted.current) {
           setWaiting(false);
           setTurn(false);
+          setPrompt(text);
           setProblem(failure instanceof Error ? failure.message : 'Your change could not be started. Try again.');
         }
       }
@@ -472,6 +505,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     } catch (failure) {
       setWaiting(false);
       setTurn(false);
+      setPrompt(text);
       setProblem(messageFailure(failure instanceof AiRefused ? failure.status : 0));
     }
   };
@@ -507,8 +541,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
     hush();
     setQuestion(null);
-    // The turn's prompt again, which stays until the AI has answered
-    setPrompt(promptAside.current);
+    // The question stays in the conversation, with the person's answer to it
+    const key = String(nextKey.current++);
+    setEntries((shown) => [...shown, { key, kind: 'asked', text: current.text }]);
+    showSaid(option);
+    setPrompt('');
     setProblem(null);
     turnHadMessage.current = false;
     setWaiting(true);
@@ -554,13 +591,13 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
                   shownEntries.current.delete(entry.key);
                 }
               }}
-              className={entry.kind === 'error' ? 'ai-error' : 'ai-answer'}
+              className={ENTRY_CLASS[entry.kind]}
             >
               {entry.text}
             </p>
           ))}
           {question && (
-            <div className="ai-question" ref={questionBox}>
+            <div className="bubble ai-question" ref={questionBox}>
               <p>{question.text}</p>
               <div className="ai-options">
                 {question.options.map((option) => (
