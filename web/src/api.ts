@@ -112,6 +112,18 @@ export async function sendAiMessage(session: string, text: string): Promise<void
   }
 }
 
+// Opens the conversation for the person, so the AI asks its first question
+export async function openAiConversation(session: string): Promise<void> {
+  const response = await fetch('/api/ai/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session, opening: true })
+  });
+  if (!response.ok) {
+    throw new AiRefused(response.status);
+  }
+}
+
 export async function answerAiQuestion(session: string, id: string, answer: string): Promise<void> {
   const response = await fetch('/api/ai/answers', {
     method: 'POST',

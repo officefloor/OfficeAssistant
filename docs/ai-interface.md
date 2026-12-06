@@ -180,6 +180,7 @@ Answers a `question` event.
 }
 ```
 
+`answer` is one of the question's options, or the person's own words, as the person may always type or say an answer of their own.
 Answer `202` with no body.
 
 ### `DELETE /api/sessions/{id}`

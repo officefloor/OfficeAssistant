@@ -99,7 +99,9 @@ public class AiSessionLogic {
 	}
 
 	/**
-	 * Answers <code>POST /api/ai/messages</code>: sends a prompt to the AI.
+	 * Answers <code>POST /api/ai/messages</code>: sends a prompt to the AI, or,
+	 * with <code>opening</code>, opens the conversation for the person, so the
+	 * AI asks its first question.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
@@ -107,7 +109,8 @@ public class AiSessionLogic {
 	public void sendMessage(ServerHttpConnection connection) throws IOException {
 		JsonNode body = readBody(connection);
 		String id = text(body, "session");
-		String prompt = text(body, "text");
+		boolean opening = (body != null) && body.path("opening").isBoolean() && body.path("opening").booleanValue();
+		String prompt = opening ? Change.OPENING : text(body, "text");
 		AiSession session = session(connection, id);
 		if (session == null) {
 			return;
@@ -117,9 +120,14 @@ public class AiSessionLogic {
 			return;
 		}
 
-		// The application is changed, so stopped and its window closed first
-		Application.get().stop();
-		session.prompted(prompt, Instant.now());
+		if (opening) {
+			// Nothing is changed, so what the person tries is left running
+			session.opened();
+		} else {
+			// The application is changed, so stopped and its window closed first
+			Application.get().stop();
+			session.prompted(prompt, Instant.now());
+		}
 		try {
 			byte[] request = mapper.writeValueAsString(Map.of("text", prompt)).getBytes(StandardCharsets.UTF_8);
 			HttpResponse<byte[]> answer = AiClient.send(AiClient.getAiUrl(), "POST",
@@ -347,6 +355,11 @@ public class AiSessionLogic {
 		private final StringBuilder response = new StringBuilder();
 
 		/**
+		 * Whether the turn under way opens the conversation for the person.
+		 */
+		private boolean opening = false;
+
+		/**
 		 * Starts a turn with a prompt, or ends it.
 		 *
 		 * @param prompt Prompt, or <code>null</code> when the turn never started.
@@ -355,7 +368,26 @@ public class AiSessionLogic {
 		synchronized void prompted(String prompt, Instant given) {
 			this.prompt = prompt;
 			this.given = given;
+			this.opening = false;
 			this.response.setLength(0);
+		}
+
+		/**
+		 * Starts the turn opening the conversation for the person. It is not
+		 * the person's prompt, so is never kept, and changes nothing to try.
+		 */
+		synchronized void opened() {
+			this.prompted(null, null);
+			this.opening = true;
+		}
+
+		/**
+		 * Indicates whether the turn under way opens the conversation.
+		 *
+		 * @return <code>true</code> while the conversation is being opened.
+		 */
+		synchronized boolean isOpening() {
+			return this.opening;
 		}
 
 		/**
@@ -540,7 +572,11 @@ public class AiSessionLogic {
 									// Before the page sees the turn end, so it then sees
 									// the change move on once the requirements are written
 									String text = json.path("text").isString() ? json.path("text").stringValue() : "";
-									turnDone(turnEnded(text));
+									boolean opened = isOpening();
+									Change.Prompt ended = turnEnded(text);
+									if (!opened) {
+										turnDone(ended);
+									}
 								} else if ("error".equals(name)) {
 									turnEnded(null);
 								}

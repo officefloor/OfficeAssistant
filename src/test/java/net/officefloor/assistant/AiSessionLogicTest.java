@@ -1,7 +1,9 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -89,6 +91,25 @@ public class AiSessionLogicTest {
 
 		// No prompt, such as a turn started before OfficeAssistant restarted
 		assertNull(session.turnEnded("Done"));
+	}
+
+	@Test
+	public void keepsNothingOfOpeningTheConversation() {
+		AiSessionLogic.AiSession session = new AiSessionLogic.AiSession("c".repeat(32), "http://127.0.0.1:1");
+		java.time.Instant given = java.time.Instant.parse("2026-12-06T09:00:00Z");
+
+		// The AI asks its first question, which is not the person's prompt
+		session.opened();
+		assertTrue(session.isOpening());
+		session.said("What does your business do?");
+		assertNull(session.turnEnded("Done"), "Not the person's prompt");
+		assertFalse(session.isOpening(), "Opened once");
+
+		// The person's answer is their own
+		session.opened();
+		session.prompted("We bake cakes.", given);
+		assertFalse(session.isOpening());
+		assertEquals(new Change.Prompt(given, "We bake cakes.", "Who orders them?"), session.turnEnded("Who orders them?"));
 	}
 
 	private static AiEvents waitFor(AiSessionLogic.AiSession session, int count) throws InterruptedException {

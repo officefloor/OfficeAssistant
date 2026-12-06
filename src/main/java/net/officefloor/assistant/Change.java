@@ -176,6 +176,13 @@ public class Change {
 	public static final int REQUIREMENTS_VERSION = 1;
 
 	/**
+	 * What OfficeAssistant says for the person to open a conversation while the
+	 * questions are worked through, so the AI asks the first question without
+	 * the person having to say anything.
+	 */
+	public static final String OPENING = "Ask me your first question.";
+
+	/**
 	 * File guiding the AI, holding the section OfficeAssistant writes.
 	 */
 	public static final String AGENTS_FILE = "AGENTS.md";
@@ -601,6 +608,8 @@ public class Change {
 		section.append("## This change\n\n");
 		section.append("This change is `").append(id).append("`, ").append(lowerFirst(set.title()))
 				.append(". Nothing is built until its questions are worked through with the person.\n\n");
+		section.append("When the person has said nothing yet, OfficeAssistant opens the conversation for them with `")
+				.append(OPENING).append("` So start with the first question that is needed.\n\n");
 		section.append("The questions are in `").append(CHANGES).append('/').append(id).append('/')
 				.append(QUESTIONS_FILE).append("`. Work through them like this:\n\n");
 		for (String line : set.guidance()) {

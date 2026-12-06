@@ -7,6 +7,7 @@ import {
   fetchAiEvents,
   fetchApplication,
   fetchVoiceText,
+  openAiConversation,
   sendAiMessage,
   sendVoice,
   AiRefused,
@@ -15,7 +16,7 @@ import {
   type Change
 } from './api';
 import { answerFailure, applicationFailure, messageFailure, turnFailure } from './failures';
-import { canSpeak, hush, say, useCanReadAloud } from './speech';
+import { canSpeak, hush, isSpeaking, say, useCanReadAloud, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
 
 // Where the browser remembers whether answers are read aloud
@@ -43,6 +44,20 @@ function microphoneProblem(problem: unknown): string {
     return 'No microphone was found. Plug one in, then press Speak again.';
   }
   return 'Your microphone could not be used. Check it works, then press Speak again.';
+}
+
+// What the AI is doing, by the OfficeBuild tool it started, so a long wait
+// says what is happening
+const TOOLS_WORKING: Record<string, string> = {
+  build: 'Building your application. This can take a few minutes…',
+  check: 'Checking your application. This can take a few minutes…',
+  usage: 'Looking at what you tried…'
+};
+
+function toolWorking(name: unknown): string {
+  return (typeof name === 'string' && Object.hasOwn(TOOLS_WORKING, name))
+    ? TOOLS_WORKING[name]
+    : 'Working on your application…';
 }
 
 function clock(seconds: number): string {
@@ -84,10 +99,13 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   // Words carried from before a change started show at once, waiting to be sent
   const [prompt, setPrompt] = useState(carried ?? '');
   const [waiting, setWaiting] = useState(false);
+  // What the AI is doing while it runs one of OfficeBuild's tools, or null
+  const [working, setWorking] = useState<string | null>(null);
   const [turn, setTurn] = useState(false);
   const [readAloud, setReadAloud] = useState(wasReadingAloud);
   const readingAloud = useRef(readAloud);
   const canReadAloud = useCanReadAloud();
+  const holdingSpeech = useHoldingSpeech();
   const [problem, setProblem] = useState<string | null>(null);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'working'>('idle');
   const [spoken, setSpoken] = useState(0);
@@ -100,6 +118,35 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const created = useRef<string | null>(null);
   const nextKey = useRef(earlier.length + 1);
   const end = useRef<HTMLDivElement>(null);
+  // What is shown, by entry, so reading aloud can follow it down the page
+  const shownEntries = useRef(new Map<string, HTMLElement>());
+  const questionBox = useRef<HTMLDivElement>(null);
+  // Whether the page follows the reading, until the person scrolls themselves
+  const following = useRef(true);
+  // The prompt of the turn, put aside while the box takes an answer to a question
+  const promptAside = useRef('');
+
+  // Follows the reading of what is shown down the page, then shows the box to
+  // answer in once nothing else is to be read
+  const followReading = (shown: () => HTMLElement | null | undefined): Follow => ({
+    progress: (part) => {
+      const element = shown();
+      if (!following.current || !element) {
+        return;
+      }
+      const box = element.getBoundingClientRect();
+      // The words being read sit a little above the middle of the window
+      const top = window.scrollY + box.top + box.height * part - window.innerHeight * 0.4;
+      if (top > window.scrollY + 8) {
+        window.scrollTo({ top, behavior: 'smooth' });
+      }
+    },
+    end: (last) => {
+      if (last && following.current) {
+        end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      }
+    }
+  });
 
   // The application, started for the person to try once the AI has answered
   const application = useQuery({
@@ -141,9 +188,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     let stopped = false;
 
     const add = (kind: Entry['kind'], text: string) => {
-      setEntries((current) => [...current, { key: String(nextKey.current++), kind, text }]);
+      const key = String(nextKey.current++);
+      setEntries((current) => [...current, { key, kind, text }]);
       if (readingAloud.current) {
-        say(text);
+        following.current = true;
+        say(text, followReading(() => shownEntries.current.get(key)));
       }
     };
 
@@ -153,7 +202,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
         if (data.text) {
           turnHadMessage.current = true;
           add('answer', data.text);
+          // What it says next follows the tool, so it is no longer doing that
+          setWorking(null);
         }
+      } else if (event.name === 'tool') {
+        setWorking(toolWorking(data.name));
       } else if (event.name === 'done') {
         if (!turnHadMessage.current && data.text) {
           add('answer', data.text);
@@ -176,8 +229,14 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
       } else if (event.name === 'question') {
         const asked = data.text ?? 'OfficeAssistant needs an answer.';
         setQuestion({ id: String(data.id ?? ''), text: asked, options: data.options ?? ['OK'] });
+        // The box takes the person's own answer, so the prompt is put aside until answered
+        setPrompt((current) => {
+          promptAside.current = current;
+          return '';
+        });
         if (readingAloud.current) {
-          say(asked);
+          following.current = true;
+          say(asked, followReading(() => questionBox.current));
         }
         setWaiting(false);
       }
@@ -211,12 +270,16 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     };
   }, [sessionId]);
 
-  // What the person asked for after a release, now its change has started
+  // What the person asked for after a release, now its change has started.
+  // Otherwise, while the questions are worked through, the AI asks the first
+  // one, so the person never has to start them.
   useEffect(() => {
     if (sessionId && carried) {
       onCarried();
       setPrompt(carried);
       void submit(carried);
+    } else if (sessionId && (stage === 'new' || stage === 'gathering')) {
+      void openConversation();
     }
   }, [sessionId]);
 
@@ -224,9 +287,33 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     onEntries(entries);
   }, [entries]);
 
+  // A wait that ends, by an answer, a question or a failure, ends what the AI was doing
   useEffect(() => {
-    end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!waiting) {
+      setWorking(null);
+    }
+  }, [waiting]);
+
+  // Shows what is new, down to the box to answer in. While it is read aloud,
+  // the page follows the reading instead.
+  useEffect(() => {
+    if (!(readingAloud.current && isSpeaking())) {
+      end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
   }, [entries, question, application?.state]);
+
+  // The person scrolling themselves stops the page following the reading
+  useEffect(() => {
+    const stop = () => {
+      following.current = false;
+    };
+    window.addEventListener('wheel', stop, { passive: true });
+    window.addEventListener('touchmove', stop, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchmove', stop);
+    };
+  }, []);
 
   // Let go of the microphone when the page is left
   useEffect(() => {
@@ -350,8 +437,13 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   }, [voice, spoken]);
 
-  // Sends the prompt. It stays in the box until the AI has answered.
+  // Sends the prompt. It stays in the box until the AI has answered. While the
+  // AI waits on a question, it is the person's own answer to it.
   const submit = async (text: string) => {
+    if (question && text) {
+      await answer(text);
+      return;
+    }
     if (!sessionId || !text || turn) {
       return;
     }
@@ -382,18 +474,39 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   };
 
+  // Opens the conversation, showing it is working until the first question comes
+  const openConversation = async () => {
+    if (!sessionId || turn) {
+      return;
+    }
+    turnHadMessage.current = false;
+    setTurn(true);
+    setWaiting(true);
+    try {
+      await openAiConversation(sessionId);
+    } catch (failure) {
+      setWaiting(false);
+      setTurn(false);
+      setProblem(messageFailure(failure instanceof AiRefused ? failure.status : 0));
+    }
+  };
+
   const send = async () => {
     if (voice === 'idle') {
       await submit(prompt.trim());
     }
   };
 
+  // Answers the AI's question, with an option or the person's own words
   const answer = async (option: string) => {
     const current = question;
     if (!sessionId || !current) {
       return;
     }
+    hush();
     setQuestion(null);
+    // The turn's prompt again, which stays until the AI has answered
+    setPrompt(promptAside.current);
     setProblem(null);
     turnHadMessage.current = false;
     setWaiting(true);
@@ -427,17 +540,27 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
             Read answers aloud
           </label>
         </div>
-        <div className="answers-scroll">
+        <div className="answers">
           {entries.length === 0 && !question && !waiting && (
             <p className="detail">OfficeAssistant's answers will appear here.</p>
           )}
           {entries.map((entry) => (
-            <p key={entry.key} className={entry.kind === 'error' ? 'ai-error' : 'ai-answer'}>
+            <p
+              key={entry.key}
+              ref={(shown) => {
+                if (shown) {
+                  shownEntries.current.set(entry.key, shown);
+                } else {
+                  shownEntries.current.delete(entry.key);
+                }
+              }}
+              className={entry.kind === 'error' ? 'ai-error' : 'ai-answer'}
+            >
               {entry.text}
             </p>
           ))}
           {question && (
-            <div className="ai-question">
+            <div className="ai-question" ref={questionBox}>
               <p>{question.text}</p>
               <div className="ai-options">
                 {question.options.map((option) => (
@@ -448,6 +571,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               </div>
             </div>
           )}
+          {waiting && working && <p className="detail ai-working">{working}</p>}
           {waiting && (
             <div className="progress-track" role="progressbar" aria-label="OfficeAssistant is working">
               <div className="progress-fill" />
@@ -469,8 +593,15 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           {!turn && application?.state === 'failed' && (
             <p className="ai-error application-state">{applicationFailure(application.reason)}</p>
           )}
-          {question && <p className="detail">OfficeAssistant is waiting for your answer.</p>}
-          <div ref={end} />
+          {question && (
+            <p className="detail">
+              OfficeAssistant is waiting for your answer. Choose one above, or type or say your own below.
+            </p>
+          )}
+          {/* The browser lets the page talk only once the person has pressed or clicked on it */}
+          {readAloud && holdingSpeech && (
+            <p className="detail">Click anywhere on the page to hear it read aloud.</p>
+          )}
         </div>
       </div>
 
@@ -488,9 +619,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               void send();
             }
           }}
-          placeholder="For example, add a page where customers can book a time."
+          placeholder={
+            question ? 'Type your own answer.' : 'For example, add a page where customers can book a time.'
+          }
           aria-label="Your prompt"
-          disabled={!sessionId || turn || voice !== 'idle' || carried !== null}
+          disabled={!sessionId || (turn && !question) || voice !== 'idle' || carried !== null}
         />
         <div className="prompt-actions">
           {recordable && (
@@ -498,7 +631,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               type="button"
               className={speaking ? 'speaking' : undefined}
               onClick={() => void speak()}
-              disabled={!sessionId || turn || voice !== 'idle' || carried !== null}
+              disabled={!sessionId || (turn && !question) || voice !== 'idle' || carried !== null}
             >
               Speak
             </button>
@@ -509,7 +642,9 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               type="button"
               className="primary"
               onClick={() => void (speaking ? stopSpeaking() : send())}
-              disabled={!speaking && (voice !== 'idle' || turn || !sessionId || !prompt.trim() || carried !== null)}
+              disabled={
+                !speaking && (voice !== 'idle' || (turn && !question) || !sessionId || !prompt.trim() || carried !== null)
+              }
             >
               Send
             </button>
@@ -549,6 +684,8 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           </div>
         )}
       </div>
+      {/* The foot of the page, so what is new is shown down to the box to answer in */}
+      <div ref={end} />
     </section>
   );
 }

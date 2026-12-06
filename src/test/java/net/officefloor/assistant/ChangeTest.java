@@ -103,6 +103,7 @@ public class ChangeTest {
 		assertTrue(agents.startsWith("# My application\n\nBuild it well.\n\n" + Change.SECTION_START), agents);
 		assertTrue(agents.contains("* Ask one question at a time."), agents);
 		assertTrue(agents.contains("Every question needs an answer."), agents);
+		assertTrue(agents.contains("opens the conversation for them with `" + Change.OPENING + "`"), agents);
 		assertTrue(agents.contains("changes/2026-12-05T10-15-00Z/requirements.json"), agents);
 
 		// Preparing again changes nothing

@@ -85,6 +85,7 @@ Every change starts with questions, before anything is built. There are two sets
 OfficeAssistant knows the set from Git: the new project set until the first release, then the change set. The person never chooses.
 
 The AI asks the questions, guided by them. It asks each in plain words, and asks again when an answer is vague, until it understands.
+The person never has to start them. When a conversation opens on a change still being asked its questions, with nothing the person asked for carried into it, OfficeAssistant opens it for them with the fixed words `Ask me your first question.`, which it never shows, and the AI asks the first question. Its `AGENTS.md` section says so.
 Prototyping goes on gathering requirements, from how the person tries each change. The questions only give the change a clear start.
 
 ### The questions
