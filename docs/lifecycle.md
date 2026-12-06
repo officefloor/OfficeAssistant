@@ -187,20 +187,12 @@ What follows the application's design: the database's tables; the key value stor
 ## The release run
 
 When the person is happy, they press **Changes good, release them**.
-
-The first time, the person makes two choices, then they are set up:
-
-1. **Where the application runs.** AWS first. Azure may be offered later. The person's account is set up, with the AI's help if they have none. The AI suggests the Region nearest the person's customers, and the person confirms it.
-2. **Where the code is kept,** always as a private repository:
-   * **The cloud's own store,** such as AWS CodeCommit. It is set up by itself, in the person's own account, with no other service needed.
-   * **GitHub or GitLab.** The AI helps the person set it up.
-
 Further changes are locked, and the release run starts.
 The person sees one progress bar, saying the change is being made safe to release.
 The run always goes on to its end: final review, or back to prototyping if a stage can not succeed. There is no button to stop it for now. One may be added if people need it.
 
 1. **Tests.** The AI writes black box tests for the change, from what the person asked for and from the usage metrics recorded while they tried it. Playwright tests try the web pages. API tests check the back end. All run against AWS Emulator, so they give the same result every time. Existing tests are updated where the change alters what they test. The new tests must pass.
-2. **Clean code.** Prototyping leaves churn, so the code is made again cleanly. The commit from before prototyping is checked out, and the AI applies the change to it, tidying as it goes. The clean code must pass every test, old and new.
+2. **Clean code.** Prototyping leaves churn, so the code is made again cleanly. A release branch is made from the commit before prototyping, and the AI applies the change to it, tidying as it goes. The clean code must pass every test, old and new. Only the release branch reaches `main`, so the churn stays on the change's branch and never reaches `main`.
 3. **Security.** The AI assesses the code and the running application, as a penetration test would, and fixes every issue found. Tools that are not AI, for code quality and security, may join this stage later.
 
 Each stage answers a fixed status, so OfficeAssistant knows the outcome without reading the AI's words.
@@ -226,7 +218,16 @@ The limit is set in OfficeBootstrap's configuration and given to OfficeAssistant
 
 ## Going live
 
-1. The change is merged to `main`, and pushed to where the code is kept. Before the first push, the commits' email becomes the person's, as in [Who made each change](#who-made-each-change).
+The first time, the person makes two choices, then they are set up:
+
+1. **Where the application runs.** AWS first. Azure may be offered later. The person's account is set up, with the AI's help if they have none. The AI suggests the Region nearest the person's customers, and the person confirms it.
+2. **Where the code is kept,** always as a private repository:
+   * **The cloud's own store,** such as AWS CodeCommit. It is set up by itself, in the person's own account, with no other service needed.
+   * **GitHub or GitLab.** The AI helps the person set it up.
+
+Then:
+
+1. The release branch is merged to `main`, and pushed to where the code is kept. Before the first push, the commits' email becomes the person's, as in [Who made each change](#who-made-each-change).
 2. The change's history is kept in the application, for later review. This is why spoken prompts are turned into text first. See [The change's history](#the-changes-history).
 3. The application is built from `main` and deployed to AWS. No AI takes part: OfficeCloud's components describe their own CloudFormation, so the deployment is fixed.
 4. The person is told the application's public address, at first a CloudFront address.
@@ -345,8 +346,23 @@ Nothing is published until step 13. Every step builds and tests on this computer
        Done: the image holds `@playwright/mcp` at a fixed version, and OfficeAssistant starts OfficeBuild's MCP server with `--window`, so the AI is offered only the tools chosen in [The application's window](#the-applications-window). The application now keeps running while the AI works, so the AI can see and work its window, until OfficeBuild's MCP server stops it to build. The window always opens inside the display, as clicks and menus work only there, and the display is big enough for two 4K screens side by side or one above the other.
     6. **End to end.** The mock lists the components, adds authentication with `add_component`, and writes a sign in page and a seeded user. Once the application runs, the mock signs in as that user through the window's tools, and the build test checks the page then shows them signed in, on AWS Emulator. The mock names each element by its role and name, such as `role=button[name="Sign in"]`, so its steps stay fixed.
        Done: the build test passes with the native OfficeBootstrap, the mock AI and the template's application, on 7 December 2026. The mock finds sign in with `list_components`, adds it with `add_component`, and signs in as the seeded user with `window.browser_type`, `window.browser_click`, `window.browser_wait_for` and `window.browser_snapshot`. The window stays open after, as nothing changed. See OfficeBootstrap's `e2e/README.md`.
-10. **The release run:** tests, clean code, then security, each with fixed statuses and three tries. The release button can then be pressed, and the prompt box, Speak and Send are greyed while it runs. The first release chooses AWS, the Region and where the code is kept.
-11. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration.
+10. **The release run,** as in [The release run](#the-release-run): tests, clean code, then security, each with fixed statuses and three tries. The release button can then be pressed, and the prompt box, Speak and Send are greyed while it runs. The first release's choices, AWS, the Region and where the code is kept, are made in step 11, as only going live needs them. In this order:
+    1. **This plan,** written here. The run is OfficeAssistant's, not the AI's. OfficeAssistant asks for each stage with a fixed instruction, then judges the stage itself, from Git, from files it knows and from OfficeBuild's `check`, never from the AI's words.
+       * **Only the release reaches `main`.** All the churn of prototyping stays on the change's branch, which is never merged. The release makes `release/<change>`, such as `release/2026-12-05T10-15-00Z`, from where the change's branch left `main`, holding only the clean change. So `main` gets the release's commits, never the prototype's.
+       * **Tests,** on the change's branch, as they must pass against the prototype the person is happy with. The AI is asked to write the tests. The stage passes when the change adds or changes a file in `tests`, and `check` passes. Its statuses are `passed`, `no_tests` and `check_failed`.
+       * **Clean code,** on the release branch. OfficeAssistant makes it from where the change left `main`, then copies in `tests`, `seed` and the change's folder as the tests stage left them, so the prompts and their usage are kept. It writes the prototype's whole change, as one diff from the code before it, to `.release/prototype.diff`, which Git ignores. The AI is asked to make the change again from it, and to write `changes/<change>/release.json` with its summary of the change. The stage passes when `tests` is as the tests stage left it, `release.json` is valid, and `check` passes. So a test is never weakened to pass. Its statuses are `passed`, `tests_changed`, `no_summary` and `check_failed`.
+       * **Security,** on the release branch. The AI is asked to assess the code and the running application, fix what it finds, and write `changes/<change>/security.json`: the format's version, and each finding with what it was, where, and whether it is fixed. The stage passes when every finding is fixed, no test the earlier stages left is changed or removed, and `check` passes. The AI may add tests for what it fixed. Its statuses are `passed`, `no_report`, `not_fixed`, `tests_changed` and `check_failed`.
+       * **Known from Git.** Each stage that passes is committed by itself, under the person with the AI in the email, as each prompt is, with a trailer naming the stage, such as `Release-Stage: tests`. The trailer is OfficeAssistant's own, never the AI's. So the Releasing state, and the stage reached, are read from Git: the change's branch ending in the tests stage's commit, or a release branch. A restart carries on at that stage, with its tries afresh.
+       * **Three tries.** A stage that fails is asked again, its instruction naming the status, up to three tries in all. A turn ending in `error` counts as a try, apart from `signed_out` and `billing`, which stop the run at once, as trying again can not help.
+       * **Going back.** When a stage still fails, OfficeAssistant removes the release branch and the tests stage's commit, so the prototype is as it was, starts the application again, and shows a plain reason, worded from the stage and its status. The AI's last message follows, saying what it found.
+       * **The run outlives the page.** It runs in OfficeAssistant, in an AI session of its own, which a page closing or reloading never ends. `POST /api/release` starts it. `GET /api/release` gives the stage, the try, and the outcome with its status, which the page shows as one progress bar that keeps moving.
+       * **Where it ends.** The release branch with both its stages committed is the release candidate. Going live, in step 11, merges it to `main`, and then removes the change's branch, as its prompts are kept in the change's folder. Until step 11, the page says the change is ready, and going live is still to come.
+    2. **OfficeBuild:** `check` answers a fixed status, `checked` or `check_failed`, as `run` does, so OfficeAssistant judges a stage without reading its message.
+    3. **OfficeTemplate:** `AGENTS.md`'s At the release names each stage's instruction, what passes it, and the formats of `release.json` and `security.json`. `.gitignore` names `.release/`.
+    4. **OfficeAssistant:** the release branch, the Releasing state, the three stages and their checks, the tries, going back, `POST` and `GET /api/release`, and the page: the release button, the greyed prompt box, Speak and Send, the progress bar, and the reason on going back. Its tests make a project with Git, with stand ins for the AI and for `check`.
+    5. **The mock AI:** its rules match each stage's instruction, so a test scripts a stage passing, failing its check, or ending in `error`. Checked first, as its rules may already do it.
+    6. **End to end.** After sign in is added, the build test presses release. The mock writes a test, makes the change again cleanly, and reports one finding fixed. The test checks the tests stage's commit on the change's branch, the release branch's two commits holding none of the prototype's, that `tests` stayed as written, `release.json` and `security.json`, and that the page reaches the end of the run. A second change fails its tests stage three times, and the test checks the page goes back to prototyping with its reason, the change's branch as it was, and no release branch.
+11. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration. The first release asks its choices as going live starts: AWS and the Region, which the AI suggests and the person confirms, written to the application's `pom.xml`, and where the code is kept. Its tests use a bare repository for where the code is kept, as in [Testing this flow](#testing-this-flow). Setting up a real account is tried by hand in step 12.
 12. **Level 2 verification,** a real AI taken through this whole flow by hand.
 13. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:
     1. **Maven Central:** OfficeCloud, then the template, naming OfficeCloud's Vite plugin, then OfficeBuild, whose `PlatformTemplateTest` checks the template it names agrees with it. The template's release only packages its files, so needs no platform.
