@@ -38,6 +38,51 @@ export function canSpeak(): boolean {
   );
 }
 
+// Where the browser remembers whether answers are read aloud
+const READ_ALOUD = 'officeassistant.readAloud';
+
+function wasReadingAloud(): boolean {
+  try {
+    return canSpeak() && window.localStorage.getItem(READ_ALOUD) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+// Whether answers are read aloud, chosen in the settings menu, and who wants to know
+let readingAloud = wasReadingAloud();
+const readAloudWatchers = new Set<(on: boolean) => void>();
+
+export function isReadingAloud(): boolean {
+  return readingAloud;
+}
+
+export function setReadingAloud(on: boolean): void {
+  readingAloud = on;
+  if (!on) {
+    hush();
+  }
+  try {
+    window.localStorage.setItem(READ_ALOUD, on ? 'on' : 'off');
+  } catch {
+    // Not remembered, which only means it starts off next time
+  }
+  readAloudWatchers.forEach((watcher) => watcher(on));
+}
+
+// Whether answers are read aloud, kept up to date as it is changed
+export function useReadAloud(): boolean {
+  const [on, setOn] = useState(readingAloud);
+  useEffect(() => {
+    readAloudWatchers.add(setOn);
+    setOn(readingAloud);
+    return () => {
+      readAloudWatchers.delete(setOn);
+    };
+  }, []);
+  return on;
+}
+
 // A voice on the person's own computer for their language, so the words stay
 // there. Without one, the browser uses its usual voice.
 function voice(language: string): SpeechSynthesisVoice | null {
@@ -66,10 +111,24 @@ export interface Follow {
 const WORDS_A_MINUTE = 160;
 
 // What waits to be said until the person first presses or clicks on the page,
-// as browsers only let a page talk after that, and who wants to know
+// as browsers only let a page talk after that, and who wants to know, so the
+// page can offer a button to start. It is said at the first press anywhere.
 let held: { words: string; follow?: Follow }[] = [];
-const watchers = new Set<(holding: boolean) => void>();
+const holdWatchers = new Set<(holding: boolean) => void>();
 const RELEASING = ['pointerdown', 'keydown'] as const;
+
+// Whether something waits to be said until the person presses or clicks on the page
+export function useHoldingSpeech(): boolean {
+  const [holding, setHolding] = useState(held.length > 0);
+  useEffect(() => {
+    holdWatchers.add(setHolding);
+    setHolding(held.length > 0);
+    return () => {
+      holdWatchers.delete(setHolding);
+    };
+  }, []);
+  return holding;
+}
 
 // Whether the browser lets the page talk yet. A browser that can not say is
 // tried, and holds the words if it refuses.
@@ -82,7 +141,7 @@ function hold(words: string, follow?: Follow): void {
   held.push({ words, follow });
   if (held.length === 1) {
     RELEASING.forEach((name) => window.addEventListener(name, release, true));
-    watchers.forEach((watcher) => watcher(true));
+    holdWatchers.forEach((watcher) => watcher(true));
   }
 }
 
@@ -97,21 +156,8 @@ function forget(): void {
   if (held.length > 0) {
     held = [];
     RELEASING.forEach((name) => window.removeEventListener(name, release, true));
-    watchers.forEach((watcher) => watcher(false));
+    holdWatchers.forEach((watcher) => watcher(false));
   }
-}
-
-// Whether something waits to be said until the person presses or clicks on the page
-export function useHoldingSpeech(): boolean {
-  const [holding, setHolding] = useState(held.length > 0);
-  useEffect(() => {
-    watchers.add(setHolding);
-    setHolding(held.length > 0);
-    return () => {
-      watchers.delete(setHolding);
-    };
-  }, []);
-  return holding;
 }
 
 // Whether the browser is reading, or has words queued to read

@@ -240,6 +240,26 @@ h1 {
 .workspace {
   max-width: 52rem;
   margin: 0 auto;
+  /* What is new appears above the box, and the page stays where it was, so
+     reading aloud can follow it down. The browser would otherwise keep the
+     box in place, moving the page past what is new. */
+  overflow-anchor: none;
+}
+
+/* Shown until the person first presses on the page, so the reading can start */
+.start-reading {
+  display: block;
+  width: 100%;
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  font: inherit;
+  font-size: 1.25rem;
+  font-weight: 700;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--background);
+  cursor: pointer;
 }
 
 .workspace-prompt {
@@ -248,8 +268,45 @@ h1 {
   border-top: 1px solid var(--border);
 }
 
+/* The box and its big buttons, one bar across the foot */
+.prompt-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 0.75rem;
+}
+
+.bar-button {
+  flex: 0 0 6.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font: inherit;
+  font-weight: 600;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.bar-button.primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--background);
+}
+
+.bar-button svg {
+  width: 2rem;
+  height: 2rem;
+}
+
+.bar-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .prompt-input {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
   min-height: 6rem;
   font: inherit;
   padding: 0.75rem;
@@ -263,19 +320,6 @@ h1 {
 .prompt-input:disabled {
   color: var(--muted);
   opacity: 0.7;
-}
-
-.prompt-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.75rem;
-  margin-top: 0.75rem;
-}
-
-.send-row {
-  display: flex;
-  gap: 0.75rem;
 }
 
 .release {
@@ -292,17 +336,6 @@ h1 {
 .release button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
-}
-
-.prompt-actions button,
-.send-row button {
-  font: inherit;
-  padding: 0.6rem 1.1rem;
-  cursor: pointer;
-}
-
-.prompt-actions .speaking {
-  border-color: var(--problem);
 }
 
 .voice p {
@@ -325,16 +358,9 @@ h1 {
   }
 }
 
-.answers-head {
+.settings-menu .read-aloud {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
   margin-bottom: 1rem;
-}
-
-.answers-head h2 {
-  margin: 0;
 }
 
 .read-aloud {

@@ -249,13 +249,14 @@ The version lets the format change later while older history can still be read.
 
 The page stays very simple, as the person is rarely technical. The fewer buttons the better.
 
-Both sides are in one panel, so the conversation and what the person does next never look apart.
+It is one column, read down like a document, so the conversation and what the person does next never look apart.
 
-* **The left** shows the AI's answers, and what is happening. It is the focus.
-* **The right** holds what the person does next: the prompt box, the Speak button with the Send button beneath it, and below them the release button.
+* **First** come the AI's answers, and what is happening. They are the focus. Read aloud, the page follows the words down.
+* **Beneath** is one bar for what the person does next: the prompt box, with one big button to its right, and below it the release button.
 
-Send stays where it is, as most of the time the person wants to send.
-While the person is speaking, a Cancel button shows beside Send. It throws away what was said, sending nothing, so they can start again.
+The big button is Speak while the box is empty, and Send once something is typed, so the person never chooses between two buttons.
+Pressing Speak makes it Send, where the pointer already is. A Cancel button as big shows to its left while the person is speaking. It throws away what was said, sending nothing, so they can start again.
+When the AI asks with options, the box and the big button still take the person's own answer, typed or spoken.
 
 While prototyping, the release button is always shown below the prompt box, so the person knows it is there.
 It can be pressed only when the last change has built, the application is running, and the AI is not working. At other times it is greyed.
@@ -300,7 +301,7 @@ Done on 5 December 2026, step 6:
 * OfficeBootstrap gives OfficeAssistant who is running it, their login and full name, and the address of the questions, `site/questions.json`, published beside the configuration. Locally, the file in the repository.
 * Each project is a Git repository. The template is committed on `main`, then each change starts on its own branch, `change/<when it started>`, with its questions and their guidance in the marked section of `AGENTS.md`. `Change` gives the state from Git: new, gathering, prototyping or released. Commits are made under the person, with the AI in the email, `<login>-<ai>@officefloor`.
 * Once the AI writes a complete `requirements.json`, OfficeAssistant adds who gave the answers, commits it, renames a new project from its answer, and the page starts a new conversation for building, still showing what was said. After a release, the next prompt starts a change, with the lighter questions, carried into its new conversation.
-* The page is one panel: answers on the left, the prompt on the right with Send beneath Speak, Cancel while speaking, and the release button greyed while prototyping.
+* The page is one column: the answers, then one bar of the prompt box and a big button that is Speak while the box is empty and Send otherwise, with Cancel while speaking, and the release button greyed while prototyping.
 * OfficeBootstrap's end to end test proves the whole flow with the mock AI.
 
 ## Building it

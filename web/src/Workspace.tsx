@@ -16,19 +16,8 @@ import {
   type Change
 } from './api';
 import { answerFailure, applicationFailure, messageFailure, turnFailure } from './failures';
-import { canSpeak, hush, isSpeaking, say, useCanReadAloud, useHoldingSpeech, type Follow } from './speech';
+import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
-
-// Where the browser remembers whether answers are read aloud
-const READ_ALOUD = 'officeassistant.readAloud';
-
-function wasReadingAloud(): boolean {
-  try {
-    return canSpeak() && window.localStorage.getItem(READ_ALOUD) === 'on';
-  } catch {
-    return false;
-  }
-}
 
 // Longest the person can speak in one go, matching what the back end accepts
 const MAX_SPEAKING_SECONDS = 115;
@@ -58,6 +47,33 @@ function toolWorking(name: unknown): string {
   return (typeof name === 'string' && Object.hasOwn(TOOLS_WORKING, name))
     ? TOOLS_WORKING[name]
     : 'Working on your application…';
+}
+
+// The marks on the big buttons, drawn here, so nothing is added for them
+function MicrophoneMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8" />
+    </svg>
+  );
+}
+
+function SendMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+      <path d="M3 11.5 21 3l-8.5 18-2-7.5z" />
+      <path d="M10.5 13.5 21 3" />
+    </svg>
+  );
+}
+
+function CancelMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
 }
 
 function clock(seconds: number): string {
@@ -102,10 +118,6 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   // What the AI is doing while it runs one of OfficeBuild's tools, or null
   const [working, setWorking] = useState<string | null>(null);
   const [turn, setTurn] = useState(false);
-  const [readAloud, setReadAloud] = useState(wasReadingAloud);
-  const readingAloud = useRef(readAloud);
-  const canReadAloud = useCanReadAloud();
-  const holdingSpeech = useHoldingSpeech();
   const [problem, setProblem] = useState<string | null>(null);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'working'>('idle');
   const [spoken, setSpoken] = useState(0);
@@ -190,7 +202,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     const add = (kind: Entry['kind'], text: string) => {
       const key = String(nextKey.current++);
       setEntries((current) => [...current, { key, kind, text }]);
-      if (readingAloud.current) {
+      if (isReadingAloud()) {
         following.current = true;
         say(text, followReading(() => shownEntries.current.get(key)));
       }
@@ -234,7 +246,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           promptAside.current = current;
           return '';
         });
-        if (readingAloud.current) {
+        if (isReadingAloud()) {
           following.current = true;
           say(asked, followReading(() => questionBox.current));
         }
@@ -297,7 +309,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   // Shows what is new, down to the box to answer in. While it is read aloud,
   // the page follows the reading instead.
   useEffect(() => {
-    if (!(readingAloud.current && isSpeaking())) {
+    if (!(isReadingAloud() && isSpeaking())) {
       end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
   }, [entries, question, application?.state]);
@@ -326,18 +338,6 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     };
   }, []);
 
-  const changeReadAloud = (on: boolean) => {
-    readingAloud.current = on;
-    setReadAloud(on);
-    if (!on) {
-      hush();
-    }
-    try {
-      window.localStorage.setItem(READ_ALOUD, on ? 'on' : 'off');
-    } catch {
-      // Not remembered, which only means it starts off next time
-    }
-  };
 
   const speak = async () => {
     if (voice !== 'idle') {
@@ -412,13 +412,15 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   };
 
-  // Once the AI has answered, put the person back in the box for the next prompt
+  // Once the AI has answered, put the person back in the box for the next
+  // prompt. The page is left where it is, so reading aloud can follow the
+  // answer down to the box, rather than jumping past it.
   useEffect(() => {
     if (turn) {
       focusPrompt.current = true;
     } else if (focusPrompt.current) {
       focusPrompt.current = false;
-      input.current?.focus();
+      input.current?.focus({ preventScroll: true });
     }
   }, [turn]);
 
@@ -520,26 +522,24 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
 
   const speaking = voice === 'listening';
   const recordable = canRecord();
+  const holdingSpeech = useHoldingSpeech();
+  // Nothing can be sent: no conversation yet, the AI is working and asks
+  // nothing, or carried words are being sent
+  const blocked = !sessionId || (turn && !question) || carried !== null;
+  // The big button sends once there is something typed, or while listening,
+  // and always where the browser can not record
+  const sending = speaking || !recordable || prompt.trim() !== '';
 
   return (
     <section className="card workspace">
+      {/* A browser lets a page talk only once the person has pressed on it.
+          Pressing this is that press, so the reading starts, and it goes. */}
+      {holdingSpeech && (
+        <button type="button" className="start-reading">
+          Click to start
+        </button>
+      )}
       <div className="workspace-answers" aria-live="polite">
-        <div className="answers-head">
-          <h2>OfficeAssistant</h2>
-          <label
-            className={canReadAloud ? 'read-aloud' : 'read-aloud unsupported'}
-            title={canReadAloud ? undefined : 'Reading aloud is not supported in this browser.'}
-          >
-            <input
-              type="checkbox"
-              role="switch"
-              checked={readAloud && canReadAloud}
-              onChange={(event) => changeReadAloud(event.target.checked)}
-              disabled={!canReadAloud}
-            />
-            Read answers aloud
-          </label>
-        </div>
         <div className="answers">
           {entries.length === 0 && !question && !waiting && (
             <p className="detail">OfficeAssistant's answers will appear here.</p>
@@ -598,16 +598,15 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               OfficeAssistant is waiting for your answer. Choose one above, or type or say your own below.
             </p>
           )}
-          {/* The browser lets the page talk only once the person has pressed or clicked on it */}
-          {readAloud && holdingSpeech && (
-            <p className="detail">Click anywhere on the page to hear it read aloud.</p>
-          )}
         </div>
       </div>
 
       <div className="workspace-prompt">
-        <h2>What would you like to build?</h2>
-        <p className="detail">Tell OfficeAssistant what you need. It will build and try it for you.</p>
+        {/* One bar across the foot: the box, then one big button. It is Speak
+            while the box is empty, and Send once there is something to send.
+            While listening it is Send, right under the pointer that pressed
+            Speak, with Cancel beside it. */}
+        <div className="prompt-bar">
         <textarea
           ref={input}
           className="prompt-input"
@@ -623,37 +622,23 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
             question ? 'Type your own answer.' : 'For example, add a page where customers can book a time.'
           }
           aria-label="Your prompt"
-          disabled={!sessionId || (turn && !question) || voice !== 'idle' || carried !== null}
+          disabled={blocked || voice !== 'idle'}
         />
-        <div className="prompt-actions">
-          {recordable && (
-            <button
-              type="button"
-              className={speaking ? 'speaking' : undefined}
-              onClick={() => void speak()}
-              disabled={!sessionId || (turn && !question) || voice !== 'idle' || carried !== null}
-            >
-              Speak
+          {speaking && (
+            <button type="button" className="bar-button" onClick={cancelSpeaking}>
+              <CancelMark />
+              <span>Cancel</span>
             </button>
           )}
-          {/* Send stays beneath Speak, as most of the time the person wants to send */}
-          <div className="send-row">
-            <button
-              type="button"
-              className="primary"
-              onClick={() => void (speaking ? stopSpeaking() : send())}
-              disabled={
-                !speaking && (voice !== 'idle' || (turn && !question) || !sessionId || !prompt.trim() || carried !== null)
-              }
-            >
-              Send
-            </button>
-            {speaking && (
-              <button type="button" onClick={cancelSpeaking}>
-                Cancel
-              </button>
-            )}
-          </div>
+          <button
+            type="button"
+            className="bar-button primary"
+            onClick={() => void (speaking ? stopSpeaking() : sending ? send() : speak())}
+            disabled={!speaking && (blocked || voice !== 'idle' || (sending && !prompt.trim()))}
+          >
+            {sending ? <SendMark /> : <MicrophoneMark />}
+            <span>{sending ? 'Send' : 'Speak'}</span>
+          </button>
         </div>
         <div className="voice" aria-live="polite">
           {voice === 'starting' && <p className="detail">Getting your microphone ready…</p>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { activateProject, fetchAiStatus, fetchStatus, ProjectRefused, setAiModel, startProject, type Folder } from './api';
 import { projectFailure, projectName } from './projects';
+import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
 import { useProjects } from './Welcome';
 
 function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
@@ -165,6 +166,8 @@ function ProjectsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () 
 
 function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
+  const readAloud = useReadAloud();
+  const canReadAloud = useCanReadAloud();
 
   return (
     <div className="settings">
@@ -185,6 +188,19 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
       {open && (
         <div className="settings-menu" role="dialog" aria-label="Settings">
           <h2>Settings</h2>
+          <label
+            className={canReadAloud ? 'read-aloud' : 'read-aloud unsupported'}
+            title={canReadAloud ? undefined : 'Reading aloud is not supported in this browser.'}
+          >
+            <input
+              type="checkbox"
+              role="switch"
+              checked={readAloud && canReadAloud}
+              onChange={(event) => setReadingAloud(event.target.checked)}
+              disabled={!canReadAloud}
+            />
+            Read answers aloud
+          </label>
           <h3>OfficeAssistant is running</h3>
           {status.isPending && (
             <div className="checking">
@@ -210,7 +226,6 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
               <FolderCheck name="Your applications" folder={status.data.work} />
             </ul>
           )}
-          <p className="detail">Nothing needs changing here yet.</p>
         </div>
       )}
     </div>

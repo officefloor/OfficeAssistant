@@ -145,14 +145,16 @@ So every action and every wait follows these rules:
 This covers waits on the AI, and every long button step, such as Prepare release and Push live.
 OfficeBootstrap's setup page, which starts the containers before this interface opens, follows the same rules.
 
-When the AI is signed in, the page is one panel, so the conversation and what the person does next never look apart.
-The left is a rolling window of the AI's answers and what is happening. It is the focus.
-The right is where the person types or speaks a prompt, with Speak, then Send beneath it, and below them the release button while prototyping, greyed until it can be pressed.
+When the AI is signed in, the page is one column, read down like a document, so the conversation and what the person does next never look apart.
+The AI's answers and what is happening come first. They are the focus.
+Beneath them is one bar: the prompt box, with one big button to its right, as tall as the box. Below it is the release button while prototyping, greyed until it can be pressed.
+The big button is Speak, with a microphone, while the box is empty, and Send once something is typed. Emptying the box makes it Speak again. So one button moves between speaking and sending typed words.
+While answers are read aloud, the page follows the words being read down, and ends at the bar.
 
 The person speaks a prompt with two presses.
-Speak starts recording, and the page says it is listening and for how long.
+Speak starts recording, and the page says it is listening and for how long. The button becomes Send, right under the pointer that pressed Speak.
 Send ends the recording, and the page shows a progress bar while the words are turned into text.
-Cancel, beside Send while listening, throws away what was said, sending nothing.
+Cancel, as big as Send and to its left while listening, throws away what was said, sending nothing, and the button is Speak again.
 The text then appears in the prompt box and is sent to the AI straight away. The AI copes with a word or two heard wrongly.
 A recording stops and is sent by itself just before two minutes.
 
@@ -167,8 +169,9 @@ The sound is kept only until Whisper has finished, and neither the sound nor the
 The browser tells Whisper its language, such as English, and Whisper works out the language itself when it does not know that one.
 So voice works the same with every AI provider, and the AI interface has nothing for it.
 
-The answer area has a toggle, Read answers aloud.
+The settings menu, behind the menu button at the top right, has a toggle, Read answers aloud.
 Off, the answers are only shown. On, each answer and question is also read aloud, so the person can speak and be spoken to.
+A browser lets a page talk only once the person has pressed or clicked on it. Until then, a Click to start button shows at the top of the page. Pressing it starts the reading, and it goes.
 The person's own browser does the reading, with a voice on their computer for their language where it has one, so nothing is added to the image.
 Reading stops when the person presses Speak, sends another prompt or turns the toggle off.
 The browser remembers the choice.

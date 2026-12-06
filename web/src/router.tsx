@@ -7,7 +7,7 @@ const rootRoute = createRootRoute({
   component: () => (
     <div className="page">
       <header className="masthead">
-        <span className="masthead-title">OfficeAssistant</span>
+        <span className="masthead-title">Office Assistant</span>
         <TopBar />
       </header>
       <main>
