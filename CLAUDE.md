@@ -120,6 +120,6 @@ OfficeBootstrap drives the containers from its configuration. The local configur
 OfficeAssistant's sessions are wired to the AI interface, so the person can type a prompt and read the AI's answers.
 The person can also speak a prompt. Speak is above Send. Speak starts recording, and Cancel shows beside Send to throw away what was said. Send ends the recording, the browser sends the sound to `POST /api/voice`, Whisper turns it into text, and `GET /api/voice` gives the text, which appears in the prompt box and is sent to the AI straight away. A typed or spoken prompt stays in the box until the AI has answered, then the box clears for the next one.
 The answer area has a toggle, Read answers aloud. Off, the answers are only shown. On, the person's own browser also reads each answer and question aloud, with nothing added to the image. The browser remembers the choice. In a browser that cannot read aloud, or has no voice to read with, the toggle is greyed, and hovering over it says so.
-Next: the steps in Building it, in [docs/lifecycle.md](docs/lifecycle.md), starting with step 6, states from Git status. Then simplifying the answer area, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
+Next: the steps in Building it, in [docs/lifecycle.md](docs/lifecycle.md), starting with step 10, the release run. Then simplifying the answer area, `OfficeAI_Antigravity` and `OfficeAI_Copilot`.
 
 Commit directly to `main`, only when asked.
