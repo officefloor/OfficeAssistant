@@ -69,7 +69,7 @@ public class ApplicationWindowTest {
 	@Test
 	public void opensWhereItWas() {
 		ApplicationWindow window = new ApplicationWindow(this.folder.resolve("profile"));
-		List<String> first = window.command("https://localhost:8443", HASH, null, null);
+		List<String> first = window.command("https://localhost:8443", HASH, null, null, null);
 		assertTrue(first.contains("--window-size=1280,900"), "Its first size, the screen not known: " + first);
 		assertTrue(first.stream().noneMatch((part) -> part.startsWith("--window-position")), "Not placed: " + first);
 		assertTrue(first.stream().noneMatch((part) -> part.startsWith("--force-device-scale-factor")),
@@ -82,7 +82,7 @@ public class ApplicationWindowTest {
 		assertEquals("--app=https://localhost:8443", first.get(first.size() - 1));
 
 		List<String> again = window.command("https://localhost:8443", HASH,
-				new ApplicationWindow.Geometry(2704, 100, 614, 259), null);
+				new ApplicationWindow.Geometry(2704, 100, 614, 259), null, null);
 		assertTrue(again.contains("--window-position=2704,100"), "Where it was: " + again);
 		assertTrue(again.contains("--window-size=614,259"));
 	}
@@ -108,35 +108,101 @@ public class ApplicationWindowTest {
 	@Test
 	public void findsThePersonsMainScreen() {
 		assertEquals(new ApplicationWindow.Screen(new ApplicationWindow.Geometry(1920, 64, 3456, 2096), 2),
-				ApplicationWindow.screen(INFO));
+				ApplicationWindow.screen(INFO, null));
 		assertEquals(new ApplicationWindow.Screen(new ApplicationWindow.Geometry(0, 0, 1920, 1080), 2),
-				ApplicationWindow.screen(INFO.replace("primary=True", "primary=False")), "First when none primary");
-		assertEquals(1.25, ApplicationWindow.screen(INFO.replace("=192", "=120")).scale(), "A quarter more");
-		assertEquals(1, ApplicationWindow.screen(INFO.replace("=192", "=72")).scale(), "Never smaller");
-		assertEquals(1, ApplicationWindow.screen(INFO.replace("display.dpi.value=192\n", "")).scale(), "Not given");
-		assertNull(ApplicationWindow.screen("display.dpi.value=96\n"), "No client attached");
+				ApplicationWindow.screen(INFO.replace("primary=True", "primary=False"), null),
+				"First when none primary");
+		assertEquals(1.25, ApplicationWindow.screen(INFO.replace("=192", "=120"), null).scale(), "A quarter more");
+		assertEquals(1, ApplicationWindow.screen(INFO.replace("=192", "=72"), null).scale(), "Never smaller");
+		assertEquals(1, ApplicationWindow.screen(INFO.replace("display.dpi.value=192\n", ""), null).scale(),
+				"Not given");
+		assertNull(ApplicationWindow.screen("display.dpi.value=96\n", null), "No client attached");
 	}
 
 	@Test
 	public void opensFirstInTheMiddleOfTheScreenScaled() {
 		ApplicationWindow window = new ApplicationWindow(this.folder.resolve("profile"));
-		ApplicationWindow.Screen screen = ApplicationWindow.screen(INFO);
+		ApplicationWindow.Screen screen = ApplicationWindow.screen(INFO, null);
 		assertEquals(new ApplicationWindow.Geometry(2438, 221, 2419, 1782), ApplicationWindow.first(screen),
 				"Middle of the free area, large enough to use");
 
-		List<String> first = window.command("https://localhost:8443", HASH, null, screen);
+		List<String> first = window.command("https://localhost:8443", HASH, null, screen, null);
 		assertTrue(first.contains("--force-device-scale-factor=2"), "Scaled as the desktop: " + first);
 		assertTrue(first.contains("--window-position=1219,111"), "In scaled pixels: " + first);
 		assertTrue(first.contains("--window-size=1210,891"));
 
 		List<String> again = window.command("https://localhost:8443", HASH,
-				new ApplicationWindow.Geometry(2704, 100, 614, 260), screen);
+				new ApplicationWindow.Geometry(2704, 100, 614, 260), screen, null);
 		assertTrue(again.contains("--window-position=1352,50"), "Where it was, in scaled pixels: " + again);
 		assertTrue(again.contains("--window-size=307,130"));
 
 		List<String> quarter = window.command("https://localhost:8443", HASH, null,
-				new ApplicationWindow.Screen(new ApplicationWindow.Geometry(0, 0, 1920, 1080), 1.25));
+				new ApplicationWindow.Screen(new ApplicationWindow.Geometry(0, 0, 1920, 1080), 1.25), null);
 		assertTrue(quarter.contains("--force-device-scale-factor=1.25"), "Part scaled: " + quarter);
+	}
+
+	/**
+	 * What <code>xpra info</code> lists, in part, for a laptop's screen of 3456 by
+	 * 2160 at twice the size, below a 4K screen.
+	 */
+	private static final String STACKED = """
+			client.0.desktop_size=(3840, 4320)
+			client.0.monitors.0.geometry=(384, 2160, 3456, 2160)
+			client.0.monitors.0.primary=True
+			client.0.monitors.0.workarea=(384, 2224, 3456, 2096)
+			client.0.monitors.1.geometry=(0, 0, 3840, 2160)
+			client.0.monitors.1.primary=False
+			client.0.monitors.1.workarea=(0, 0, 3840, 2160)
+			display.dpi.value=192
+			""";
+
+	@Test
+	public void findsTheDisplaysSize() {
+		String root = """
+				xwininfo: Window id: 0x50d (the root window) "Xpra"
+
+				  Absolute upper-left X:  0
+				  Absolute upper-left Y:  0
+				  Width: 7680
+				  Height: 2880
+				  Depth: 24
+				""";
+		assertEquals(new ApplicationWindow.Geometry(0, 0, 7680, 2880), ApplicationWindow.display(root));
+		assertNull(ApplicationWindow.display("xwininfo: error: unable to open display"), "No display");
+	}
+
+	@Test
+	public void opensOnAScreenInsideTheDisplay() {
+		ApplicationWindow.Geometry small = new ApplicationWindow.Geometry(0, 0, 7680, 2880);
+		assertEquals(new ApplicationWindow.Screen(new ApplicationWindow.Geometry(0, 0, 3840, 2160), 2),
+				ApplicationWindow.screen(STACKED, small), "The main screen reaches past the display");
+		ApplicationWindow.Geometry large = new ApplicationWindow.Geometry(0, 0, 7680, 4320);
+		assertEquals(new ApplicationWindow.Screen(new ApplicationWindow.Geometry(384, 2224, 3456, 2096), 2),
+				ApplicationWindow.screen(STACKED, large), "The main screen, inside the display");
+		assertEquals(new ApplicationWindow.Screen(new ApplicationWindow.Geometry(384, 2224, 3456, 2096), 2),
+				ApplicationWindow.screen(STACKED.replace("(0, 0, 3840, 2160)", "(0, 0, 3840, 3000)"), small),
+				"The main screen, when none is inside");
+	}
+
+	@Test
+	public void opensInsideTheDisplay() {
+		ApplicationWindow.Geometry display = new ApplicationWindow.Geometry(0, 0, 7680, 2880);
+		ApplicationWindow.Geometry inside = new ApplicationWindow.Geometry(604, 100, 2420, 1786);
+		assertEquals(inside, ApplicationWindow.fit(inside, display), "Left where it is");
+		assertEquals(new ApplicationWindow.Geometry(604, 1094, 2420, 1786),
+				ApplicationWindow.fit(new ApplicationWindow.Geometry(604, 2370, 2420, 1786), display),
+				"Moved up the least");
+		assertEquals(new ApplicationWindow.Geometry(0, 0, 7680, 2880),
+				ApplicationWindow.fit(new ApplicationWindow.Geometry(-10, -20, 9000, 3000), display),
+				"No larger than the display");
+		assertEquals(inside, ApplicationWindow.fit(inside, null), "Display not known");
+
+		ApplicationWindow window = new ApplicationWindow(this.folder.resolve("profile"));
+		List<String> again = window.command("https://localhost:8443", HASH,
+				new ApplicationWindow.Geometry(604, 2370, 2420, 1786), ApplicationWindow.screen(STACKED, display),
+				display);
+		assertTrue(again.contains("--window-position=302,547"), "Inside the display, in scaled pixels: " + again);
+		assertTrue(again.contains("--window-size=1210,893"));
 	}
 
 }

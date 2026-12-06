@@ -69,6 +69,7 @@ RUN apt-get update \
       git \
       openjdk-17-jdk-headless \
       wmctrl \
+      x11-utils \
       xpra=7.0-r0-1 \
       xpra-x11=7.0-r0-1 \
       xvfb \

@@ -32,6 +32,11 @@ import java.util.regex.Pattern;
  * where it opened, such as its frame, is taken off the next time, so it does
  * not creep.
  * <p>
+ * It always opens inside the display, as clicks and menus work only there. The
+ * person's screens can reach past it, such as a laptop below a 4K screen, as
+ * the display holds a fixed amount of memory. Then the window opens on a
+ * screen inside the display, or is moved inside it.
+ * <p>
  * It is closed as a person closes it, through the display's window manager, so
  * the page sends what it holds, such as the last of what the person did in it,
  * before the application stops.
@@ -117,6 +122,11 @@ public class ApplicationWindow implements Application.Window {
 			.compile("^\\(\\s*(-?\\d+),\\s*(-?\\d+),\\s*(\\d+),\\s*(\\d+)\\s*\\)$");
 
 	/**
+	 * The display's width or height, as <code>xwininfo -root</code> lists it.
+	 */
+	private static final Pattern SIZE = Pattern.compile("^\\s*(Width|Height):\\s*(\\d+)\\s*$");
+
+	/**
 	 * A monitor's setting, as <code>xpra info</code> lists it.
 	 */
 	private static final Pattern MONITOR = Pattern.compile("^client\\.0\\.monitors\\.(\\d+)\\.(\\w+)$");
@@ -161,14 +171,70 @@ public class ApplicationWindow implements Application.Window {
 	}
 
 	/**
+	 * Finds the display's size in what <code>xwininfo -root</code> lists.
+	 *
+	 * @param root What is listed.
+	 * @return {@link Geometry}, or <code>null</code> if not listed.
+	 */
+	static Geometry display(String root) {
+		int width = 0, height = 0;
+		for (String line : root.split("\n")) {
+			Matcher size = SIZE.matcher(line);
+			if (size.matches()) {
+				if ("Width".equals(size.group(1))) {
+					width = Integer.parseInt(size.group(2));
+				} else {
+					height = Integer.parseInt(size.group(2));
+				}
+			}
+		}
+		return ((width > 0) && (height > 0)) ? new Geometry(0, 0, width, height) : null;
+	}
+
+	/**
+	 * Indicates if an area lies wholly inside another.
+	 *
+	 * @param area    Area.
+	 * @param display Area it is to lie inside.
+	 * @return <code>true</code> if inside.
+	 */
+	private static boolean inside(Geometry area, Geometry display) {
+		return (area.x() >= display.x()) && (area.y() >= display.y())
+				&& (area.x() + area.width() <= display.x() + display.width())
+				&& (area.y() + area.height() <= display.y() + display.height());
+	}
+
+	/**
+	 * Obtains a place for the window inside the display: no larger than it, and
+	 * moved the least to lie inside it.
+	 *
+	 * @param at      Where the window would open, in the display's pixels.
+	 * @param display Display's size, or <code>null</code> if not known.
+	 * @return {@link Geometry} inside the display.
+	 */
+	static Geometry fit(Geometry at, Geometry display) {
+		if (display == null) {
+			return at;
+		}
+		int width = Math.min(at.width(), display.width());
+		int height = Math.min(at.height(), display.height());
+		int x = Math.max(display.x(), Math.min(at.x(), display.x() + display.width() - width));
+		int y = Math.max(display.y(), Math.min(at.y(), display.y() + display.height() - height));
+		return new Geometry(x, y, width, height);
+	}
+
+	/**
 	 * Finds the person's main screen in what <code>xpra info</code> lists: the
 	 * area free for windows on the primary monitor, or the first if none is
 	 * primary, and the scale from the dots per inch xpra gives the display.
+	 * Monitors inside the display are chosen before those reaching past it, as
+	 * clicks and menus work only inside it.
 	 *
-	 * @param info What is listed.
+	 * @param info    What is listed.
+	 * @param display Display's size, or <code>null</code> if not known.
 	 * @return {@link Screen}, or <code>null</code> if no client is attached.
 	 */
-	static Screen screen(String info) {
+	static Screen screen(String info, Geometry display) {
 		Map<Integer, Geometry> workareas = new TreeMap<>();
 		Integer primary = null;
 		double dpi = 0;
@@ -212,6 +278,10 @@ public class ApplicationWindow implements Application.Window {
 		}
 		Geometry workarea = ((primary != null) && workareas.containsKey(primary)) ? workareas.get(primary)
 				: workareas.values().stream().findFirst().orElse(null);
+		if ((workarea != null) && (display != null) && !inside(workarea, display)) {
+			workarea = workareas.values().stream().filter((area) -> inside(area, display)).findFirst()
+					.orElse(workarea);
+		}
 		if (workarea == null) {
 			return null;
 		}
@@ -306,9 +376,10 @@ public class ApplicationWindow implements Application.Window {
 	 * @param at      Where to open it, in the display's pixels, or
 	 *                <code>null</code> for the first time.
 	 * @param screen  Person's main screen, or <code>null</code> if not known.
+	 * @param display Display's size, or <code>null</code> if not known.
 	 * @return Command.
 	 */
-	List<String> command(String address, String trusted, Geometry at, Screen screen) {
+	List<String> command(String address, String trusted, Geometry at, Screen screen, Geometry display) {
 		List<String> command = new ArrayList<>(List.of("chromium", "--no-sandbox", "--test-type",
 				"--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
 				"--password-store=basic", "--class=" + WINDOW_CLASS, "--user-data-dir=" + this.profile,
@@ -318,6 +389,9 @@ public class ApplicationWindow implements Application.Window {
 		}
 		if ((at == null) && (screen != null)) {
 			at = first(screen);
+		}
+		if (at != null) {
+			at = fit(at, display);
 		}
 		double scale = (screen != null) ? screen.scale() : 1;
 		if (scale != 1) {
@@ -349,13 +423,14 @@ public class ApplicationWindow implements Application.Window {
 		Geometry at = (this.was == null) ? null
 				: new Geometry(this.was.x() + this.offsetX, this.was.y() + this.offsetY, this.was.width(),
 						this.was.height());
+		Geometry display = display();
 		try {
 			// A browser stopped without closing leaves its lock in the profile
 			Files.createDirectories(this.profile);
 			for (String lock : List.of("SingletonLock", "SingletonCookie", "SingletonSocket")) {
 				Files.deleteIfExists(this.profile.resolve(lock));
 			}
-			ProcessBuilder builder = new ProcessBuilder(this.command(address, trusted, at, screen()))
+			ProcessBuilder builder = new ProcessBuilder(this.command(address, trusted, at, screen(display), display))
 					.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
 			builder.environment().put("DISPLAY", DISPLAY);
 			this.browser = builder.start();
@@ -365,7 +440,8 @@ public class ApplicationWindow implements Application.Window {
 		}
 		this.asked = at;
 		long number = ++this.opened;
-		if (at != null) {
+		// Moved inside the display, so where it opens says nothing of its frame
+		if ((at != null) && at.equals(fit(at, display))) {
 			Thread learn = new Thread(() -> this.learn(number), "Placing the application's window");
 			learn.setDaemon(true);
 			learn.start();
@@ -433,16 +509,38 @@ public class ApplicationWindow implements Application.Window {
 	}
 
 	/**
+	 * Obtains the display's size.
+	 *
+	 * @return {@link Geometry}, or <code>null</code> if not known.
+	 */
+	private static Geometry display() {
+		try {
+			ProcessBuilder builder = new ProcessBuilder("xwininfo", "-root").redirectErrorStream(true);
+			builder.environment().put("DISPLAY", DISPLAY);
+			Process process = builder.start();
+			String root = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			process.waitFor(5, TimeUnit.SECONDS);
+			return display(root);
+		} catch (IOException ex) {
+			return null;
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return null;
+		}
+	}
+
+	/**
 	 * Obtains the person's main screen, from the display's xpra server.
 	 *
+	 * @param display Display's size, or <code>null</code> if not known.
 	 * @return {@link Screen}, or <code>null</code> if not known.
 	 */
-	private static Screen screen() {
+	private static Screen screen(Geometry display) {
 		try {
 			Process process = new ProcessBuilder("xpra", "info", DISPLAY).redirectErrorStream(true).start();
 			String info = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 			process.waitFor(5, TimeUnit.SECONDS);
-			return screen(info);
+			return screen(info, display);
 		} catch (IOException ex) {
 			return null;
 		} catch (InterruptedException ex) {
