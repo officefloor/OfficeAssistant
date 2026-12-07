@@ -305,7 +305,7 @@ export interface Release {
   stage: 'tests' | 'clean_code' | 'security' | 'ready' | null;
   // Try of the stage, from 1, while running
   attempt: number;
-  outcome: 'none' | 'running' | 'ready' | 'went_back';
+  outcome: 'none' | 'running' | 'ready' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
   status: string | null;
   // What OfficeAssistant last said while releasing
   message: string | null;
@@ -326,7 +326,17 @@ export class ReleaseRefused extends Error {
   }
 }
 
-// Starts releasing the change. One already releasing is taken as started.
+// Cancels releasing the change, going back to prototyping. One not releasing
+// is taken as cancelled.
+export async function cancelRelease(): Promise<void> {
+  const response = await fetch('/api/release', { method: 'DELETE' });
+  if (!response.ok && response.status !== 409) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+}
+
+// Starts releasing the change, or carries on a paused release. One already
+// releasing is taken as started.
 export async function startRelease(): Promise<void> {
   const response = await fetch('/api/release', { method: 'POST' });
   if (response.ok) {

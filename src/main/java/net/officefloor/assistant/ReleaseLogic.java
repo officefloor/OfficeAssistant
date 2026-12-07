@@ -21,7 +21,7 @@ public class ReleaseLogic {
 
 	/**
 	 * Answers <code>POST /api/release</code>: starts releasing the change being
-	 * prototyped. Answers <code>202</code> once started, else a status and its
+	 * prototyped, or carries on a paused release. Answers <code>202</code> once started, else a status and its
 	 * fixed reason.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
@@ -37,6 +37,35 @@ public class ReleaseLogic {
 		Release.Status status = Release.get().start(folder, project);
 		switch (status) {
 		case STARTED:
+			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+			break;
+		case FAILED:
+			reason(connection, 503, status);
+			break;
+		default:
+			reason(connection, 409, status);
+			break;
+		}
+	}
+
+	/**
+	 * Answers <code>DELETE /api/release</code>: cancels releasing the change,
+	 * going back to prototyping. Answers <code>202</code> once cancelling, else a
+	 * status and its fixed reason.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void cancelRelease(ServerHttpConnection connection) throws IOException {
+		String project = Projects.get().getActive();
+		Path folder = Projects.get().activeFolder();
+		if ((project == null) || (folder == null)) {
+			reason(connection, 409, Release.Status.NOT_RELEASING);
+			return;
+		}
+		Release.Status status = Release.get().cancel(folder, project);
+		switch (status) {
+		case CANCELLING:
 			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
 			break;
 		case FAILED:

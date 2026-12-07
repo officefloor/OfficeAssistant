@@ -7,6 +7,7 @@ import {
   fetchAiEvents,
   fetchApplication,
   fetchRelease,
+  cancelRelease,
   fetchVoiceText,
   openAiConversation,
   sendAiMessage,
@@ -23,6 +24,8 @@ import {
   applicationFailure,
   messageFailure,
   releaseFailure,
+  releasePaused,
+  RELEASE_CANCELLED,
   releaseRefused,
   turnFailure
 } from './failures';
@@ -203,14 +206,17 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const [pressingRelease, setPressingRelease] = useState(false);
   // The run seen running, so its end is shown once, and not again on reloading
   const releaseSeen = useRef(0);
-  const releaseRunning = release?.outcome === 'running';
-  const releasing = stage === 'releasing' || releaseRunning || pressingRelease;
+  // Under way: running, paused for the person, or going back as cancelled
+  const releaseUnderWay = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'cancelling';
+  const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
+  // Cancelling asks first, as the release then starts again from the beginning
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
 
   useEffect(() => {
     if (!release) {
       return;
     }
-    if (release.outcome === 'running') {
+    if (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'cancelling') {
       releaseSeen.current = release.run;
       return;
     }
@@ -219,7 +225,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
     // Ended, so the change moves on, or back to prototyping
     releaseSeen.current = -1;
+    setConfirmingCancel(false);
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    if (release.outcome === 'cancelled') {
+      setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: RELEASE_CANCELLED }]);
+    }
     if (release.outcome === 'went_back') {
       const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
       if (release.message) {
@@ -248,6 +258,18 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
       if (mounted.current) {
         setPressingRelease(false);
       }
+    }
+  };
+
+  const pressCancel = async () => {
+    hush();
+    setProblem(null);
+    setConfirmingCancel(false);
+    try {
+      await cancelRelease();
+      await queryClient.invalidateQueries({ queryKey: ['release'] });
+    } catch {
+      setProblem('The release could not be cancelled. Try again.');
     }
   };
 
@@ -692,14 +714,31 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               <div className="progress-fill" />
             </div>
           )}
-          {releasing && release?.outcome !== 'ready' && (
+          {releasing && release?.outcome === 'paused' && (
+            <div className="release-state">
+              <p className="detail">{releasePaused(release.status)}</p>
+            </div>
+          )}
+          {releasing && release?.outcome === 'cancelling' && (
+            <div className="release-state">
+              <p className="detail">Cancelling the release, and putting your change back as it was…</p>
+              <div className="progress-track" role="progressbar" aria-label="Cancelling the release">
+                <div className="progress-fill" />
+              </div>
+            </div>
+          )}
+          {releasing && release?.outcome !== 'ready' && release?.outcome !== 'paused' && release?.outcome !== 'cancelling' && (
             <div className="release-state">
               <p className="detail">
                 Getting your change ready to go live.
                 {releaseStage && ` Step ${releaseStage.step} of 3: ${releaseStage.doing}`}
               </p>
-              {release && release.attempt > 1 && (
-                <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>
+              {release?.status === 'busy' ? (
+                <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
+              ) : (
+                release && release.attempt > 1 && (
+                  <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>
+                )
               )}
               <div className="progress-track" role="progressbar" aria-label="Getting your change ready to go live">
                 <div className="progress-fill" />
@@ -791,6 +830,42 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
         </div>
         {problem && <p className="problem">{problem}</p>}
+        {(release?.outcome === 'running' || release?.outcome === 'paused') && (
+          <div className="release">
+            {confirmingCancel ? (
+              <>
+                <p className="detail">
+                  Cancel the release? Everything done so far is lost. Releasing again starts from the beginning,
+                  using your AI again for every step.
+                </p>
+                <button type="button" onClick={() => void pressCancel()}>
+                  Yes, cancel the release
+                </button>{' '}
+                <button type="button" onClick={() => setConfirmingCancel(false)}>
+                  No, keep releasing
+                </button>
+              </>
+            ) : (
+              <>
+                {release.outcome === 'paused' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void pressRelease()}
+                      disabled={pressingRelease}
+                      title="Carry on releasing your change from where it paused."
+                    >
+                      Carry on
+                    </button>{' '}
+                  </>
+                )}
+                <button type="button" onClick={() => setConfirmingCancel(true)} title="Stop releasing your change.">
+                  Cancel
+                </button>
+              </>
+            )}
+          </div>
+        )}
         {stage === 'prototyping' && !releasing && (
           <div className="release">
             {/* Pressed once the change has built, the application is running,

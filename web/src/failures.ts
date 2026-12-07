@@ -82,18 +82,28 @@ const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, 
 
 // The words for a release that went back to prototyping
 export function releaseFailure(stage: unknown, status: unknown): string {
-  if (status === 'signed_out') {
-    return 'Your AI needs you to sign in again. Press Sign in at the top, then press Release again. '
-      + 'Your change is back as it was.';
-  }
-  if (status === 'billing') {
-    return "Your AI's account could not pay for this. Check your account with the AI's provider, "
-      + 'then press Release again. Your change is back as it was.';
-  }
   const key = `${String(stage)}/${String(status)}`;
   const why = Object.hasOwn(RELEASE, key) ? RELEASE[key] : 'Your change could not be made ready to go live.';
   return `${why} ${RELEASE_BACK}`;
 }
+
+// What to do about a paused release, by the AI's fixed reason. All done so far is kept.
+const PAUSED: Record<string, string> = {
+  signed_out: 'Your AI needs you to sign in again. Sign in, then press Carry on.',
+  billing: "Your AI's account could not pay for this. Check your account with the AI's provider, then press Carry on.",
+  busy: 'Your AI is busy. Press Carry on again in a moment, when it may be less busy.'
+};
+
+// The words for a paused release
+export function releasePaused(status: unknown): string {
+  const what = typeof status === 'string' && Object.hasOwn(PAUSED, status)
+    ? PAUSED[status]
+    : 'Press Carry on to go on.';
+  return `Your release is paused, with everything done so far kept. ${what}`;
+}
+
+// The words for a release the person cancelled
+export const RELEASE_CANCELLED = 'The release was cancelled. ' + RELEASE_BACK;
 
 // The words for a release that could not be started
 export function releaseRefused(reason: unknown): string {

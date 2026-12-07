@@ -81,6 +81,15 @@ public class Git {
 	}
 
 	/**
+	 * Obtains the folder of the project.
+	 *
+	 * @return Folder of the project.
+	 */
+	public Path folder() {
+		return this.folder;
+	}
+
+	/**
 	 * Determines whether the project is a Git repository.
 	 *
 	 * @return <code>true</code> if it is.

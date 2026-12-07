@@ -11,10 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
@@ -62,6 +64,11 @@ public class ReleaseTest {
 	private final AtomicInteger after = new AtomicInteger();
 
 	/**
+	 * Times the AI's turn was ended, as the person cancelled.
+	 */
+	private final AtomicInteger aiCancelled = new AtomicInteger();
+
+	/**
 	 * Runs captured, so a test chooses when they run.
 	 */
 	private final List<Runnable> captured = new ArrayList<>();
@@ -107,14 +114,33 @@ public class ReleaseTest {
 		// What the person did while trying it, not yet committed
 		Files.writeString(changeFolder.resolve("0002.usage.jsonl"), "{\"usage\":\"page\"}\n");
 
-		this.release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", (project, instruction) -> {
-			assertEquals(PROJECT, project);
-			this.instructions.add(instruction);
-			return this.ai.apply(instruction);
-		}, () -> {
+		this.release = this.release();
+	}
+
+	/**
+	 * Obtains a {@link Release}, as OfficeAssistant makes one each time it starts.
+	 */
+	private Release release() {
+		Release.Ai standIn = new Release.Ai() {
+
+			@Override
+			public Release.Turn turn(String project, String instruction) {
+				assertEquals(PROJECT, project);
+				ReleaseTest.this.instructions.add(instruction);
+				return ReleaseTest.this.ai.apply(instruction);
+			}
+
+			@Override
+			public void cancel() {
+				ReleaseTest.this.aiCancelled.incrementAndGet();
+			}
+		};
+		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", standIn, () -> {
 			this.checked.incrementAndGet();
 			return this.checks;
 		}, this.after::incrementAndGet, this.captured::add);
+		release.busyWait(Duration.ofMillis(10));
+		return release;
 	}
 
 	@Test
@@ -276,18 +302,110 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void stopsAtOnceWhenSignedOut() throws Exception {
-		this.ai = (instruction) -> new Release.Turn("signed_out", null);
+	public void pausesWhenSignedOutAndCarriesOn() throws Exception {
+		AtomicBoolean signedIn = new AtomicBoolean(true);
+		this.ai = (instruction) -> {
+			if (instruction.contains("the clean code stage") && !instruction.contains(Release.CARRY_ON)) {
+				// Part way through when signed out
+				this.write("pom.xml", "<project><!-- part way --></project>\n");
+				signedIn.set(false);
+				return new Release.Turn("signed_out", null);
+			} else if (instruction.contains("the clean code stage")) {
+				assertEquals("<project><!-- part way --></project>\n", this.read("pom.xml"), "Its work is kept");
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(1, this.instructions.size(), "Trying again can not help");
-		assertEquals(new Release.View(1, "tests", 0, "went_back", "signed_out", null),
+
+		// Paused, keeping the tests stage and the work under way
+		assertEquals(2, this.instructions.size());
+		assertEquals(new Release.View(1, "clean_code", 1, "paused", "signed_out", "Done."),
 				this.release.view(this.project, PROJECT));
-		this.assertAsItWas();
+		assertTrue(this.release.isRunning(), "Paused, so no other project");
+		assertTrue(this.captured.isEmpty(), "Nothing runs while paused");
+		assertEquals(0, this.after.get(), "The application is not started while paused");
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
+		assertEquals(new Release.Paused(Release.Stage.CLEAN_CODE, 1, null, "signed_out"),
+				Release.paused(this.project));
+		assertTrue(this.git("ls-files", ".release").isEmpty(), "The pause is never committed");
+
+		// Carries on with the same try, from what is there
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		this.runCaptured();
+		assertEquals(4, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null, true), this.instructions.get(2));
+		assertTrue(this.instructions.get(2).endsWith(Release.CARRY_ON), this.instructions.get(2));
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertNull(Release.paused(this.project));
+		assertEquals(List.of("security", "clean_code"), this.trailers("main..HEAD"));
+		assertEquals(1, this.after.get());
 	}
 
 	@Test
-	public void anErrorCountsAsATry() throws Exception {
+	public void pausesWritingTheTestsAndOutlivesARestart() throws Exception {
+		this.ai = (instruction) -> {
+			this.write("tests/orders.spec.ts", "part of the orders\n");
+			return new Release.Turn("billing", null);
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(new Release.View(1, "tests", 1, "paused", "billing", null),
+				this.release.view(this.project, PROJECT));
+
+		// OfficeAssistant restarts, still paused, and still releasing from Git
+		this.release = this.release();
+		assertEquals(new Release.View(0, "tests", 1, "paused", "billing", null),
+				this.release.view(this.project, PROJECT));
+		assertTrue(this.captured.isEmpty(), "Waits for the person to carry on");
+		assertTrue(this.release.isRunning());
+		assertEquals(new Release.Reached(ID, Release.Stage.TESTS), Release.reached(new Git(this.project)));
+		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				Clock.systemUTC());
+		assertEquals(new Change.View("releasing", ID), change.view(this.project));
+
+		// Carries on, with the tests written so far, never kept as what was tried
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				assertEquals("part of the orders\n", this.read("tests/orders.spec.ts"), "Its work is kept");
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		this.runCaptured();
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of("Write the tests of the change " + ID,
+				"Keep what was tried of the change " + ID + " before its release", "Prompt 0002"),
+				this.git("log", "-3", "--format=%s", "change/" + ID));
+	}
+
+	@Test
+	public void aPausedTryIsNotCounted() throws Exception {
+		AtomicInteger turns = new AtomicInteger();
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			this.checks = turns.get() > 0;
+			return (turns.incrementAndGet() == 2) ? new Release.Turn("signed_out", null) : new Release.Turn(null, "Done.");
+		};
+		this.checks = false;
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(new Release.View(1, "tests", 2, "paused", "signed_out", "Done."),
+				this.release.view(this.project, PROJECT));
+
+		// The second try again, still naming why the first failed
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.instruction(Release.Stage.TESTS, ID, Release.CHECK_FAILED, true), this.instructions.get(2));
+		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void waitsForABusyProviderThenTriesAgain() throws Exception {
 		AtomicInteger turns = new AtomicInteger();
 		this.ai = (instruction) -> {
 			if (turns.incrementAndGet() == 1) {
@@ -299,9 +417,103 @@ public class ReleaseTest {
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(4, this.instructions.size());
-		assertTrue(this.instructions.get(1).contains("The last try failed: busy"), this.instructions.get(1));
+		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null, true), this.instructions.get(1),
+				"Not a failed try, so carries on");
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void pausesWhenStillBusy() throws Exception {
+		this.ai = (instruction) -> new Release.Turn("busy", null);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2, this.instructions.size(), "Tried once more after waiting");
+		assertEquals(new Release.View(1, "tests", 1, "paused", "busy", null), this.release.view(this.project, PROJECT));
+	}
+
+	@Test
+	public void anErrorCountsAsATry() throws Exception {
+		AtomicInteger turns = new AtomicInteger();
+		this.ai = (instruction) -> {
+			if (turns.incrementAndGet() == 1) {
+				return new Release.Turn("too_many_steps", null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(4, this.instructions.size());
+		assertTrue(this.instructions.get(1).contains("The last try failed: too_many_steps"), this.instructions.get(1));
 		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
 		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
+	}
+
+	@Test
+	public void cancelsWhileRunning() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the clean code stage")) {
+				// The person cancels while the AI works
+				assertEquals(Release.Status.CANCELLING, this.release.cancel(this.project, PROJECT));
+				assertEquals("cancelling", this.release.view(this.project, PROJECT).outcome());
+				assertEquals(1, this.aiCancelled.get(), "The AI's turn is ended");
+				return new Release.Turn("failed", null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2, this.instructions.size(), "Not tried again");
+		assertEquals(new Release.View(1, "clean_code", 0, "cancelled", null, "Done."),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void cancelsWhilePaused() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the security stage")) {
+				return new Release.Turn("billing", null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("paused", this.release.view(this.project, PROJECT).outcome());
+
+		// Cancelled after a restart, so known only from Git and the pause
+		this.release = this.release();
+		assertEquals(Release.Status.CANCELLING, this.release.cancel(this.project, PROJECT));
+		assertEquals("cancelling", this.release.view(this.project, PROJECT).outcome());
+		this.runCaptured();
+		assertEquals(0, this.aiCancelled.get(), "No turn under way");
+		assertEquals(new Release.View(1, "security", 0, "cancelled", null, null),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+		assertEquals(Release.Status.NOT_RELEASING, this.release.cancel(this.project, PROJECT));
+	}
+
+	@Test
+	public void cancelsOnlyWhileReleasing() throws Exception {
+		assertEquals(Release.Status.NOT_RELEASING, this.release.cancel(this.project, PROJECT));
+		assertTrue(this.captured.isEmpty());
+	}
+
+	@Test
+	public void validPause() throws Exception {
+		this.write(".release/paused.json",
+				"{ \"version\": 1, \"stage\": \"security\", \"attempt\": 3, \"failed\": \"not_fixed\", \"reason\": \"busy\" }");
+		assertEquals(new Release.Paused(Release.Stage.SECURITY, 3, "not_fixed", "busy"), Release.paused(this.project));
+		this.write(".release/paused.json", "{ \"version\": 1, \"stage\": \"ready\", \"attempt\": 1, \"reason\": \"busy\" }");
+		assertNull(Release.paused(this.project));
+		this.write(".release/paused.json", "{ \"version\": 1, \"stage\": \"tests\", \"attempt\": 4, \"reason\": \"busy\" }");
+		assertNull(Release.paused(this.project));
+		this.write(".release/paused.json", "{ \"version\": 1, \"stage\": \"tests\", \"attempt\": 1, \"reason\": \"failed\" }");
+		assertNull(Release.paused(this.project));
+		this.write(".release/paused.json", "not JSON");
+		assertNull(Release.paused(this.project));
 	}
 
 	@Test

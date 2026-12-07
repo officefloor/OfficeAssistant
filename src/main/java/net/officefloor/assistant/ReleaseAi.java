@@ -62,6 +62,11 @@ public class ReleaseAi implements Release.Ai {
 	private final String aiUrl;
 
 	/**
+	 * Identifier of the session of the turn under way, or <code>null</code>.
+	 */
+	private volatile String current = null;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param aiUrl Address of the AI container.
@@ -83,6 +88,7 @@ public class ReleaseAi implements Release.Ai {
 		} catch (Exception ex) {
 			return new Release.Turn(FAILED, null);
 		}
+		this.current = id;
 		try {
 			HttpResponse<byte[]> sent = AiClient.send(this.aiUrl, "POST", "/api/sessions/" + id + "/messages",
 					json(Map.of("text", instruction)), "application/json", TIMEOUT);
@@ -95,6 +101,22 @@ public class ReleaseAi implements Release.Ai {
 		} catch (Exception ex) {
 			return new Release.Turn(FAILED, null);
 		} finally {
+			this.current = null;
+			try {
+				AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+			} catch (Exception ex) {
+				// Ended once the AI container next ends sessions
+			}
+		}
+	}
+
+	/**
+	 * Ends the turn under way by ending its session, so its events end.
+	 */
+	@Override
+	public void cancel() {
+		String id = this.current;
+		if (id != null) {
 			try {
 				AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
 			} catch (Exception ex) {

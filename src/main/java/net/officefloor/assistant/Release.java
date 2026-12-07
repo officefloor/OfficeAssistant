@@ -4,9 +4,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -32,6 +35,11 @@ import tools.jackson.databind.json.JsonMapper;
  * the stage reached is read from Git, and a restart carries on from it. A stage
  * still failing after three tries goes back: the release branch and the tests
  * stage's commit are removed, so the prototype is as it was.
+ * <p>
+ * A turn failing for what is not the change's, the AI signed out, its account
+ * not paying, or its provider busy, pauses the run, keeping its work, so the
+ * person corrects it and carries on without paying for the stages again. The
+ * person may also cancel, going back.
  * <p>
  * The run is OfficeAssistant's, in an AI session of its own, so a page closing
  * or reloading never ends it.
@@ -98,7 +106,23 @@ public class Release {
 		/**
 		 * A stage still failed, so the change went back to prototyping.
 		 */
-		WENT_BACK
+		WENT_BACK,
+
+		/**
+		 * Paused, as a turn failed for what is not the change's, with the work so
+		 * far kept until the person carries on or cancels.
+		 */
+		PAUSED,
+
+		/**
+		 * The person cancelled, and the change is going back to prototyping.
+		 */
+		CANCELLING,
+
+		/**
+		 * The person cancelled, so the change went back to prototyping.
+		 */
+		CANCELLED
 	}
 
 	/**
@@ -122,6 +146,16 @@ public class Release {
 		ALREADY_RELEASING,
 
 		/**
+		 * The run is cancelling.
+		 */
+		CANCELLING,
+
+		/**
+		 * The change is not being released, so there is nothing to cancel.
+		 */
+		NOT_RELEASING,
+
+		/**
 		 * Git could not read the project.
 		 */
 		FAILED
@@ -134,6 +168,19 @@ public class Release {
 	 * @param stage {@link Stage} to carry on from.
 	 */
 	public record Reached(String id, Stage stage) {
+	}
+
+	/**
+	 * Where a paused run carries on, kept in {@link #PAUSE_FILE}, so a pause
+	 * outlives OfficeAssistant.
+	 *
+	 * @param stage   {@link Stage} paused.
+	 * @param attempt Try of the stage paused, which is tried again, as it is not
+	 *                counted.
+	 * @param failed  Status the try before it failed with, or <code>null</code>.
+	 * @param reason  The AI's fixed reason the run paused.
+	 */
+	public record Paused(Stage stage, int attempt, String failed, String reason) {
 	}
 
 	/**
@@ -175,6 +222,12 @@ public class Release {
 		 * @return {@link Turn}.
 		 */
 		Turn turn(String project, String instruction);
+
+		/**
+		 * Ends the turn under way, if any, as the person cancelled.
+		 */
+		default void cancel() {
+		}
 	}
 
 	/**
@@ -232,6 +285,16 @@ public class Release {
 	public static final String DIFF_FILE = "prototype.diff";
 
 	/**
+	 * File of where a paused run carries on, in {@link #WORK_FOLDER}.
+	 */
+	public static final String PAUSE_FILE = "paused.json";
+
+	/**
+	 * Format of {@link #PAUSE_FILE}.
+	 */
+	public static final int PAUSE_VERSION = 1;
+
+	/**
 	 * Folder of the black box tests.
 	 */
 	static final String TESTS = "tests";
@@ -283,9 +346,20 @@ public class Release {
 	public static final String FAILED = "failed";
 
 	/**
-	 * The AI's reasons that stop the run at once, as trying again can not help.
+	 * The AI's reason when its provider is too busy.
 	 */
-	static final Set<String> STOPPING = Set.of("signed_out", "billing");
+	static final String BUSY = "busy";
+
+	/**
+	 * The AI's reasons that pause the run, as they are not the change's, and
+	 * trying again at once can not help.
+	 */
+	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY);
+
+	/**
+	 * Longest a run waits for a busy provider, before trying once more.
+	 */
+	static final Duration BUSY_WAIT = Duration.ofMinutes(1);
 
 	/**
 	 * Largest file of the AI's read.
@@ -351,10 +425,40 @@ public class Release {
 			return new Reached(id, stage);
 		}
 		id = Change.changeId(branch);
-		if ((id != null) && git.trailers(TRAILER, "-1", "HEAD").contains(Stage.TESTS.id())) {
+		if (id == null) {
+			return null;
+		} else if (git.trailers(TRAILER, "-1", "HEAD").contains(Stage.TESTS.id())) {
 			return new Reached(id, Stage.CLEAN_CODE);
 		}
-		return null;
+		// Paused writing the tests, which Git shows nothing of
+		Paused paused = paused(git.folder());
+		return ((paused != null) && (paused.stage() == Stage.TESTS)) ? new Reached(id, Stage.TESTS) : null;
+	}
+
+	/**
+	 * Reads where a paused run carries on.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link Paused}, or <code>null</code> when not paused.
+	 */
+	public static Paused paused(Path folder) {
+		JsonNode pause = read(folder.resolve(WORK_FOLDER).resolve(PAUSE_FILE));
+		if ((pause == null) || (pause.path("version").asInt(-1) != PAUSE_VERSION)) {
+			return null;
+		}
+		Stage stage = null;
+		for (Stage candidate : Stage.values()) {
+			if ((candidate != Stage.READY) && candidate.id().equals(pause.path("stage").asString(""))) {
+				stage = candidate;
+			}
+		}
+		int attempt = pause.path("attempt").asInt(0);
+		String reason = pause.path("reason").asString("");
+		if ((stage == null) || (attempt < 1) || (attempt > TRIES) || !PAUSING.contains(reason)) {
+			return null;
+		}
+		String failed = pause.path("failed").isString() ? pause.path("failed").stringValue() : null;
+		return new Paused(stage, attempt, failed, reason);
 	}
 
 	/**
@@ -367,6 +471,21 @@ public class Release {
 	 * @return Instruction.
 	 */
 	static String instruction(Stage stage, String id, String failed) {
+		return instruction(stage, id, failed, false);
+	}
+
+	/**
+	 * Obtains the fixed instruction for a stage.
+	 *
+	 * @param stage   {@link Stage}.
+	 * @param id      Identifier of the change.
+	 * @param failed  Status the last try failed with, or <code>null</code> for
+	 *                the first try.
+	 * @param carryOn Whether the try stopped part way, as the run paused, so the
+	 *                AI carries on from what is there.
+	 * @return Instruction.
+	 */
+	static String instruction(Stage stage, String id, String failed, boolean carryOn) {
 		String folder = Change.CHANGES + "/" + id;
 		String instruction;
 		switch (stage) {
@@ -389,8 +508,16 @@ public class Release {
 		default:
 			throw new IllegalArgumentException("No instruction for " + stage);
 		}
-		return (failed == null) ? instruction : instruction + " The last try failed: " + failed + ", " + why(failed) + ".";
+		if (failed != null) {
+			instruction += " The last try failed: " + failed + ", " + why(failed) + ".";
+		}
+		return carryOn ? instruction + " " + CARRY_ON : instruction;
 	}
+
+	/**
+	 * Told the AI when carrying on a try that stopped part way.
+	 */
+	static final String CARRY_ON = "This try stopped part way, so carry on from what is already there.";
 
 	/**
 	 * Says what a status means, for the AI.
@@ -485,6 +612,16 @@ public class Release {
 	private String message = null;
 
 	/**
+	 * Whether the person cancelled the run under way.
+	 */
+	private boolean cancelled = false;
+
+	/**
+	 * Longest to wait for a busy provider.
+	 */
+	private Duration busyWait = BUSY_WAIT;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param person   {@link Person} releasing.
@@ -505,12 +642,21 @@ public class Release {
 	}
 
 	/**
-	 * Indicates whether a run is under way.
+	 * Specifies how long to wait for a busy provider, for testing.
 	 *
-	 * @return <code>true</code> while running.
+	 * @param wait Longest to wait.
+	 */
+	synchronized void busyWait(Duration wait) {
+		this.busyWait = wait;
+	}
+
+	/**
+	 * Indicates whether a run is under way, running or paused.
+	 *
+	 * @return <code>true</code> while running or paused.
 	 */
 	public synchronized boolean isRunning() {
-		return this.running;
+		return this.running || (this.outcome == Outcome.PAUSED);
 	}
 
 	/**
@@ -532,7 +678,11 @@ public class Release {
 					return Status.NOT_PROTOTYPING;
 				}
 				Reached reached = reached(git);
-				if (reached != null) {
+				Paused paused = (reached == null) ? null : paused(folder);
+				if ((paused != null) && (paused.stage() == reached.stage())) {
+					// Carries on from where it paused
+					run = this.begin(folder, project, reached.id(), paused);
+				} else if (reached != null) {
 					if (reached.stage() == Stage.READY) {
 						return Status.ALREADY_RELEASING;
 					}
@@ -582,8 +732,22 @@ public class Release {
 					return new View(same ? this.run : 0, Stage.READY.id(), 0, Outcome.READY.name().toLowerCase(Locale.ROOT),
 							null, same ? this.message : null);
 				} else if (reached != null) {
+					Paused paused = paused(folder);
+					if ((paused != null) && (paused.stage() == reached.stage())) {
+						// Waits for the person to carry on, even after a restart
+						if (!project.equals(this.project) || (this.outcome != Outcome.PAUSED)) {
+							this.project = project;
+							this.message = null;
+						}
+						this.outcome = Outcome.PAUSED;
+						this.stage = paused.stage();
+						this.attempt = paused.attempt();
+						this.status = paused.reason();
+						return this.current();
+					}
 					run = this.begin(folder, project, reached.id(), reached.stage());
-				} else if (!project.equals(this.project) || (this.outcome != Outcome.WENT_BACK)) {
+				} else if (!project.equals(this.project)
+						|| ((this.outcome != Outcome.WENT_BACK) && (this.outcome != Outcome.CANCELLED))) {
 					return new View(0, null, 0, Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null);
 				}
 			} else if (!project.equals(this.project)) {
@@ -609,15 +773,173 @@ public class Release {
 	 * Begins a run, returning what runs it.
 	 */
 	private Runnable begin(Path folder, String project, String id, Stage from) {
+		return this.begin(folder, project, id, new Paused(from, 1, null, null), false);
+	}
+
+	/**
+	 * Begins a run carrying on from where it paused, returning what runs it.
+	 */
+	private Runnable begin(Path folder, String project, String id, Paused paused) {
+		return this.begin(folder, project, id, paused, true);
+	}
+
+	/**
+	 * Begins a run, returning what runs it.
+	 */
+	private Runnable begin(Path folder, String project, String id, Paused from, boolean carryOn) {
 		this.running = true;
-		long number = ++this.run;
+		this.cancelled = false;
+		++this.run;
+		if (!project.equals(this.project) || !carryOn) {
+			this.message = null;
+		}
 		this.project = project;
-		this.stage = from;
-		this.attempt = 1;
+		this.stage = from.stage();
+		this.attempt = from.attempt();
 		this.outcome = Outcome.RUNNING;
-		this.status = null;
-		this.message = null;
-		return () -> this.release(folder, project, id, from, number);
+		this.status = from.failed();
+		return () -> this.release(folder, project, id, from, carryOn);
+	}
+
+	/**
+	 * <p>
+	 * Cancels the release of a project, going back to prototyping.
+	 * <p>
+	 * A run under way has its AI's turn ended. A paused run goes back at once.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param project Project.
+	 * @return {@link Status#CANCELLING} once cancelling, else why not.
+	 */
+	public Status cancel(Path folder, String project) {
+		Runnable run;
+		synchronized (this) {
+			if (this.running) {
+				if (!project.equals(this.project)) {
+					return Status.NOT_RELEASING;
+				} else if (!this.cancelled) {
+					this.cancelled = true;
+					this.outcome = Outcome.CANCELLING;
+					this.notifyAll();
+				}
+			} else {
+				Reached reached;
+				try {
+					Git git = new Git(folder);
+					reached = git.isRepository() ? reached(git) : null;
+				} catch (Git.GitException ex) {
+					return Status.FAILED;
+				}
+				if ((reached == null) || (reached.stage() == Stage.READY)) {
+					return Status.NOT_RELEASING;
+				}
+				this.running = true;
+				this.cancelled = true;
+				++this.run;
+				this.project = project;
+				this.stage = reached.stage();
+				this.attempt = 0;
+				this.outcome = Outcome.CANCELLING;
+				this.status = null;
+				String id = reached.id();
+				Stage stage = reached.stage();
+				run = () -> {
+					Git git = new Git(folder);
+					try {
+						this.goBack(git, folder, id);
+						this.finish(Outcome.CANCELLED, stage, null);
+					} catch (Git.GitException | IOException | RuntimeException ex) {
+						System.err.println("The release could not go back: " + ex.getMessage());
+						this.finish(Outcome.WENT_BACK, stage, FAILED);
+					} finally {
+						this.started();
+					}
+				};
+				this.executor.execute(run);
+				return Status.CANCELLING;
+			}
+		}
+		this.ai.cancel();
+		return Status.CANCELLING;
+	}
+
+	/**
+	 * Indicates whether the person cancelled the run under way.
+	 */
+	private synchronized boolean isCancelled() {
+		return this.cancelled;
+	}
+
+	/**
+	 * Waits for a busy provider, unless the person cancels.
+	 */
+	private synchronized void waitWhileBusy() throws InterruptedException {
+		long until = System.nanoTime() + this.busyWait.toNanos();
+		long left;
+		while (!this.cancelled && ((left = until - System.nanoTime()) > 0)) {
+			this.wait(Math.max(1, left / 1_000_000));
+		}
+	}
+
+	/**
+	 * Has the AI do a turn. A busy provider is waited for, and asked once more.
+	 */
+	private Turn turn(String project, Stage stage, String id, String failed, int attempt, boolean carryOn)
+			throws InterruptedException {
+		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn));
+		this.said(turn.said());
+		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
+			// The progress shows it waits for the busy provider
+			this.progress(stage, attempt, BUSY);
+			this.waitWhileBusy();
+			if (this.isCancelled()) {
+				return turn;
+			}
+			this.progress(stage, attempt, failed);
+			turn = this.ai.turn(project, instruction(stage, id, failed, true));
+			this.said(turn.said());
+		}
+		return turn;
+	}
+
+	/**
+	 * Pauses the run, keeping where it carries on in {@link #PAUSE_FILE}.
+	 *
+	 * @return <code>false</code> if the person cancelled, so it did not pause.
+	 */
+	private boolean pause(Path folder, Paused paused) throws IOException {
+		Path work = folder.resolve(WORK_FOLDER);
+		Files.createDirectories(work);
+		Map<String, Object> pause = new LinkedHashMap<>();
+		pause.put("version", PAUSE_VERSION);
+		pause.put("stage", paused.stage().id());
+		pause.put("attempt", paused.attempt());
+		pause.put("failed", paused.failed());
+		pause.put("reason", paused.reason());
+		Files.writeString(work.resolve(PAUSE_FILE), mapper.writeValueAsString(pause), StandardCharsets.UTF_8);
+		synchronized (this) {
+			if (this.cancelled) {
+				Files.deleteIfExists(work.resolve(PAUSE_FILE));
+				return false;
+			}
+			this.running = false;
+			this.outcome = Outcome.PAUSED;
+			this.stage = paused.stage();
+			this.attempt = paused.attempt();
+			this.status = paused.reason();
+			return true;
+		}
+	}
+
+	/**
+	 * Starts the application for the person again.
+	 */
+	private void started() {
+		try {
+			this.after.run();
+		} catch (RuntimeException ex) {
+			System.err.println("The application could not be started after the release");
+		}
 	}
 
 	/**
@@ -650,33 +972,47 @@ public class Release {
 	}
 
 	/**
-	 * Runs the release, from a stage.
+	 * Runs the release, from a stage, or carrying on from where it paused.
 	 */
-	private void release(Path folder, String project, String id, Stage from, long number) {
+	private void release(Path folder, String project, String id, Paused from, boolean carryOn) {
 		Git git = new Git(folder);
-		Stage stage = from;
+		Stage stage = from.stage();
+		boolean paused = false;
 		try {
 			git.ignore(WORK_FOLDER + "/");
-			if ((from == Stage.TESTS) && !git.isClean()) {
+			Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(PAUSE_FILE));
+			if ((stage == Stage.TESTS) && !carryOn && !git.isClean()) {
 				// Kept, so going back leaves what was tried as it was
 				git.commitAll("Keep what was tried of the change " + id + " before its release",
 						this.author(Person.OFFICEASSISTANT));
 			}
 			for (; stage != Stage.READY; stage = Stage.values()[stage.ordinal() + 1]) {
-				String status = null;
+				boolean first = (stage == from.stage());
+				String status = first ? from.failed() : null;
 				boolean passed = false;
-				for (int attempt = 1; attempt <= TRIES; attempt++) {
+				for (int attempt = first ? from.attempt() : 1; attempt <= TRIES; attempt++) {
+					boolean carrying = carryOn && first && (attempt == from.attempt());
+					if (this.isCancelled()) {
+						break;
+					}
 					this.progress(stage, attempt, status);
 					if (stage == Stage.CLEAN_CODE) {
-						this.prepareCleanCode(git, folder, id, attempt == 1);
+						this.prepareCleanCode(git, folder, id, (attempt == 1) && !carrying);
 					}
-					Turn turn = this.ai.turn(project, instruction(stage, id, status));
-					this.said(turn.said());
+					Turn turn = this.turn(project, stage, id, status, attempt, carrying);
+					if (this.isCancelled()) {
+						break;
+					}
 					if (turn.reason() != null) {
-						status = turn.reason();
-						if (STOPPING.contains(status)) {
+						if (PAUSING.contains(turn.reason())) {
+							// Not the change's, so kept for the person to carry on
+							if (this.pause(folder, new Paused(stage, attempt, status, turn.reason()))) {
+								paused = true;
+								return;
+							}
 							break;
 						}
+						status = turn.reason();
 						continue;
 					}
 					status = this.judge(stage, git, folder, id);
@@ -687,6 +1023,11 @@ public class Release {
 						break;
 					}
 				}
+				if (this.isCancelled()) {
+					this.goBack(git, folder, id);
+					this.finish(Outcome.CANCELLED, stage, null);
+					return;
+				}
 				if (!passed) {
 					this.goBack(git, folder, id);
 					this.finish(Outcome.WENT_BACK, stage, status);
@@ -694,7 +1035,7 @@ public class Release {
 				}
 			}
 			this.finish(Outcome.READY, Stage.READY, null);
-		} catch (Git.GitException | IOException | RuntimeException ex) {
+		} catch (Git.GitException | IOException | RuntimeException | InterruptedException ex) {
 			System.err.println("The release could not be run: " + ex.getMessage());
 			try {
 				this.goBack(git, folder, id);
@@ -703,10 +1044,8 @@ public class Release {
 			}
 			this.finish(Outcome.WENT_BACK, stage, FAILED);
 		} finally {
-			try {
-				this.after.run();
-			} catch (RuntimeException ex) {
-				System.err.println("The application could not be started after the release");
+			if (!paused) {
+				this.started();
 			}
 		}
 	}

@@ -274,6 +274,11 @@ public class OfficeAssistantTest {
 		entity = refused.getEntity(null);
 		assertEquals(409, refused.getStatus().getStatusCode(), "Should refuse: " + entity);
 		assertEquals("not_prototyping", mapper.readTree(entity).get("reason").asString());
+		MockHttpResponse notCancelled = this.server
+				.send(MockHttpServer.mockRequest("/api/release").method(HttpMethod.DELETE));
+		entity = notCancelled.getEntity(null);
+		assertEquals(409, notCancelled.getStatus().getStatusCode(), "Should refuse: " + entity);
+		assertEquals("not_releasing", mapper.readTree(entity).get("reason").asString());
 
 		// No other project while releasing, as OfficeBuild's MCP server stays in it
 		release.running = true;
