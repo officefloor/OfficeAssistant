@@ -150,7 +150,8 @@ export function Welcome() {
   // each change, so the AI reads its questions, and for building once they are
   // worked through
   if (ai.isSuccess && ai.data.available && ai.data.ready && active) {
-    const building = change?.stage === 'prototyping';
+    // Releasing keeps the conversation, as it goes back to prototyping if a stage fails
+    const building = change?.stage === 'prototyping' || change?.stage === 'releasing';
     // The same project, or the one before it was renamed, as its name is gone
     const before = shown.current.project;
     const continues = before === active || (before !== null && !projects.data!.projects.includes(before));

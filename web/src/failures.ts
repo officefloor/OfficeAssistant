@@ -64,3 +64,41 @@ export function applicationFailure(reason: unknown): string {
     ? APPLICATION[reason]
     : 'Your application could not be started, so it can not be tried yet. Ask OfficeAssistant to fix it.';
 }
+
+// Why a stage of the release did not pass, by the stage and its fixed status
+const RELEASE: Record<string, string> = {
+  'tests/no_tests': 'No tests could be written for your change.',
+  'tests/check_failed': 'The tests written for your change did not pass.',
+  'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
+  'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
+  'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
+  'security/no_report': 'The security check did not say what it found.',
+  'security/not_fixed': 'The security check found a problem that could not be fixed.',
+  'security/tests_changed': 'Fixing what the security check found changed the tests.',
+  'security/check_failed': 'Your change did not pass its tests once made safe.'
+};
+
+const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, then press Release again.';
+
+// The words for a release that went back to prototyping
+export function releaseFailure(stage: unknown, status: unknown): string {
+  if (status === 'signed_out') {
+    return 'Your AI needs you to sign in again. Press Sign in at the top, then press Release again. '
+      + 'Your change is back as it was.';
+  }
+  if (status === 'billing') {
+    return "Your AI's account could not pay for this. Check your account with the AI's provider, "
+      + 'then press Release again. Your change is back as it was.';
+  }
+  const key = `${String(stage)}/${String(status)}`;
+  const why = Object.hasOwn(RELEASE, key) ? RELEASE[key] : 'Your change could not be made ready to go live.';
+  return `${why} ${RELEASE_BACK}`;
+}
+
+// The words for a release that could not be started
+export function releaseRefused(reason: unknown): string {
+  if (reason === 'not_prototyping') {
+    return 'There is no change to release yet.';
+  }
+  return 'Your change could not be released. Try again.';
+}

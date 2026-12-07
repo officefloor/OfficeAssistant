@@ -61,6 +61,12 @@ public class Change {
 		PROTOTYPING,
 
 		/**
+		 * The change is being released, by the {@link Release} run, or is ready
+		 * to go live.
+		 */
+		RELEASING,
+
+		/**
 		 * The last change is released, with nothing under way.
 		 */
 		RELEASED
@@ -159,6 +165,11 @@ public class Change {
 	 * Start of the branch of each change.
 	 */
 	public static final String BRANCH = "change/";
+
+	/**
+	 * Start of the branch releasing each change, holding only the clean change.
+	 */
+	public static final String RELEASE_BRANCH = "release/";
 
 	/**
 	 * File of a change's questions.
@@ -289,6 +300,10 @@ public class Change {
 		}
 		try {
 			String branch = git.branch();
+			Release.Reached reached = Release.reached(git);
+			if (reached != null) {
+				return new View(Stage.RELEASING.name().toLowerCase(Locale.ROOT), reached.id());
+			}
 			String id = changeId(branch);
 			Stage stage;
 			if (id == null) {
@@ -326,7 +341,12 @@ public class Change {
 						.max(String::compareTo).orElse(null);
 			}
 			String released = (last == null) ? null : last + "/" + lastPrompt(folder, last);
-			String id = changeId(git.branch());
+			String branch = git.branch();
+			String id = changeId(branch);
+			if (id == null) {
+				// Released cleanly, the change is still the one tried
+				id = releaseId(branch);
+			}
 			if ((id != null) && git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
 				String prompt = lastPrompt(folder, id);
 				if (!FIRST_PROMPT.equals(prompt)) {
@@ -371,7 +391,10 @@ public class Change {
 				return null;
 			}
 			String id = changeId(git.branch());
-			if ((id == null) || !git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
+			if ((id == null) || !git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)
+					|| (Release.reached(git) != null)) {
+				// Not prototyping, as the questions are being answered, or the
+				// change is being released
 				return null;
 			}
 			String number = String.format(Locale.ROOT, "%04d",
@@ -586,6 +609,20 @@ public class Change {
 	}
 
 	/**
+	 * Obtains the identifier of the change a release branch releases.
+	 *
+	 * @param branch Branch, or <code>null</code>.
+	 * @return Identifier, or <code>null</code> if not a release branch.
+	 */
+	static String releaseId(String branch) {
+		if ((branch == null) || !branch.startsWith(RELEASE_BRANCH)) {
+			return null;
+		}
+		String id = branch.substring(RELEASE_BRANCH.length());
+		return ID.matcher(id).matches() ? id : null;
+	}
+
+	/**
 	 * Determines whether a change was released: its folder is on
 	 * {@link Git#MAIN}.
 	 */
@@ -652,6 +689,15 @@ public class Change {
 	static String buildingSection(String id) {
 		return "## This change\n\nThis change is `" + id + "`. Its requirements are in `" + CHANGES + "/" + id + "/"
 				+ REQUIREMENTS_FILE + "`. Build what they ask for, and ask the person when something is unclear.\n";
+	}
+
+	/**
+	 * The section guiding the AI while the change is released.
+	 */
+	static String releasingSection(String id) {
+		return "## This change\n\nThis change is `" + id + "`, being released. Its requirements are in `" + CHANGES
+				+ "/" + id + "/" + REQUIREMENTS_FILE
+				+ "`. OfficeAssistant asks for each stage of the release in turn, as At the release says.\n";
 	}
 
 	/**

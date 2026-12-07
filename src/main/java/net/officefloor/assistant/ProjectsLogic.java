@@ -31,6 +31,11 @@ public class ProjectsLogic {
 	private static final JsonMapper mapper = JsonMapper.builder().build();
 
 	/**
+	 * Reason a project can not be started or chosen while a change is released.
+	 */
+	static final String RELEASING = "releasing";
+
+	/**
 	 * Answers <code>GET /api/projects</code>. The first time, this seeds the
 	 * first project.
 	 *
@@ -50,6 +55,10 @@ public class ProjectsLogic {
 	 */
 	public void startProject(ServerHttpConnection connection) throws IOException {
 		String name = name(connection);
+		if (Release.get().isRunning()) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", RELEASING));
+			return;
+		}
 		Seeding.Status status = Projects.get().start(name);
 		if (status == Seeding.Status.SEEDED) {
 			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
@@ -66,6 +75,11 @@ public class ProjectsLogic {
 	 */
 	public void activateProject(ServerHttpConnection connection) throws IOException {
 		String name = name(connection);
+		if (Release.get().isRunning()) {
+			// OfficeBuild's MCP server stays in the project being released
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", RELEASING));
+			return;
+		}
 		if (Projects.get().activate(name)) {
 			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 		} else {

@@ -439,7 +439,8 @@ h1 {
 
 .answers > .detail,
 .answers > .progress-track,
-.answers > .application-state {
+.answers > .application-state,
+.answers > .release-state {
   align-self: stretch;
 }
 

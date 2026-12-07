@@ -218,7 +218,7 @@ export interface Projects {
 }
 
 export interface Change {
-  stage: 'new' | 'gathering' | 'prototyping' | 'released';
+  stage: 'new' | 'gathering' | 'prototyping' | 'releasing' | 'released';
   id: string | null;
 }
 
@@ -294,5 +294,51 @@ export async function retryProjects(): Promise<void> {
   const response = await fetch('/api/projects/retry', { method: 'POST' });
   if (!response.ok) {
     throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+}
+
+// The release run of the change being prototyped. Only the stage, the outcome
+// and the fixed status say what happened.
+export interface Release {
+  // Number of the run, so each is seen once
+  run: number;
+  stage: 'tests' | 'clean_code' | 'security' | 'ready' | null;
+  // Try of the stage, from 1, while running
+  attempt: number;
+  outcome: 'none' | 'running' | 'ready' | 'went_back';
+  status: string | null;
+  // What OfficeAssistant last said while releasing
+  message: string | null;
+}
+
+export async function fetchRelease(): Promise<Release> {
+  const response = await fetch('/api/release');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+// The release could not be started. Only the reason says why.
+export class ReleaseRefused extends Error {
+  constructor(readonly reason: string) {
+    super(`The release was refused: ${reason}`);
+  }
+}
+
+// Starts releasing the change. One already releasing is taken as started.
+export async function startRelease(): Promise<void> {
+  const response = await fetch('/api/release', { method: 'POST' });
+  if (response.ok) {
+    return;
+  }
+  let reason = 'failed';
+  try {
+    reason = (await response.json()).reason ?? 'failed';
+  } catch {
+    // No reason given
+  }
+  if (reason !== 'already_releasing') {
+    throw new ReleaseRefused(reason);
   }
 }

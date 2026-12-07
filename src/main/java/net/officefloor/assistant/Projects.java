@@ -449,6 +449,16 @@ public class Projects {
 	}
 
 	/**
+	 * Obtains the folder of the project worked on.
+	 *
+	 * @return Folder, or <code>null</code> while there is none ready.
+	 */
+	public synchronized Path activeFolder() {
+		String active = this.getActive();
+		return (active == null) ? null : this.work.resolve(active);
+	}
+
+	/**
 	 * Tries seeding the first project again, after it failed.
 	 */
 	public synchronized void retry() {

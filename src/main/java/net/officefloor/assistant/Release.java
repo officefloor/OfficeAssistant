@@ -1,0 +1,883 @@
+package net.officefloor.assistant;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * <p>
+ * The release run: tests, clean code, then security, each asked of the AI with
+ * a fixed instruction, then judged by OfficeAssistant itself, from Git, from
+ * files it knows and from OfficeBuild's <code>check</code>, never from the
+ * AI's words.
+ * <p>
+ * Only the release reaches {@link Git#MAIN}. The tests are written on the
+ * change's branch, against the prototype the person is happy with. The change
+ * is then made again cleanly on its release branch, started from where the
+ * change left {@link Git#MAIN}, and checked for security there. So the
+ * prototype's churn stays on the change's branch, which is never merged.
+ * <p>
+ * Each stage that passes is committed by itself, with a trailer naming it, so
+ * the stage reached is read from Git, and a restart carries on from it. A stage
+ * still failing after three tries goes back: the release branch and the tests
+ * stage's commit are removed, so the prototype is as it was.
+ * <p>
+ * The run is OfficeAssistant's, in an AI session of its own, so a page closing
+ * or reloading never ends it.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class Release {
+
+	/**
+	 * Stage of the release.
+	 */
+	public enum Stage {
+
+		/**
+		 * Writing the tests, on the change's branch.
+		 */
+		TESTS,
+
+		/**
+		 * Making the change again cleanly, on the release branch.
+		 */
+		CLEAN_CODE,
+
+		/**
+		 * Checking the security, on the release branch.
+		 */
+		SECURITY,
+
+		/**
+		 * Every stage passed, so the release branch is ready to go live.
+		 */
+		READY;
+
+		/**
+		 * Obtains the name, as in the trailer and to the page.
+		 *
+		 * @return Name, such as <code>clean_code</code>.
+		 */
+		public String id() {
+			return this.name().toLowerCase(Locale.ROOT);
+		}
+	}
+
+	/**
+	 * Outcome of the run.
+	 */
+	public enum Outcome {
+
+		/**
+		 * No run is known.
+		 */
+		NONE,
+
+		/**
+		 * Running.
+		 */
+		RUNNING,
+
+		/**
+		 * Every stage passed.
+		 */
+		READY,
+
+		/**
+		 * A stage still failed, so the change went back to prototyping.
+		 */
+		WENT_BACK
+	}
+
+	/**
+	 * Why a run could not be started, or that it was.
+	 */
+	public enum Status {
+
+		/**
+		 * The run started.
+		 */
+		STARTED,
+
+		/**
+		 * The change is not being prototyped, so there is nothing to release.
+		 */
+		NOT_PROTOTYPING,
+
+		/**
+		 * The change is already being released.
+		 */
+		ALREADY_RELEASING,
+
+		/**
+		 * Git could not read the project.
+		 */
+		FAILED
+	}
+
+	/**
+	 * The stage reached, as read from Git.
+	 *
+	 * @param id    Identifier of the change.
+	 * @param stage {@link Stage} to carry on from.
+	 */
+	public record Reached(String id, Stage stage) {
+	}
+
+	/**
+	 * Outcome of a turn of the AI.
+	 *
+	 * @param reason The AI's fixed reason the turn failed, or <code>null</code>
+	 *               once done.
+	 * @param said   What the AI last said, or <code>null</code>.
+	 */
+	public record Turn(String reason, String said) {
+	}
+
+	/**
+	 * What the page is told of the run.
+	 *
+	 * @param run     Number of the run, so the page sees each once.
+	 * @param stage   {@link Stage} in lower case, or <code>null</code> when no
+	 *                run is known.
+	 * @param attempt Try of the stage, from 1, or 0 when not running.
+	 * @param outcome {@link Outcome} in lower case.
+	 * @param status  Fixed status of the stage's last try, or of the stage that
+	 *                went back, or <code>null</code>.
+	 * @param message What the AI last said, or <code>null</code>.
+	 */
+	public record View(long run, String stage, int attempt, String outcome, String status, String message) {
+	}
+
+	/**
+	 * Has the AI do a stage.
+	 */
+	@FunctionalInterface
+	public interface Ai {
+
+		/**
+		 * Asks the AI, in a session of its own, returning once its turn ends.
+		 *
+		 * @param project     Project worked on.
+		 * @param instruction Fixed instruction.
+		 * @return {@link Turn}.
+		 */
+		Turn turn(String project, String instruction);
+	}
+
+	/**
+	 * OfficeBuild's <code>check</code>.
+	 */
+	@FunctionalInterface
+	public interface Checker {
+
+		/**
+		 * Builds the application and runs every test.
+		 *
+		 * @return <code>true</code> when it answers <code>checked</code>.
+		 */
+		boolean check();
+	}
+
+	/**
+	 * Tries for each stage.
+	 */
+	public static final int TRIES = 3;
+
+	/**
+	 * Trailer naming the stage a commit passed.
+	 */
+	public static final String TRAILER = "Release-Stage";
+
+	/**
+	 * File of the AI's summary of the change, in the change's folder.
+	 */
+	public static final String RELEASE_FILE = "release.json";
+
+	/**
+	 * File of what the security check found, in the change's folder.
+	 */
+	public static final String SECURITY_FILE = "security.json";
+
+	/**
+	 * Format of {@link #RELEASE_FILE}.
+	 */
+	public static final int RELEASE_VERSION = 1;
+
+	/**
+	 * Format of {@link #SECURITY_FILE}.
+	 */
+	public static final int SECURITY_VERSION = 1;
+
+	/**
+	 * Folder of what OfficeAssistant writes for the release, which Git ignores.
+	 */
+	public static final String WORK_FOLDER = ".release";
+
+	/**
+	 * File of the prototype's whole change, in {@link #WORK_FOLDER}.
+	 */
+	public static final String DIFF_FILE = "prototype.diff";
+
+	/**
+	 * Folder of the black box tests.
+	 */
+	static final String TESTS = "tests";
+
+	/**
+	 * Folder of the seed data.
+	 */
+	static final String SEED = "seed";
+
+	/**
+	 * Status of a stage that passed.
+	 */
+	public static final String PASSED = "passed";
+
+	/**
+	 * Status of the tests stage when no file in <code>tests</code> was added or
+	 * changed.
+	 */
+	public static final String NO_TESTS = "no_tests";
+
+	/**
+	 * Status of a stage when OfficeBuild's <code>check</code> did not pass.
+	 */
+	public static final String CHECK_FAILED = "check_failed";
+
+	/**
+	 * Status of a stage that changed or removed a test.
+	 */
+	public static final String TESTS_CHANGED = "tests_changed";
+
+	/**
+	 * Status of the clean code stage without a valid {@link #RELEASE_FILE}.
+	 */
+	public static final String NO_SUMMARY = "no_summary";
+
+	/**
+	 * Status of the security stage without a valid {@link #SECURITY_FILE}.
+	 */
+	public static final String NO_REPORT = "no_report";
+
+	/**
+	 * Status of the security stage with a finding not fixed.
+	 */
+	public static final String NOT_FIXED = "not_fixed";
+
+	/**
+	 * Status when the run itself failed, such as Git failing.
+	 */
+	public static final String FAILED = "failed";
+
+	/**
+	 * The AI's reasons that stop the run at once, as trying again can not help.
+	 */
+	static final Set<String> STOPPING = Set.of("signed_out", "billing");
+
+	/**
+	 * Largest file of the AI's read.
+	 */
+	private static final long MAX_FILE = 256 * 1024;
+
+	/**
+	 * JSON mapper.
+	 */
+	private static final JsonMapper mapper = JsonMapper.builder().build();
+
+	/**
+	 * Singleton used by the web server.
+	 */
+	private static Release singleton = null;
+
+	/**
+	 * Obtains the release run.
+	 *
+	 * @return {@link Release}.
+	 */
+	public static synchronized Release get() {
+		if (singleton == null) {
+			singleton = new Release(Person.of(), () -> {
+				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
+				return status.available ? status.provider : null;
+			}, new ReleaseAi(AiClient.getAiUrl()), Application::check, () -> {
+				// Started again for the person, as the run built it, or went back
+				Application.get().start(Projects.get().trying(), Projects.get().version());
+			}, (run) -> {
+				Thread thread = new Thread(run, "Releasing");
+				thread.setDaemon(true);
+				thread.start();
+			});
+		}
+		return singleton;
+	}
+
+	/**
+	 * Specifies the {@link Release} the web server uses, for testing.
+	 *
+	 * @param release {@link Release}.
+	 */
+	static synchronized void use(Release release) {
+		singleton = release;
+	}
+
+	/**
+	 * Reads the stage reached from Git: a release branch, or the change's branch
+	 * ending in the tests stage's commit.
+	 *
+	 * @param git {@link Git} of the project.
+	 * @return {@link Reached}, or <code>null</code> when not releasing.
+	 * @throws Git.GitException If Git fails.
+	 */
+	public static Reached reached(Git git) throws Git.GitException {
+		String branch = git.branch();
+		String id = Change.releaseId(branch);
+		if (id != null) {
+			List<String> passed = git.trailers(TRAILER, Git.MAIN + "..HEAD");
+			Stage stage = passed.contains(Stage.SECURITY.id()) ? Stage.READY
+					: passed.contains(Stage.CLEAN_CODE.id()) ? Stage.SECURITY : Stage.CLEAN_CODE;
+			return new Reached(id, stage);
+		}
+		id = Change.changeId(branch);
+		if ((id != null) && git.trailers(TRAILER, "-1", "HEAD").contains(Stage.TESTS.id())) {
+			return new Reached(id, Stage.CLEAN_CODE);
+		}
+		return null;
+	}
+
+	/**
+	 * Obtains the fixed instruction for a stage.
+	 *
+	 * @param stage  {@link Stage}.
+	 * @param id     Identifier of the change.
+	 * @param failed Status the last try failed with, or <code>null</code> for the
+	 *               first try.
+	 * @return Instruction.
+	 */
+	static String instruction(Stage stage, String id, String failed) {
+		String folder = Change.CHANGES + "/" + id;
+		String instruction;
+		switch (stage) {
+		case TESTS:
+			instruction = "Release the change " + id + ": the tests stage. Write black box tests for the change in `"
+					+ TESTS + "`, from what the person asked for and what they did while trying it, as At the"
+					+ " release in AGENTS.md says. Then use check until it passes.";
+			break;
+		case CLEAN_CODE:
+			instruction = "Release the change " + id + ": the clean code stage. Make the change again cleanly from `"
+					+ WORK_FOLDER + "/" + DIFF_FILE + "`, never changing `" + TESTS + "`, and write `" + folder + "/"
+					+ RELEASE_FILE + "`, as At the release in AGENTS.md says. Then use check until it passes.";
+			break;
+		case SECURITY:
+			instruction = "Release the change " + id + ": the security stage. Check the code and the running"
+					+ " application as a penetration test would, fix every issue found, and write `" + folder + "/"
+					+ SECURITY_FILE + "`, as At the release in AGENTS.md says. Never change or remove a test already"
+					+ " there. Then use check until it passes.";
+			break;
+		default:
+			throw new IllegalArgumentException("No instruction for " + stage);
+		}
+		return (failed == null) ? instruction : instruction + " The last try failed: " + failed + ", " + why(failed) + ".";
+	}
+
+	/**
+	 * Says what a status means, for the AI.
+	 */
+	private static String why(String status) {
+		switch (status) {
+		case NO_TESTS:
+			return "no file in `" + TESTS + "` was added or changed";
+		case CHECK_FAILED:
+			return "check did not pass";
+		case TESTS_CHANGED:
+			return "a test was changed or removed";
+		case NO_SUMMARY:
+			return "`" + RELEASE_FILE + "` is missing, not valid, or has no summary";
+		case NO_REPORT:
+			return "`" + SECURITY_FILE + "` is missing or not valid";
+		case NOT_FIXED:
+			return "a finding is not fixed";
+		default:
+			return "the turn ended with that reason";
+		}
+	}
+
+	/**
+	 * {@link Person} releasing.
+	 */
+	private final Person person;
+
+	/**
+	 * Obtains the AI's provider, such as <code>claude</code>.
+	 */
+	private final Supplier<String> provider;
+
+	/**
+	 * {@link Ai}.
+	 */
+	private final Ai ai;
+
+	/**
+	 * {@link Checker}.
+	 */
+	private final Checker checker;
+
+	/**
+	 * Run once the run ends, to start the application for the person again.
+	 */
+	private final Runnable after;
+
+	/**
+	 * Runs the run, in the background.
+	 */
+	private final Executor executor;
+
+	/**
+	 * Whether a run is under way.
+	 */
+	private boolean running = false;
+
+	/**
+	 * Number of the latest run.
+	 */
+	private long run = 0;
+
+	/**
+	 * Project of the latest run, or <code>null</code>.
+	 */
+	private String project = null;
+
+	/**
+	 * {@link Stage} of the latest run.
+	 */
+	private Stage stage = null;
+
+	/**
+	 * Try of the stage.
+	 */
+	private int attempt = 0;
+
+	/**
+	 * {@link Outcome} of the latest run.
+	 */
+	private Outcome outcome = Outcome.NONE;
+
+	/**
+	 * Status of the stage's last try.
+	 */
+	private String status = null;
+
+	/**
+	 * What the AI last said.
+	 */
+	private String message = null;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param person   {@link Person} releasing.
+	 * @param provider Obtains the AI's provider, such as <code>claude</code>.
+	 * @param ai       {@link Ai}.
+	 * @param checker  {@link Checker}.
+	 * @param after    Run once each run ends.
+	 * @param executor Runs the run.
+	 */
+	public Release(Person person, Supplier<String> provider, Ai ai, Checker checker, Runnable after,
+			Executor executor) {
+		this.person = person;
+		this.provider = provider;
+		this.ai = ai;
+		this.checker = checker;
+		this.after = after;
+		this.executor = executor;
+	}
+
+	/**
+	 * Indicates whether a run is under way.
+	 *
+	 * @return <code>true</code> while running.
+	 */
+	public synchronized boolean isRunning() {
+		return this.running;
+	}
+
+	/**
+	 * Starts releasing the change being prototyped.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param project Project.
+	 * @return {@link Status}.
+	 */
+	public Status start(Path folder, String project) {
+		Runnable run;
+		synchronized (this) {
+			if (this.running) {
+				return Status.ALREADY_RELEASING;
+			}
+			Git git = new Git(folder);
+			try {
+				if (!git.isRepository()) {
+					return Status.NOT_PROTOTYPING;
+				}
+				Reached reached = reached(git);
+				if (reached != null) {
+					if (reached.stage() == Stage.READY) {
+						return Status.ALREADY_RELEASING;
+					}
+					run = this.begin(folder, project, reached.id(), reached.stage());
+				} else {
+					String id = Change.changeId(git.branch());
+					if ((id == null) || !git.has("HEAD",
+							Change.CHANGES + "/" + id + "/" + Change.REQUIREMENTS_FILE)) {
+						return Status.NOT_PROTOTYPING;
+					}
+					run = this.begin(folder, project, id, Stage.TESTS);
+				}
+			} catch (Git.GitException ex) {
+				return Status.FAILED;
+			}
+		}
+		this.executor.execute(run);
+		return Status.STARTED;
+	}
+
+	/**
+	 * <p>
+	 * Obtains what the page is told of the run of a project.
+	 * <p>
+	 * Git says when the project is being released with no run under way, as
+	 * after OfficeAssistant restarts, so the run carries on from the stage
+	 * reached, with its tries afresh.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param project Project.
+	 * @return {@link View}.
+	 */
+	public View view(Path folder, String project) {
+		Runnable run = null;
+		View view;
+		synchronized (this) {
+			if (!this.running) {
+				Reached reached = null;
+				try {
+					Git git = new Git(folder);
+					reached = git.isRepository() ? reached(git) : null;
+				} catch (Git.GitException ex) {
+					// Not known
+				}
+				if ((reached != null) && (reached.stage() == Stage.READY)) {
+					boolean same = project.equals(this.project) && (this.outcome == Outcome.READY);
+					return new View(same ? this.run : 0, Stage.READY.id(), 0, Outcome.READY.name().toLowerCase(Locale.ROOT),
+							null, same ? this.message : null);
+				} else if (reached != null) {
+					run = this.begin(folder, project, reached.id(), reached.stage());
+				} else if (!project.equals(this.project) || (this.outcome != Outcome.WENT_BACK)) {
+					return new View(0, null, 0, Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null);
+				}
+			} else if (!project.equals(this.project)) {
+				return new View(0, null, 0, Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null);
+			}
+			view = this.current();
+		}
+		if (run != null) {
+			this.executor.execute(run);
+		}
+		return view;
+	}
+
+	/**
+	 * Obtains the {@link View} of the latest run.
+	 */
+	private synchronized View current() {
+		return new View(this.run, (this.stage == null) ? null : this.stage.id(), this.attempt,
+				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message);
+	}
+
+	/**
+	 * Begins a run, returning what runs it.
+	 */
+	private Runnable begin(Path folder, String project, String id, Stage from) {
+		this.running = true;
+		long number = ++this.run;
+		this.project = project;
+		this.stage = from;
+		this.attempt = 1;
+		this.outcome = Outcome.RUNNING;
+		this.status = null;
+		this.message = null;
+		return () -> this.release(folder, project, id, from, number);
+	}
+
+	/**
+	 * Notes the try of a stage under way.
+	 */
+	private synchronized void progress(Stage stage, int attempt, String failed) {
+		this.stage = stage;
+		this.attempt = attempt;
+		this.status = failed;
+	}
+
+	/**
+	 * Notes what the AI last said.
+	 */
+	private synchronized void said(String said) {
+		if ((said != null) && !said.isBlank()) {
+			this.message = said;
+		}
+	}
+
+	/**
+	 * Ends the run.
+	 */
+	private synchronized void finish(Outcome outcome, Stage stage, String status) {
+		this.running = false;
+		this.outcome = outcome;
+		this.stage = stage;
+		this.attempt = 0;
+		this.status = status;
+	}
+
+	/**
+	 * Runs the release, from a stage.
+	 */
+	private void release(Path folder, String project, String id, Stage from, long number) {
+		Git git = new Git(folder);
+		Stage stage = from;
+		try {
+			git.ignore(WORK_FOLDER + "/");
+			if ((from == Stage.TESTS) && !git.isClean()) {
+				// Kept, so going back leaves what was tried as it was
+				git.commitAll("Keep what was tried of the change " + id + " before its release",
+						this.author(Person.OFFICEASSISTANT));
+			}
+			for (; stage != Stage.READY; stage = Stage.values()[stage.ordinal() + 1]) {
+				String status = null;
+				boolean passed = false;
+				for (int attempt = 1; attempt <= TRIES; attempt++) {
+					this.progress(stage, attempt, status);
+					if (stage == Stage.CLEAN_CODE) {
+						this.prepareCleanCode(git, folder, id, attempt == 1);
+					}
+					Turn turn = this.ai.turn(project, instruction(stage, id, status));
+					this.said(turn.said());
+					if (turn.reason() != null) {
+						status = turn.reason();
+						if (STOPPING.contains(status)) {
+							break;
+						}
+						continue;
+					}
+					status = this.judge(stage, git, folder, id);
+					if (PASSED.equals(status)) {
+						git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
+								this.author(this.provider.get()));
+						passed = true;
+						break;
+					}
+				}
+				if (!passed) {
+					this.goBack(git, folder, id);
+					this.finish(Outcome.WENT_BACK, stage, status);
+					return;
+				}
+			}
+			this.finish(Outcome.READY, Stage.READY, null);
+		} catch (Git.GitException | IOException | RuntimeException ex) {
+			System.err.println("The release could not be run: " + ex.getMessage());
+			try {
+				this.goBack(git, folder, id);
+			} catch (Git.GitException | IOException | RuntimeException goingBack) {
+				System.err.println("The release could not go back: " + goingBack.getMessage());
+			}
+			this.finish(Outcome.WENT_BACK, stage, FAILED);
+		} finally {
+			try {
+				this.after.run();
+			} catch (RuntimeException ex) {
+				System.err.println("The application could not be started after the release");
+			}
+		}
+	}
+
+	/**
+	 * Message of the commit of a stage.
+	 */
+	private static String commitMessage(Stage stage, String id) {
+		switch (stage) {
+		case TESTS:
+			return "Write the tests of the change " + id;
+		case CLEAN_CODE:
+			return "Make the change " + id + " again cleanly";
+		default:
+			return "Fix what the security check of the change " + id + " found";
+		}
+	}
+
+	/**
+	 * <p>
+	 * Makes the release branch ready for the clean code stage: started from
+	 * where the change left {@link Git#MAIN}, with <code>tests</code>,
+	 * <code>seed</code> and the change's folder as the tests stage left them,
+	 * and the prototype's whole change written as one diff, which Git ignores.
+	 * <p>
+	 * A later try only puts back the tests, so the AI's work is kept.
+	 */
+	private void prepareCleanCode(Git git, Path folder, String id, boolean first)
+			throws Git.GitException, IOException {
+		String changeBranch = Change.BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH + id;
+		if (!first && releaseBranch.equals(git.branch())) {
+			git.takeFrom(changeBranch, TESTS);
+			return;
+		}
+		String base = git.mergeBase(Git.MAIN, changeBranch);
+		Path work = folder.resolve(WORK_FOLDER);
+		Files.createDirectories(work);
+		git.diff(work.resolve(DIFF_FILE), base, changeBranch, Change.CHANGES, TESTS, SEED);
+		if (!releaseBranch.equals(git.branch())) {
+			if (git.hasBranch(releaseBranch)) {
+				// Left by a run that stopped part way
+				git.deleteBranch(releaseBranch);
+			}
+			git.startBranch(releaseBranch, base);
+		}
+		git.takeFrom(changeBranch, TESTS, SEED, Change.CHANGES + "/" + id);
+		Change.writeSection(folder, Change.releasingSection(id));
+	}
+
+	/**
+	 * Judges a stage, from Git, the files it knows, and <code>check</code>.
+	 *
+	 * @return Fixed status.
+	 */
+	private String judge(Stage stage, Git git, Path folder, String id) throws Git.GitException {
+		Path changeFolder = folder.resolve(Change.CHANGES).resolve(id);
+		switch (stage) {
+		case TESTS:
+			if (git.changed(git.mergeBase(Git.MAIN, "HEAD"), TESTS, true).isEmpty()) {
+				return NO_TESTS;
+			}
+			break;
+		case CLEAN_CODE:
+			if (!git.changed(Change.BRANCH + id, TESTS, true).isEmpty()) {
+				return TESTS_CHANGED;
+			}
+			if (!isSummary(read(changeFolder.resolve(RELEASE_FILE)))) {
+				return NO_SUMMARY;
+			}
+			break;
+		case SECURITY:
+			JsonNode report = read(changeFolder.resolve(SECURITY_FILE));
+			if (!isReport(report)) {
+				return NO_REPORT;
+			}
+			for (JsonNode finding : report.path("findings")) {
+				if (!finding.path("fixed").booleanValue()) {
+					return NOT_FIXED;
+				}
+			}
+			if (!git.changed("HEAD", TESTS, false).isEmpty()) {
+				return TESTS_CHANGED;
+			}
+			break;
+		default:
+			throw new IllegalArgumentException("Nothing to judge for " + stage);
+		}
+		return this.checker.check() ? PASSED : CHECK_FAILED;
+	}
+
+	/**
+	 * Determines whether the AI's summary of the change is valid.
+	 *
+	 * @param summary Content of {@link #RELEASE_FILE}, or <code>null</code>.
+	 * @return <code>true</code> if valid.
+	 */
+	static boolean isSummary(JsonNode summary) {
+		return (summary != null) && summary.isObject() && (summary.path("version").asInt(-1) == RELEASE_VERSION)
+				&& summary.path("summary").isString() && !summary.path("summary").stringValue().isBlank();
+	}
+
+	/**
+	 * Determines whether the security report is valid. Whether each finding is
+	 * fixed is judged after.
+	 *
+	 * @param report Content of {@link #SECURITY_FILE}, or <code>null</code>.
+	 * @return <code>true</code> if valid.
+	 */
+	static boolean isReport(JsonNode report) {
+		if ((report == null) || !report.isObject() || (report.path("version").asInt(-1) != SECURITY_VERSION)
+				|| !report.path("findings").isArray()) {
+			return false;
+		}
+		for (JsonNode finding : report.path("findings")) {
+			if (!finding.isObject() || !finding.path("issue").isString()
+					|| finding.path("issue").stringValue().isBlank() || !finding.path("where").isString()
+					|| !finding.path("fixed").isBoolean()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Reads a file the AI wrote.
+	 *
+	 * @return Its JSON, or <code>null</code> when missing, too large, or not
+	 *         JSON.
+	 */
+	private static JsonNode read(Path file) {
+		try {
+			if (!Files.isRegularFile(file) || (Files.size(file) > MAX_FILE)) {
+				return null;
+			}
+			return mapper.readTree(Files.readString(file, StandardCharsets.UTF_8));
+		} catch (IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Goes back to prototyping: the release branch and the tests stage's commit
+	 * are removed, so the prototype is as it was.
+	 */
+	private void goBack(Git git, Path folder, String id) throws Git.GitException, IOException {
+		String changeBranch = Change.BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH + id;
+		git.resetTo("HEAD");
+		if (!changeBranch.equals(git.branch())) {
+			git.switchTo(changeBranch);
+		}
+		if (git.hasBranch(releaseBranch)) {
+			git.deleteBranch(releaseBranch);
+		}
+		git.resetTo(git.trailers(TRAILER, "-1", "HEAD").contains(Stage.TESTS.id()) ? "HEAD~1" : "HEAD");
+		Path work = folder.resolve(WORK_FOLDER);
+		if (Files.isDirectory(work)) {
+			try (Stream<Path> paths = Files.walk(work)) {
+				for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+					Files.delete(path);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Obtains the author of a commit made for the person.
+	 */
+	private Git.Author author(String maker) {
+		return new Git.Author(this.person.name(), this.person.email(maker));
+	}
+
+}

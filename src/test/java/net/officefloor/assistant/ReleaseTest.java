@@ -1,0 +1,457 @@
+package net.officefloor.assistant;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Tests the {@link Release} run, with Git itself, in a project of the test's
+ * own, and stand ins for the AI and for OfficeBuild's <code>check</code>.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ReleaseTest {
+
+	private static final String ID = "2026-12-05T10-15-00Z";
+
+	private static final String PROJECT = "cake-orders";
+
+	@TempDir
+	Path folder;
+
+	@TempDir
+	Path home;
+
+	private Path project;
+
+	/**
+	 * Instructions the AI was given.
+	 */
+	private final List<String> instructions = new ArrayList<>();
+
+	/**
+	 * Does each turn of the AI, from its instruction.
+	 */
+	private Function<String, Release.Turn> ai;
+
+	/**
+	 * Whether <code>check</code> passes.
+	 */
+	private boolean checks = true;
+
+	private final AtomicInteger checked = new AtomicInteger();
+
+	private final AtomicInteger after = new AtomicInteger();
+
+	/**
+	 * Runs captured, so a test chooses when they run.
+	 */
+	private final List<Runnable> captured = new ArrayList<>();
+
+	private Release release;
+
+	@BeforeEach
+	public void setUp() throws Exception {
+		Path questions = this.folder.resolve("questions.json");
+		Files.writeString(questions, QuestionsTest.QUESTIONS);
+		Change change = new Change(new Questions(questions.toString(), this.home),
+				Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", Clock.systemUTC());
+
+		// A project, as seeded from the template
+		this.project = this.folder.resolve(PROJECT);
+		Files.createDirectories(this.project.resolve("changes"));
+		Files.createDirectories(this.project.resolve("tests"));
+		Files.createDirectories(this.project.resolve("seed"));
+		Files.writeString(this.project.resolve("pom.xml"), "<project/>\n");
+		Files.writeString(this.project.resolve("AGENTS.md"), "# Guide\n\n" + Change.SECTION_START
+				+ "\n## This change\n\nWritten when each change starts.\n" + Change.SECTION_END + "\n");
+		Files.writeString(this.project.resolve("changes/README.md"), "Each change's history.\n");
+		Files.writeString(this.project.resolve("tests/greeting.spec.ts"), "greeting\n");
+		Files.writeString(this.project.resolve("seed/README.md"), "Seed data.\n");
+		Files.writeString(this.project.resolve(".gitignore"), "target/\n");
+		this.git("init", "--quiet", "--initial-branch=main");
+		this.commit("Set up");
+
+		// Its change, with its requirements, and a prompt prototyping it
+		this.git("switch", "--quiet", "--create", "change/" + ID);
+		Path changeFolder = this.project.resolve("changes").resolve(ID);
+		Files.createDirectories(changeFolder);
+		Files.writeString(changeFolder.resolve("requirements.json"), "{ \"version\": 1 }\n");
+		this.commit("Write the requirements");
+		Files.writeString(this.project.resolve("pom.xml"), "<project><!-- orders --></project>\n");
+		Files.writeString(this.project.resolve("Draft.java"), "tried and dropped\n");
+		Files.writeString(changeFolder.resolve("0001.json"), "{ \"version\": 1 }\n");
+		this.commit("Prompt 0001");
+		Files.delete(this.project.resolve("Draft.java"));
+		Files.writeString(this.project.resolve("seed/orders.json"), "[]\n");
+		Files.writeString(changeFolder.resolve("0002.json"), "{ \"version\": 1 }\n");
+		this.commit("Prompt 0002");
+		// What the person did while trying it, not yet committed
+		Files.writeString(changeFolder.resolve("0002.usage.jsonl"), "{\"usage\":\"page\"}\n");
+
+		this.release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", (project, instruction) -> {
+			assertEquals(PROJECT, project);
+			this.instructions.add(instruction);
+			return this.ai.apply(instruction);
+		}, () -> {
+			this.checked.incrementAndGet();
+			return this.checks;
+		}, this.after::incrementAndGet, this.captured::add);
+	}
+
+	@Test
+	public void releasesCleanly() throws Exception {
+		String prototype = this.git("rev-parse", "HEAD").get(0);
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				// The prototype's whole change, without its history, tests or seed
+				String diff = this.read(".release/prototype.diff");
+				assertTrue(diff.contains("+<project><!-- orders --></project>"), diff);
+				assertFalse(diff.contains("Draft.java"), "Tried and dropped: " + diff);
+				assertFalse(diff.contains("changes/"), diff);
+				assertFalse(diff.contains("tests/"), diff);
+				// Started from main, with the tests, seed and history as the tests stage left them
+				assertEquals("<project/>\n", this.read("pom.xml"));
+				assertEquals("orders\n", this.read("tests/orders.spec.ts"));
+				assertEquals("[]\n", this.read("seed/orders.json"));
+				assertEquals("{\"usage\":\"page\"}\n", this.read("changes/" + ID + "/0002.usage.jsonl"));
+				assertTrue(this.read("AGENTS.md").contains("This change is `" + ID + "`, being released."));
+				this.write("pom.xml", "<project><!-- orders, cleanly --></project>\n");
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else {
+				this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [ { \"issue\":"
+						+ " \"Orders were open to all.\", \"where\": \"GET /api/orders\", \"fixed\": true } ] }");
+				this.write("tests/security.spec.ts", "only their own orders\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		assertEquals(1, this.captured.size());
+		Release.View running = this.release.view(this.project, PROJECT);
+		assertEquals("running", running.outcome());
+		assertEquals("tests", running.stage());
+		assertEquals(1, running.attempt());
+		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
+		assertTrue(this.release.isRunning());
+		this.runCaptured();
+
+		// Each stage asked once, and checked once
+		assertEquals(3, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null), this.instructions.get(0));
+		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null), this.instructions.get(1));
+		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
+		assertEquals(3, this.checked.get());
+		assertEquals(1, this.after.get(), "The application started again");
+		assertFalse(this.release.isRunning());
+		Release.View ready = this.release.view(this.project, PROJECT);
+		assertEquals(new Release.View(ready.run(), "ready", 0, "ready", null, "Done."), ready);
+
+		// The tests on the change's branch, after what was tried was kept
+		assertEquals(List.of("Write the tests of the change " + ID,
+				"Keep what was tried of the change " + ID + " before its release", "Prompt 0002"),
+				this.git("log", "-3", "--format=%s", "change/" + ID));
+		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
+		assertEquals(List.of("Jo Smith <jsmith-claude@officefloor>"),
+				this.git("log", "-1", "--format=%an <%ae>", "change/" + ID));
+
+		// Only the clean change on the release branch, holding none of the prototype's commits
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
+				"Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", "main..HEAD"));
+		assertEquals(List.of("security", "clean_code"), this.trailers("main..HEAD"));
+		assertEquals(this.git("rev-parse", "main").get(0), this.git("merge-base", "main", "HEAD").get(0));
+		assertFalse(this.isAncestor(prototype, "HEAD"), "The prototype is not released");
+		assertEquals("<project><!-- orders, cleanly --></project>\n", this.read("pom.xml"));
+		assertFalse(Files.exists(this.project.resolve("Draft.java")));
+		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
+		assertTrue(this.git("ls-files", ".release").isEmpty(), "Its work is never committed");
+		assertEquals(List.of(), this.git("diff", "--name-only", "--diff-filter=MD", "change/" + ID, "HEAD", "--", "tests"),
+				"The tests as written, only added to");
+
+		// Releasing, read from Git, trying the change's last prompt
+		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				Clock.systemUTC());
+		assertEquals(new Change.View("releasing", ID), change.view(this.project));
+		assertEquals(new Change.Trying(ID, ID + "/0002", null), change.trying(this.project));
+		assertNull(change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "More.", "No.")),
+				"No prompt is kept while releasing");
+		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
+	}
+
+	@Test
+	public void goesBackWhenNoTestsAreWritten() throws Exception {
+		this.ai = (instruction) -> new Release.Turn(null, "I could not write any.");
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		this.runCaptured();
+
+		// Three tries, each after the first naming why the last failed
+		assertEquals(Release.TRIES, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.TESTS, ID, Release.NO_TESTS), this.instructions.get(1));
+		assertTrue(this.instructions.get(2).endsWith(
+				"The last try failed: no_tests, no file in `tests` was added or changed."), this.instructions.get(2));
+		assertEquals(0, this.checked.get(), "Never checked without tests");
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any."),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenTheCleanCodeChangesTheTests() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else {
+				assertEquals("orders\n", this.read("tests/orders.spec.ts"), "Each try starts with the tests as written");
+				this.write("tests/orders.spec.ts", "weakened\n");
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1 + Release.TRIES, this.instructions.size());
+		assertTrue(this.instructions.get(3).contains("The last try failed: tests_changed"), this.instructions.get(3));
+		assertEquals(1, this.checked.get(), "Only the tests stage checked");
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("went_back", view.outcome());
+		assertEquals("clean_code", view.stage());
+		assertEquals(Release.TESTS_CHANGED, view.status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenAFindingIsNotFixed() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else {
+				this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [ { \"issue\":"
+						+ " \"Orders were open to all.\", \"where\": \"GET /api/orders\", \"fixed\": false } ] }");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2 + Release.TRIES, this.instructions.size());
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("security", view.stage());
+		assertEquals(Release.NOT_FIXED, view.status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void checksEachStage() throws Exception {
+		this.checks = false;
+		this.ai = (instruction) -> {
+			this.write("tests/orders.spec.ts", "orders " + this.instructions.size() + "\n");
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.TRIES, this.checked.get());
+		assertEquals(Release.CHECK_FAILED, this.release.view(this.project, PROJECT).status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void stopsAtOnceWhenSignedOut() throws Exception {
+		this.ai = (instruction) -> new Release.Turn("signed_out", null);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, this.instructions.size(), "Trying again can not help");
+		assertEquals(new Release.View(1, "tests", 0, "went_back", "signed_out", null),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void anErrorCountsAsATry() throws Exception {
+		AtomicInteger turns = new AtomicInteger();
+		this.ai = (instruction) -> {
+			if (turns.incrementAndGet() == 1) {
+				return new Release.Turn("busy", null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(4, this.instructions.size());
+		assertTrue(this.instructions.get(1).contains("The last try failed: busy"), this.instructions.get(1));
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
+	}
+
+	@Test
+	public void carriesOnFromTheStageReached() throws Exception {
+		// The tests stage passed before OfficeAssistant restarted
+		this.write("tests/orders.spec.ts", "orders\n");
+		this.commit("Write the tests\n\n" + Release.TRAILER + ": tests");
+		assertEquals(new Release.Reached(ID, Release.Stage.CLEAN_CODE), Release.reached(new Git(this.project)));
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+
+		// The page asking carries on, with its tries afresh
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("running", view.outcome());
+		assertEquals("clean_code", view.stage());
+		this.runCaptured();
+		assertEquals(2, this.instructions.size());
+		assertTrue(this.instructions.get(0).contains("the clean code stage"), this.instructions.get(0));
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+
+		// Ready, as read from Git, even by another run
+		Release another = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				(project, instruction) -> null, () -> true, () -> {
+				}, this.captured::add);
+		assertEquals(new Release.View(0, "ready", 0, "ready", null, null), another.view(this.project, PROJECT));
+		assertTrue(this.captured.isEmpty(), "Nothing more to run");
+	}
+
+	@Test
+	public void onlyWhilePrototyping() throws Exception {
+		this.git("switch", "--quiet", "main");
+		assertEquals(Release.Status.NOT_PROTOTYPING, this.release.start(this.project, PROJECT));
+		assertEquals(new Release.View(0, null, 0, "none", null, null), this.release.view(this.project, PROJECT));
+		assertTrue(this.captured.isEmpty());
+	}
+
+	@Test
+	public void validFiles() throws Exception {
+		assertTrue(Release.isSummary(json("{ \"version\": 1, \"summary\": \"Orders.\" }")));
+		assertFalse(Release.isSummary(json("{ \"version\": 1, \"summary\": \" \" }")));
+		assertFalse(Release.isSummary(json("{ \"version\": 2, \"summary\": \"Orders.\" }")));
+		assertFalse(Release.isSummary(null));
+		assertTrue(Release.isReport(json("{ \"version\": 1, \"findings\": [] }")));
+		assertTrue(Release.isReport(
+				json("{ \"version\": 1, \"findings\": [ { \"issue\": \"A\", \"where\": \"B\", \"fixed\": true } ] }")));
+		assertFalse(Release.isReport(json("{ \"version\": 1 }")));
+		assertFalse(Release.isReport(
+				json("{ \"version\": 1, \"findings\": [ { \"issue\": \"A\", \"where\": \"B\", \"fixed\": \"yes\" } ] }")));
+		assertFalse(Release.isReport(json("{ \"version\": 1, \"findings\": [ { \"where\": \"B\", \"fixed\": true } ] }")));
+	}
+
+	/**
+	 * Checks the change went back to prototyping, as it was before the run, with
+	 * what was tried kept.
+	 */
+	private void assertAsItWas() throws Exception {
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals("Keep what was tried of the change " + ID + " before its release",
+				this.git("log", "-1", "--format=%s").get(0));
+		assertTrue(this.git("branch", "--list", "release/*").isEmpty(), "No release branch");
+		assertTrue(this.git("status", "--porcelain").isEmpty(), "Nothing left of the run");
+		assertFalse(Files.exists(this.project.resolve(".release")));
+		assertFalse(Files.exists(this.project.resolve("tests/orders.spec.ts")));
+		assertEquals("<project><!-- orders --></project>\n", this.read("pom.xml"));
+		assertEquals("{\"usage\":\"page\"}\n", this.read("changes/" + ID + "/0002.usage.jsonl"));
+		assertNull(Release.reached(new Git(this.project)));
+		assertEquals(1, this.after.get(), "The application started again");
+		assertFalse(this.release.isRunning());
+	}
+
+	/**
+	 * Does what passes the stage an instruction asks for.
+	 */
+	private void passStage(String instruction) {
+		if (instruction.contains("the tests stage")) {
+			this.write("tests/orders.spec.ts", "orders\n");
+		} else if (instruction.contains("the clean code stage")) {
+			this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+		} else {
+			this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [] }");
+		}
+	}
+
+	private void runCaptured() {
+		while (!this.captured.isEmpty()) {
+			this.captured.remove(0).run();
+		}
+	}
+
+	private static tools.jackson.databind.JsonNode json(String json) {
+		return tools.jackson.databind.json.JsonMapper.builder().build().readTree(json);
+	}
+
+	private void write(String path, String content) {
+		try {
+			Path file = this.project.resolve(path);
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, content);
+		} catch (IOException ex) {
+			throw new RuntimeException(ex);
+		}
+	}
+
+	private String read(String path) {
+		try {
+			return Files.readString(this.project.resolve(path));
+		} catch (IOException ex) {
+			throw new RuntimeException(ex);
+		}
+	}
+
+	private List<String> trailers(String... range) throws Exception {
+		return new Git(this.project).trailers(Release.TRAILER, range);
+	}
+
+	private boolean isAncestor(String commit, String of) throws Exception {
+		return this.run("merge-base", "--is-ancestor", commit, of) == 0;
+	}
+
+	private void commit(String message) throws Exception {
+		this.git("add", "--all");
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--message",
+				message);
+	}
+
+	private List<String> git(String... arguments) throws IOException, InterruptedException {
+		List<String> output = new ArrayList<>();
+		int exit = this.run(output, arguments);
+		assertEquals(0, exit, String.join("\n", output));
+		return output;
+	}
+
+	private int run(String... arguments) throws IOException, InterruptedException {
+		return this.run(new ArrayList<>(), arguments);
+	}
+
+	private int run(List<String> lines, String... arguments) throws IOException, InterruptedException {
+		List<String> command = new ArrayList<>(List.of("git"));
+		command.addAll(List.of(arguments));
+		ProcessBuilder builder = new ProcessBuilder(command).directory(this.project.toFile()).redirectErrorStream(true);
+		builder.environment().put("GIT_CONFIG_GLOBAL", "/dev/null");
+		builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+		Process process = builder.start();
+		String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		process.waitFor(30, TimeUnit.SECONDS);
+		lines.addAll(output.lines().toList());
+		assertNotNull(output);
+		return process.exitValue();
+	}
+
+}

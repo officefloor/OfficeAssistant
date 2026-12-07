@@ -72,6 +72,7 @@ public class OfficeAssistantTest {
 	public void noProjects() {
 		Projects.use(null);
 		Application.use(null);
+		Release.use(null);
 	}
 
 	@Test
@@ -231,6 +232,57 @@ public class OfficeAssistantTest {
 				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"cake-orders\"}"));
 		assertEquals(409, exists.getStatus().getStatusCode());
 		assertEquals("already_exists", mapper.readTree(exists.getEntity(null)).get("reason").asString());
+	}
+
+	/**
+	 * A {@link Release} that can be made to be running, with nothing to run.
+	 */
+	private static class StandInRelease extends Release {
+
+		private volatile boolean running = false;
+
+		private StandInRelease() {
+			super(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", (project, instruction) -> null,
+					() -> true, () -> {
+					}, (run) -> {
+					});
+		}
+
+		@Override
+		public synchronized boolean isRunning() {
+			return this.running;
+		}
+	}
+
+	@Test
+	public void release() throws Exception {
+		StandInRelease release = new StandInRelease();
+		Release.use(release);
+
+		// Nothing known, as the project is not a change being prototyped
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/release"));
+		String entity = response.getEntity(null);
+		assertEquals(200, response.getStatus().getStatusCode(), "Should answer: " + entity);
+		JsonNode view = mapper.readTree(entity);
+		assertEquals("none", view.get("outcome").asString());
+		assertTrue(view.get("stage").isNull(), "No stage: " + view);
+		MockHttpResponse refused = this.server.send(MockHttpServer.mockRequest("/api/release").method(HttpMethod.POST));
+		entity = refused.getEntity(null);
+		assertEquals(409, refused.getStatus().getStatusCode(), "Should refuse: " + entity);
+		assertEquals("not_prototyping", mapper.readTree(entity).get("reason").asString());
+
+		// No other project while releasing, as OfficeBuild's MCP server stays in it
+		release.running = true;
+		ProjectsTest.project(this.work, "flower-shop");
+		MockHttpResponse other = this.server.send(MockHttpServer.mockRequest("/api/projects/active")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"flower-shop\"}"));
+		entity = other.getEntity(null);
+		assertEquals(409, other.getStatus().getStatusCode(), "Should refuse: " + entity);
+		assertEquals("releasing", mapper.readTree(entity).get("reason").asString());
+		MockHttpResponse started = this.server.send(MockHttpServer.mockRequest("/api/projects")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"name\":\"bakery\"}"));
+		assertEquals(409, started.getStatus().getStatusCode());
+		assertEquals("cake-orders", Projects.get().getActive());
 	}
 
 	@Test

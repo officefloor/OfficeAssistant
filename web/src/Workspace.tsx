@@ -6,16 +6,26 @@ import {
   deleteAiSession,
   fetchAiEvents,
   fetchApplication,
+  fetchRelease,
   fetchVoiceText,
   openAiConversation,
   sendAiMessage,
   sendVoice,
+  startRelease,
   AiRefused,
+  ReleaseRefused,
   VoiceProblem,
   type AiEvent,
   type Change
 } from './api';
-import { answerFailure, applicationFailure, messageFailure, turnFailure } from './failures';
+import {
+  answerFailure,
+  applicationFailure,
+  messageFailure,
+  releaseFailure,
+  releaseRefused,
+  turnFailure
+} from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
 
@@ -75,6 +85,13 @@ function CancelMark() {
     </svg>
   );
 }
+
+// What each stage of the release does, so the wait says what is happening
+const RELEASE_STAGES: Record<string, { step: number; doing: string }> = {
+  tests: { step: 1, doing: 'Writing tests from what you asked for and what you tried…' },
+  clean_code: { step: 2, doing: 'Making your change again, cleanly…' },
+  security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' }
+};
 
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -175,6 +192,64 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     queryFn: fetchApplication,
     refetchInterval: 1000
   }).data;
+
+  // The release run, which runs in OfficeAssistant, so carries on whatever the page does
+  const release = useQuery({
+    queryKey: ['release'],
+    queryFn: fetchRelease,
+    refetchInterval: 1000,
+    enabled: stage === 'prototyping' || stage === 'releasing'
+  }).data;
+  const [pressingRelease, setPressingRelease] = useState(false);
+  // The run seen running, so its end is shown once, and not again on reloading
+  const releaseSeen = useRef(0);
+  const releaseRunning = release?.outcome === 'running';
+  const releasing = stage === 'releasing' || releaseRunning || pressingRelease;
+
+  useEffect(() => {
+    if (!release) {
+      return;
+    }
+    if (release.outcome === 'running') {
+      releaseSeen.current = release.run;
+      return;
+    }
+    if (release.run === 0 || release.run !== releaseSeen.current) {
+      return;
+    }
+    // Ended, so the change moves on, or back to prototyping
+    releaseSeen.current = -1;
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    if (release.outcome === 'went_back') {
+      const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
+      if (release.message) {
+        shown.push({ key: String(nextKey.current++), kind: 'answer', text: release.message });
+      }
+      setEntries((current) => [...current, ...shown]);
+      if (isReadingAloud()) {
+        following.current = true;
+        const last = shown[shown.length - 1].key;
+        say(shown.map((entry) => entry.text).join(' '), followReading(() => shownEntries.current.get(last)));
+      }
+    }
+  }, [release?.run, release?.outcome]);
+
+  const pressRelease = async () => {
+    hush();
+    setProblem(null);
+    setPressingRelease(true);
+    try {
+      await startRelease();
+      await queryClient.invalidateQueries({ queryKey: ['release'] });
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    } catch (failure) {
+      setProblem(releaseRefused(failure instanceof ReleaseRefused ? failure.reason : 'failed'));
+    } finally {
+      if (mounted.current) {
+        setPressingRelease(false);
+      }
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -332,7 +407,7 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     if (!(isReadingAloud() && isSpeaking())) {
       end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [entries, question, application?.state]);
+  }, [entries, question, application?.state, release?.outcome]);
 
   // The person scrolling themselves stops the page following the reading
   useEffect(() => {
@@ -561,8 +636,11 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const recordable = canRecord();
   const holdingSpeech = useHoldingSpeech();
   // Nothing can be sent: no conversation yet, the AI is working and asks
-  // nothing, or carried words are being sent
-  const blocked = !sessionId || (turn && !question) || carried !== null;
+  // nothing, carried words are being sent, or the change is being released
+  const blocked = !sessionId || (turn && !question) || carried !== null || releasing;
+  // Released only once the change has built and runs, with nothing under way
+  const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
+  const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
   const sending = speaking || !recordable || prompt.trim() !== '';
@@ -614,7 +692,24 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               <div className="progress-fill" />
             </div>
           )}
-          {!turn && application?.state === 'starting' && (
+          {releasing && release?.outcome !== 'ready' && (
+            <div className="release-state">
+              <p className="detail">
+                Getting your change ready to go live.
+                {releaseStage && ` Step ${releaseStage.step} of 3: ${releaseStage.doing}`}
+              </p>
+              {release && release.attempt > 1 && (
+                <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>
+              )}
+              <div className="progress-track" role="progressbar" aria-label="Getting your change ready to go live">
+                <div className="progress-fill" />
+              </div>
+            </div>
+          )}
+          {stage === 'releasing' && release?.outcome === 'ready' && (
+            <p className="detail release-state">Your change is ready to go live. Going live is still to come.</p>
+          )}
+          {!turn && !releasing && application?.state === 'starting' && (
             <div className="application-state">
               <p className="detail">Starting your application, so you can try it…</p>
               <div className="progress-track" role="progressbar" aria-label="Starting your application">
@@ -622,12 +717,12 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
               </div>
             </div>
           )}
-          {!turn && application?.state === 'running' && (
+          {!turn && !releasing && application?.state === 'running' && (
             <p className="detail application-state">
               Your application is open in its own window. Try it, then say what to change.
             </p>
           )}
-          {!turn && application?.state === 'failed' && (
+          {!turn && !releasing && application?.state === 'failed' && (
             <p className="ai-error application-state">{applicationFailure(application.reason)}</p>
           )}
           {question && (
@@ -696,11 +791,16 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
           {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
         </div>
         {problem && <p className="problem">{problem}</p>}
-        {stage === 'prototyping' && (
+        {stage === 'prototyping' && !releasing && (
           <div className="release">
-            {/* Pressed only once the release run is built: when the change has
-                built, the application is running, and the AI is not working */}
-            <button type="button" disabled title="Releasing is not yet available.">
+            {/* Pressed once the change has built, the application is running,
+                and OfficeAssistant is not working */}
+            <button
+              type="button"
+              onClick={() => void pressRelease()}
+              disabled={!canRelease}
+              title={canRelease ? 'Get your change ready to go live.' : 'Release once your application is running.'}
+            >
               Release
             </button>
           </div>

@@ -1,0 +1,258 @@
+package net.officefloor.assistant;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Map;
+import java.util.regex.Pattern;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * <p>
+ * Has the AI do a stage of the {@link Release}, in a session of its own with
+ * the AI container, so a page closing or reloading never ends it.
+ * <p>
+ * The person is not asked while the change is released, so a question the AI
+ * asks is answered for them, telling it to decide.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class ReleaseAi implements Release.Ai {
+
+	/**
+	 * Answer to a question the AI asks during the release.
+	 */
+	static final String ANSWER = "Decide as you think best, as the person is not asked while the change is released.";
+
+	/**
+	 * Reason given when the AI container could not be reached, or the turn could
+	 * not be followed.
+	 */
+	static final String FAILED = "failed";
+
+	/**
+	 * Longest to wait for the AI container to answer a request.
+	 */
+	private static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+	/**
+	 * Most times in a row the events may not be read before the turn is taken as
+	 * failed, waiting a second between each.
+	 */
+	private static final int MAX_MISSED = 60;
+
+	/**
+	 * Format of an AI session identifier.
+	 */
+	private static final Pattern SESSION_ID = Pattern.compile("[a-f0-9]{32}");
+
+	/**
+	 * JSON mapper.
+	 */
+	private static final JsonMapper mapper = JsonMapper.builder().build();
+
+	/**
+	 * Address of the AI container.
+	 */
+	private final String aiUrl;
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param aiUrl Address of the AI container.
+	 */
+	public ReleaseAi(String aiUrl) {
+		this.aiUrl = aiUrl;
+	}
+
+	@Override
+	public Release.Turn turn(String project, String instruction) {
+		String id;
+		try {
+			HttpResponse<byte[]> started = AiClient.send(this.aiUrl, "POST", "/api/sessions",
+					json(Map.of("application", project)), "application/json", TIMEOUT);
+			id = (started.statusCode() == 201) ? mapper.readTree(started.body()).path("id").asString("") : "";
+			if (!SESSION_ID.matcher(id).matches()) {
+				return new Release.Turn(FAILED, null);
+			}
+		} catch (Exception ex) {
+			return new Release.Turn(FAILED, null);
+		}
+		try {
+			HttpResponse<byte[]> sent = AiClient.send(this.aiUrl, "POST", "/api/sessions/" + id + "/messages",
+					json(Map.of("text", instruction)), "application/json", TIMEOUT);
+			if (sent.statusCode() == 409) {
+				return new Release.Turn("signed_out", null);
+			} else if (sent.statusCode() != 202) {
+				return new Release.Turn(FAILED, null);
+			}
+			return this.follow(id);
+		} catch (Exception ex) {
+			return new Release.Turn(FAILED, null);
+		} finally {
+			try {
+				AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+			} catch (Exception ex) {
+				// Ended once the AI container next ends sessions
+			}
+		}
+	}
+
+	/**
+	 * Follows the session's events until the turn ends.
+	 */
+	private Release.Turn follow(String id) throws InterruptedException {
+		Events events = new Events(id);
+		int missed = 0;
+		while (missed < MAX_MISSED) {
+			try {
+				HttpResponse<InputStream> answer = AiClient.open(this.aiUrl, "/api/sessions/" + id + "/events",
+						events.last);
+				if (answer.statusCode() == 404) {
+					return new Release.Turn(FAILED, events.said);
+				} else if (answer.statusCode() == 200) {
+					missed = 0;
+					try (InputStream input = answer.body()) {
+						Release.Turn ended = events.read(input);
+						if (ended != null) {
+							return ended;
+						}
+					}
+				} else {
+					missed++;
+				}
+			} catch (InterruptedException ex) {
+				throw ex;
+			} catch (Exception ex) {
+				missed++;
+			}
+			Thread.sleep(1000);
+		}
+		return new Release.Turn(FAILED, events.said);
+	}
+
+	private static byte[] json(Object value) {
+		return mapper.writeValueAsString(value).getBytes(StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Reads the session's events.
+	 */
+	private class Events {
+
+		/**
+		 * Identifier of the session.
+		 */
+		private final String id;
+
+		/**
+		 * Identifier of the last event read.
+		 */
+		private long last = 0;
+
+		/**
+		 * What the AI last said.
+		 */
+		private String said = null;
+
+		private Events(String id) {
+			this.id = id;
+		}
+
+		/**
+		 * Reads the events, until the stream ends or the turn does.
+		 *
+		 * @return {@link Release.Turn} once ended, or <code>null</code> if the
+		 *         stream ended first.
+		 */
+		private Release.Turn read(InputStream input) throws Exception {
+			BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8));
+			long eventId = -1;
+			String name = null;
+			StringBuilder data = new StringBuilder();
+			String line;
+			while ((line = reader.readLine()) != null) {
+				if (line.isEmpty()) {
+					if (eventId >= 0) {
+						this.last = eventId;
+					}
+					Release.Turn ended = (name == null) ? null : this.handle(name, data.toString());
+					if (ended != null) {
+						return ended;
+					}
+					eventId = -1;
+					name = null;
+					data.setLength(0);
+				} else if (!line.startsWith(":")) {
+					int colon = line.indexOf(':');
+					String field = (colon < 0) ? line : line.substring(0, colon);
+					String value = (colon < 0) ? "" : line.substring(colon + 1);
+					if (value.startsWith(" ")) {
+						value = value.substring(1);
+					}
+					switch (field) {
+					case "id":
+						try {
+							eventId = Long.parseLong(value);
+						} catch (NumberFormatException ex) {
+							// Keep the previous identifier
+						}
+						break;
+					case "event":
+						name = value;
+						break;
+					case "data":
+						if (data.length() > 0) {
+							data.append('\n');
+						}
+						data.append(value);
+						break;
+					default:
+						break;
+					}
+				}
+			}
+			return null;
+		}
+
+		/**
+		 * Handles an event.
+		 *
+		 * @return {@link Release.Turn} once the turn ends, else <code>null</code>.
+		 */
+		private Release.Turn handle(String name, String data) throws Exception {
+			JsonNode json;
+			try {
+				json = mapper.readTree(data);
+			} catch (RuntimeException ex) {
+				return null; // ignore an event that can not be read
+			}
+			switch (name) {
+			case "message":
+				if (json.path("text").isString()) {
+					this.said = json.path("text").stringValue();
+				}
+				return null;
+			case "question":
+				AiClient.send(ReleaseAi.this.aiUrl, "POST", "/api/sessions/" + this.id + "/answers",
+						json(Map.of("id", json.path("id").asString(""), "answer", ANSWER)), "application/json",
+						TIMEOUT);
+				return null;
+			case "done":
+				String done = json.path("text").isString() ? json.path("text").stringValue() : null;
+				return new Release.Turn(null, (this.said != null) ? this.said : done);
+			case "error":
+				String reason = json.path("reason").isString() ? json.path("reason").stringValue() : FAILED;
+				return new Release.Turn(reason, this.said);
+			default:
+				return null;
+			}
+		}
+	}
+
+}

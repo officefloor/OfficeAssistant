@@ -132,6 +132,11 @@ public class Application {
 	private static final Duration RUN_TIMEOUT = Duration.ofMinutes(15);
 
 	/**
+	 * Longest a check takes, building and every test included.
+	 */
+	private static final Duration CHECK_TIMEOUT = Duration.ofMinutes(30);
+
+	/**
 	 * How often a running application is checked to still answer.
 	 */
 	static Duration watchInterval = Duration.ofSeconds(1);
@@ -160,8 +165,7 @@ public class Application {
 	}
 
 	/**
-	 * Obtains the {@link Runner} calling OfficeBuild's MCP server. A client is
-	 * made for each call, so a stop is never held behind a run.
+	 * Obtains the {@link Runner} calling OfficeBuild's MCP server.
 	 *
 	 * @param port Port of the MCP server.
 	 * @return {@link Runner}.
@@ -170,19 +174,7 @@ public class Application {
 		return new Runner() {
 
 			private Map<String, Object> call(String tool, Map<String, Object> arguments) throws Exception {
-				try (McpSyncClient client = McpClient
-						.sync(HttpClientStreamableHttpTransport.builder("http://127.0.0.1:" + port).build())
-						.requestTimeout(RUN_TIMEOUT).build()) {
-					client.initialize();
-					McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest(tool, arguments));
-					Object details = result.structuredContent();
-					if (details instanceof Map<?, ?> map) {
-						Map<String, Object> read = new LinkedHashMap<>();
-						map.forEach((key, value) -> read.put(String.valueOf(key), value));
-						return read;
-					}
-					return Map.of();
-				}
+				return callTool(port, tool, arguments, RUN_TIMEOUT);
 			}
 
 			@Override
@@ -220,6 +212,53 @@ public class Application {
 				}
 			}
 		};
+	}
+
+	/**
+	 * Calls a tool of OfficeBuild's MCP server. A client is made for each call,
+	 * so a stop is never held behind a run.
+	 *
+	 * @param port      Port of the MCP server.
+	 * @param tool      Tool.
+	 * @param arguments Arguments.
+	 * @param timeout   Longest the tool may take.
+	 * @return The tool's details, such as its <code>status</code>.
+	 * @throws Exception If the MCP server did not answer.
+	 */
+	static Map<String, Object> callTool(int port, String tool, Map<String, Object> arguments, Duration timeout)
+			throws Exception {
+		try (McpSyncClient client = McpClient
+				.sync(HttpClientStreamableHttpTransport.builder("http://127.0.0.1:" + port).build())
+				.requestTimeout(timeout).build()) {
+			client.initialize();
+			McpSchema.CallToolResult result = client.callTool(new McpSchema.CallToolRequest(tool, arguments));
+			Object details = result.structuredContent();
+			if (details instanceof Map<?, ?> map) {
+				Map<String, Object> read = new LinkedHashMap<>();
+				map.forEach((key, value) -> read.put(String.valueOf(key), value));
+				return read;
+			}
+			return Map.of();
+		}
+	}
+
+	/**
+	 * Checks the application with OfficeBuild's <code>check</code>, as the
+	 * release run judges each stage: every component built and every test run.
+	 *
+	 * @return <code>true</code> when it answers <code>checked</code>.
+	 */
+	public static boolean check() {
+		try {
+			Object status = callTool(MCP_PORT, "check", Map.of(), CHECK_TIMEOUT).get("status");
+			if (!"checked".equals(status)) {
+				System.err.println("The application did not pass its check: " + status);
+			}
+			return "checked".equals(status);
+		} catch (Exception ex) {
+			System.err.println("The application could not be checked, as OfficeBuild's MCP server did not answer: " + ex);
+			return false;
+		}
 	}
 
 	/**

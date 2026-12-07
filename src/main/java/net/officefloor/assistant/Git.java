@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -188,6 +189,210 @@ public class Git {
 			return true;
 		} catch (GitException ex) {
 			return false;
+		}
+	}
+
+	/**
+	 * Obtains the commit a branch is at.
+	 *
+	 * @param revision Branch, or another revision, such as <code>HEAD</code>.
+	 * @return Commit.
+	 * @throws GitException If fails, as when there is no such branch.
+	 */
+	public String commit(String revision) throws GitException {
+		return this.run("find " + revision, "rev-parse", "--verify", "--quiet", revision + "^{commit}").strip();
+	}
+
+	/**
+	 * Determines whether a branch exists.
+	 *
+	 * @param branch Branch.
+	 * @return <code>true</code> if it does.
+	 */
+	public boolean hasBranch(String branch) {
+		try {
+			this.commit("refs/heads/" + branch);
+			return true;
+		} catch (GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Obtains the commit two revisions last had in common, such as where a
+	 * change left {@link #MAIN}.
+	 *
+	 * @param first  Revision.
+	 * @param second Revision.
+	 * @return Commit.
+	 * @throws GitException If fails.
+	 */
+	public String mergeBase(String first, String second) throws GitException {
+		return this.run("find where " + second + " started", "merge-base", first, second).strip();
+	}
+
+	/**
+	 * Works on another branch, throwing away what is not committed in the files
+	 * Git follows.
+	 *
+	 * @param branch Branch.
+	 * @throws GitException If fails.
+	 */
+	public void switchTo(String branch) throws GitException {
+		this.run("switch to " + branch, "switch", "--quiet", "--discard-changes", branch);
+	}
+
+	/**
+	 * Deletes a branch, which must not be the one worked on.
+	 *
+	 * @param branch Branch.
+	 * @throws GitException If fails.
+	 */
+	public void deleteBranch(String branch) throws GitException {
+		this.run("delete " + branch, "branch", "--quiet", "-D", branch);
+	}
+
+	/**
+	 * Moves the branch worked on to a commit, with its files as they were then,
+	 * and removes files Git does not follow, apart from those it ignores.
+	 *
+	 * @param revision Revision, such as <code>HEAD~1</code>.
+	 * @throws GitException If fails.
+	 */
+	public void resetTo(String revision) throws GitException {
+		this.run("reset", "reset", "--quiet", "--hard", revision);
+		this.run("clean", "clean", "-d", "--force", "--quiet");
+	}
+
+	/**
+	 * Determines whether anything is not committed, apart from what Git ignores.
+	 *
+	 * @return <code>true</code> when everything is committed.
+	 * @throws GitException If fails.
+	 */
+	public boolean isClean() throws GitException {
+		return this.run("read the status", "status", "--porcelain").isBlank();
+	}
+
+	/**
+	 * Lists the files of a folder that differ from a revision, counting what is
+	 * not yet committed, apart from what Git ignores.
+	 *
+	 * @param revision  Revision compared with.
+	 * @param path      Folder in the project, such as <code>tests</code>.
+	 * @param withAdded Whether files added count, or only those changed or
+	 *                  removed.
+	 * @return Paths of the files.
+	 * @throws GitException If fails.
+	 */
+	public List<String> changed(String revision, String path, boolean withAdded) throws GitException {
+		this.run("add", "add", "--all");
+		List<String> command = new ArrayList<>(List.of("diff", "--cached", "--name-only", "--no-renames"));
+		if (!withAdded) {
+			command.add("--diff-filter=a");
+		}
+		command.addAll(List.of(revision, "--", path));
+		List<String> files = new ArrayList<>();
+		for (String line : this.run("compare " + path, command.toArray(String[]::new)).split("\\R")) {
+			if (!line.isBlank()) {
+				files.add(line.strip());
+			}
+		}
+		return files;
+	}
+
+	/**
+	 * Writes what changed between two revisions, as one diff, leaving out
+	 * folders.
+	 *
+	 * @param file     File written.
+	 * @param from     Revision before.
+	 * @param to       Revision after.
+	 * @param excluded Folders left out.
+	 * @throws GitException If fails.
+	 */
+	public void diff(Path file, String from, String to, String... excluded) throws GitException {
+		List<String> command = new ArrayList<>(
+				List.of("diff", "--no-color", "--output=" + file.toAbsolutePath(), from, to, "--", "."));
+		for (String folder : excluded) {
+			command.add(":(exclude)" + folder);
+		}
+		this.run("write the diff", command.toArray(String[]::new));
+	}
+
+	/**
+	 * Makes paths as they are on another branch, removing what that branch does
+	 * not have.
+	 *
+	 * @param branch Branch.
+	 * @param paths  Paths in the project.
+	 * @throws GitException If fails.
+	 */
+	public void takeFrom(String branch, String... paths) throws GitException {
+		List<String> remove = new ArrayList<>(List.of("rm", "-r", "-q", "--force", "--ignore-unmatch", "--"));
+		remove.addAll(List.of(paths));
+		this.run("remove what is taken", remove.toArray(String[]::new));
+		List<String> clean = new ArrayList<>(List.of("clean", "-d", "--force", "--quiet", "--"));
+		clean.addAll(List.of(paths));
+		this.run("clean what is taken", clean.toArray(String[]::new));
+		List<String> found = new ArrayList<>();
+		for (String path : paths) {
+			if (this.has(branch, path)) {
+				found.add(path);
+			}
+		}
+		if (!found.isEmpty()) {
+			List<String> take = new ArrayList<>(List.of("checkout", branch, "--"));
+			take.addAll(found);
+			this.run("take from " + branch, take.toArray(String[]::new));
+		}
+	}
+
+	/**
+	 * Lists the values of a trailer in the messages of commits.
+	 *
+	 * @param trailer Trailer, such as <code>Release-Stage</code>.
+	 * @param range   Commits, such as <code>main..HEAD</code>, or
+	 *                <code>-1</code> with a revision for only that commit.
+	 * @return Values, newest first.
+	 * @throws GitException If fails.
+	 */
+	public List<String> trailers(String trailer, String... range) throws GitException {
+		List<String> command = new ArrayList<>(
+				List.of("log", "--format=%(trailers:key=" + trailer + ",valueonly,separator=%x2C)"));
+		command.addAll(List.of(range));
+		List<String> values = new ArrayList<>();
+		for (String line : this.run("read the trailers", command.toArray(String[]::new)).split("\\R")) {
+			for (String value : line.split(",")) {
+				if (!value.isBlank()) {
+					values.add(value.strip());
+				}
+			}
+		}
+		return values;
+	}
+
+	/**
+	 * Has Git ignore a path in this project only, without changing its
+	 * <code>.gitignore</code>.
+	 *
+	 * @param pattern Pattern, such as <code>.release/</code>.
+	 * @throws GitException If fails.
+	 */
+	public void ignore(String pattern) throws GitException {
+		Path exclude = this.folder.resolve(".git").resolve("info").resolve("exclude");
+		try {
+			String current = Files.isRegularFile(exclude)
+					? Files.readString(exclude, StandardCharsets.UTF_8)
+					: "";
+			if (current.lines().noneMatch(pattern::equals)) {
+				Files.createDirectories(exclude.getParent());
+				Files.writeString(exclude,
+						current + ((current.isEmpty() || current.endsWith("\n")) ? "" : "\n") + pattern + "\n",
+						StandardCharsets.UTF_8);
+			}
+		} catch (IOException ex) {
+			throw new GitException("ignore " + pattern);
 		}
 	}
 
