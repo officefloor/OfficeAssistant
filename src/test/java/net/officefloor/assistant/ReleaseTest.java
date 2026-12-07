@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -35,6 +36,58 @@ import org.junit.jupiter.api.io.TempDir;
 public class ReleaseTest {
 
 	private static final String ID = "2026-12-05T10-15-00Z";
+
+	/**
+	 * The seed users: a customer and an administrator.
+	 */
+	private static final String SEED_USERS = """
+			{
+			  "alice": { "password": "try-it-locally", "groups": [ "customer" ] },
+			  "bob": { "password": "try-it-locally", "groups": [ "customer" ] },
+			  "boss": { "password": "try-it-locally", "groups": [ "admin", "customer" ] }
+			}
+			""";
+
+	/**
+	 * An endpoint of the API.
+	 */
+	private static final String ORDERS_API = "app/src/main/resources/officefloor/rest/api/orders.GET.yml";
+
+	/**
+	 * A security report with no endpoint to attack, finding nothing.
+	 */
+	private static final String NOT_FIXED_REPORT = """
+			{
+			  "version": 1,
+			  "attacks": [],
+			  "findings": [
+			    { "issue": "Orders were open to all.", "where": "GET /api/orders", "fixed": false, "severity": "high" },
+			    { "issue": "No limit on the page size.", "where": "GET /api/orders", "fixed": false, "severity": "low" }
+			  ]
+			}
+			""";
+
+	private static final String NOTHING_FOUND = "{ \"version\": 1, \"attacks\": [], \"findings\": [] }";
+
+	/**
+	 * A security report attacking the orders signed out and as each role, with
+	 * one finding fixed, and one below the severity followed up left.
+	 */
+	private static final String ATTACKED = """
+			{
+			  "version": 1,
+			  "attacks": [
+			    { "endpoint": "GET /api/orders", "as": "signed_out", "tried": "Read the orders", "outcome": "refused" },
+			    { "endpoint": "GET /api/orders", "as": "alice", "tried": "Read bob's orders", "outcome": "issue" },
+			    { "endpoint": "GET /api/orders", "as": "boss", "tried": "Huge page size", "outcome": "allowed" }
+			  ],
+			  "findings": [
+			    { "issue": "Orders were open to all.", "where": "GET /api/orders", "severity": "high", "fixed": true,
+			      "test": "tests/security.spec.ts" },
+			    { "issue": "No limit on the page size.", "where": "GET /api/orders", "severity": "low", "fixed": false }
+			  ]
+			}
+			""";
 
 	private static final String PROJECT = "cake-orders";
 
@@ -77,6 +130,11 @@ public class ReleaseTest {
 	 * Commit each check measured the change since.
 	 */
 	private final List<String> since = new ArrayList<>();
+
+	/**
+	 * What the security tools answer, with the quality.
+	 */
+	private Map<String, Object> securityTools = Map.of("status", "scanned", "findings", List.of());
 
 	/**
 	 * How much of the change the tests ran, as <code>check</code> answers it.
@@ -126,6 +184,8 @@ public class ReleaseTest {
 		Files.writeString(this.project.resolve("changes/README.md"), "Each change's history.\n");
 		Files.writeString(this.project.resolve("tests/greeting.spec.ts"), "greeting\n");
 		Files.writeString(this.project.resolve("seed/README.md"), "Seed data.\n");
+		Files.createDirectories(this.project.resolve("seed/users"));
+		Files.writeString(this.project.resolve("seed/users/customers.json"), SEED_USERS);
 		Files.writeString(this.project.resolve(".gitignore"), "target/\n");
 		this.git("init", "--quiet", "--initial-branch=main");
 		this.commit("Set up");
@@ -181,7 +241,8 @@ public class ReleaseTest {
 				if (isQuality && !ReleaseTest.this.quality) {
 					return Release.Checked.of(Release.QUALITY_FAILED);
 				}
-				return new Release.Checked(Release.CHECKED, (since == null) ? null : ReleaseTest.this.coverage);
+				return new Release.Checked(Release.CHECKED, (since == null) ? null : ReleaseTest.this.coverage,
+						isQuality ? ReleaseTest.this.securityTools : null);
 			}
 
 			@Override
@@ -216,10 +277,10 @@ public class ReleaseTest {
 				assertEquals("{\"usage\":\"page\"}\n", this.read("changes/" + ID + "/0002.usage.jsonl"));
 				assertTrue(this.read("AGENTS.md").contains("This change is `" + ID + "`, being released."));
 				this.write("pom.xml", "<project><!-- orders, cleanly --></project>\n");
+				this.write(ORDERS_API, "service: {}\n");
 				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 			} else {
-				this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [ { \"issue\":"
-						+ " \"Orders were open to all.\", \"where\": \"GET /api/orders\", \"fixed\": true } ] }");
+				this.write("changes/" + ID + "/security.json", ATTACKED);
 				this.write("tests/security.spec.ts", "only their own orders\n");
 			}
 			return new Release.Turn(null, "Done.");
@@ -240,6 +301,12 @@ public class ReleaseTest {
 		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null), this.instructions.get(1));
 		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
 		assertEquals(3, this.checked.get());
+		assertEquals("""
+				{
+				  "version" : 1,
+				  "findings" : [ ]
+				}
+				""", this.read("changes/" + ID + "/security-found.json"), "The tools ran, finding nothing");
 		assertEquals(List.of(false, true, true), this.qualities, "Quality from the clean code on");
 		String main = this.git("rev-parse", "main").get(0);
 		assertEquals(Arrays.asList(null, main, main), this.since, "Measured from the clean code on");
@@ -399,19 +466,140 @@ public class ReleaseTest {
 				this.write("tests/orders.spec.ts", "orders\n");
 			} else if (instruction.contains("the clean code stage")) {
 				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else if (instruction.contains("the security stage.")) {
+				this.write("changes/" + ID + "/security.json", NOT_FIXED_REPORT);
+			}
+			// The follow up fixes nothing
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// Each try followed up once, naming only the finding to fix
+		assertEquals(2 + (2 * Release.TRIES), this.instructions.size());
+		String followUp = Release.followUpInstruction(ID,
+				List.of("high: Orders were open to all. (GET /api/orders)"));
+		assertEquals(followUp, this.instructions.get(3));
+		assertEquals(followUp, this.instructions.get(5));
+		assertFalse(followUp.contains("No limit"), "Below the severity followed up");
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("security", view.stage());
+		assertEquals(Release.NOT_FIXED, view.status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void theFollowUpFixesWhatMatters() throws Exception {
+		this.securityTools = Map.of("status", "scanned", "findings", List.of(
+				Map.of("source", "secrets", "rule", "aws_access_key", "file", "app/Keys.java", "line", 2, "severity",
+						"critical", "message", "An AWS access key is in the code"),
+				Map.of("source", "secrets", "rule", "named_secret", "file", "app/Mail.java", "line", 9, "severity",
+						"medium", "message", "A value named like a secret is in the code")));
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else if (instruction.contains("the security stage.")) {
+				this.write("changes/" + ID + "/security.json", NOT_FIXED_REPORT);
 			} else {
-				this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [ { \"issue\":"
-						+ " \"Orders were open to all.\", \"where\": \"GET /api/orders\", \"fixed\": false } ] }");
+				// The follow up fixes the finding, with its test, and the key
+				this.write("changes/" + ID + "/security.json",
+						NOT_FIXED_REPORT.replace("\"fixed\": false, \"severity\": \"high\"",
+								"\"fixed\": true, \"severity\": \"high\", \"test\": \"tests/security.spec.ts\""));
+				this.write("tests/security.spec.ts", "only their own orders\n");
+				this.securityTools = Map.of("status", "scanned", "findings",
+						List.of(this.securityTools.get("findings") instanceof List<?> found ? found.get(1) : null));
 			}
 			return new Release.Turn(null, "Done.");
 		};
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(2 + Release.TRIES, this.instructions.size());
+		assertEquals(Release.followUpInstruction(ID, List.of("high: Orders were open to all. (GET /api/orders)",
+				"critical: An AWS access key is in the code (app/Keys.java:2)")), this.instructions.get(3));
+		assertEquals(4, this.instructions.size(), "Followed up once, then passed");
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+
+		// The tools' finding below the severity followed up, kept for a later change
+		String kept = this.read("changes/" + ID + "/security-found.json");
+		assertTrue(kept.contains("\"file\" : \"app/Mail.java\""), kept);
+		assertFalse(kept.contains("app/Keys.java"), kept);
+		assertTrue(this.git("status", "--porcelain").isEmpty(), "Kept in the stage's commit");
+	}
+
+	@Test
+	public void goesBackWhenAnEndpointIsNotAttacked() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				this.write(ORDERS_API, "service: {}\n");
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else {
+				// Never tried as an administrator
+				this.write("changes/" + ID + "/security.json", ATTACKED.replace("\"boss\"", "\"bob\""));
+				this.write("tests/security.spec.ts", "only their own orders\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2 + Release.TRIES, this.instructions.size(), "Not followed up, as nothing was found to fix");
+		assertTrue(this.instructions.get(3).contains("The last try failed: not_attacked"), this.instructions.get(3));
+		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenAFixHasNoTest() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				this.write(ORDERS_API, "service: {}\n");
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else {
+				this.write("changes/" + ID + "/security.json", ATTACKED);
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.NO_TEST, this.release.view(this.project, PROJECT).status());
+	}
+
+	@Test
+	public void goesBackWhenTheSecurityToolsCanNotRun() throws Exception {
+		this.securityTools = Map.of("status", "not_scanned", "message", "Could not");
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals("security", view.stage());
-		assertEquals(Release.NOT_FIXED, view.status());
-		this.assertAsItWas();
+		assertEquals(Release.CHECK_FAILED, view.status());
+	}
+
+	@Test
+	public void readsTheEndpointsAndSeedUsers() throws Exception {
+		this.write(ORDERS_API, "");
+		this.write("app/src/main/resources/officefloor/rest/api/orders/{id}/approve.POST.yml", "");
+		this.write("app/src/main/resources/officefloor/rest/api/notes.txt", "");
+		this.write("app/target/classes/officefloor/rest/api/old.GET.yml", "");
+		assertEquals(List.of("GET /api/orders", "POST /api/orders/{id}/approve"), Release.endpoints(this.project));
+		assertEquals(Map.of("alice", Set.of("customer"), "bob", Set.of("customer"), "boss", Set.of("admin", "customer")),
+				Release.seedUsers(this.project));
+
+		// Every role, and signed out
+		Map<String, Set<String>> users = Release.seedUsers(this.project);
+		List<String> endpoints = List.of("GET /api/orders");
+		assertTrue(Release.isAttacked(json(ATTACKED), endpoints, users));
+		assertFalse(Release.isAttacked(json(ATTACKED.replace("\"signed_out\"", "\"bob\"")), endpoints, users));
+		assertFalse(Release.isAttacked(json(ATTACKED), List.of("GET /api/orders", "POST /api/orders"), users));
+		assertTrue(Release.isAttacked(json(NOTHING_FOUND), List.of(), users), "Nothing to attack");
+		assertTrue(Release.isAttacked(json(ATTACKED), endpoints, Map.of()), "No users, so only signed out");
 	}
 
 	@Test
@@ -737,13 +925,18 @@ public class ReleaseTest {
 		assertFalse(Release.isSummary(json("{ \"version\": 1, \"summary\": \" \" }")));
 		assertFalse(Release.isSummary(json("{ \"version\": 2, \"summary\": \"Orders.\" }")));
 		assertFalse(Release.isSummary(null));
-		assertTrue(Release.isReport(json("{ \"version\": 1, \"findings\": [] }")));
-		assertTrue(Release.isReport(
-				json("{ \"version\": 1, \"findings\": [ { \"issue\": \"A\", \"where\": \"B\", \"fixed\": true } ] }")));
-		assertFalse(Release.isReport(json("{ \"version\": 1 }")));
-		assertFalse(Release.isReport(
-				json("{ \"version\": 1, \"findings\": [ { \"issue\": \"A\", \"where\": \"B\", \"fixed\": \"yes\" } ] }")));
-		assertFalse(Release.isReport(json("{ \"version\": 1, \"findings\": [ { \"where\": \"B\", \"fixed\": true } ] }")));
+		assertTrue(Release.isReport(json(NOTHING_FOUND)));
+		assertTrue(Release.isReport(json(ATTACKED)));
+		assertFalse(Release.isReport(json("{ \"version\": 1, \"findings\": [] }")), "No attacks");
+		assertFalse(Release.isReport(json("{ \"version\": 2, \"attacks\": [], \"findings\": [] }")));
+		assertFalse(Release.isReport(json(ATTACKED.replace("\"refused\"", "\"blocked\""))), "Fixed outcomes");
+		assertFalse(Release.isReport(json(ATTACKED.replace("\"tried\": \"Read the orders\"", "\"tried\": \" \""))));
+		assertFalse(Release.isReport(json(ATTACKED.replace("\"severity\": \"low\"", "\"severity\": \"minor\""))));
+		assertFalse(Release.isReport(json(ATTACKED.replace("\"fixed\": true", "\"fixed\": \"yes\""))));
+		assertFalse(Release.isReport(json(ATTACKED.replace("\"test\": \"tests/security.spec.ts\"", "\"test\": 1"))));
+		assertTrue(Release.isAtLeast("critical", "high"));
+		assertFalse(Release.isAtLeast("medium", "high"));
+		assertTrue(Release.isAtLeast("unknown", "high"), "Never quietly let through");
 		assertTrue(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"looks_only\" }")));
 		assertTrue(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"configuration_only\" }")));
 		assertFalse(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"too hard to test\" }")));
@@ -779,7 +972,7 @@ public class ReleaseTest {
 		} else if (instruction.contains("the clean code stage")) {
 			this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 		} else {
-			this.write("changes/" + ID + "/security.json", "{ \"version\": 1, \"findings\": [] }");
+			this.write("changes/" + ID + "/security.json", NOTHING_FOUND);
 		}
 	}
 

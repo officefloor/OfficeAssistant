@@ -267,8 +267,22 @@ public class Release {
 	 * @param coverage How much of the change the tests ran, as OfficeBuild's
 	 *                 <code>check</code> answers it, or <code>null</code> when
 	 *                 not measured.
+	 * @param security What the security tools found, as OfficeBuild's
+	 *                 <code>check</code> answers it with the quality, or
+	 *                 <code>null</code>.
 	 */
-	public record Checked(String status, Map<String, Object> coverage) {
+	public record Checked(String status, Map<String, Object> coverage, Map<String, Object> security) {
+
+		/**
+		 * Answers a status and how much of the change the tests ran.
+		 *
+		 * @param status   Status.
+		 * @param coverage How much of the change the tests ran, or
+		 *                 <code>null</code>.
+		 */
+		public Checked(String status, Map<String, Object> coverage) {
+			this(status, coverage, null);
+		}
 
 		/**
 		 * Answers a status, with nothing measured.
@@ -350,6 +364,58 @@ public class Release {
 	public static final int SECURITY_VERSION = 1;
 
 	/**
+	 * File of what the security tools found below {@link #FOLLOW_UP_SEVERITY},
+	 * kept for a later change, in the change's folder.
+	 */
+	public static final String SECURITY_FOUND_FILE = "security-found.json";
+
+	/**
+	 * Version of {@link #SECURITY_FOUND_FILE}.
+	 */
+	public static final int SECURITY_FOUND_VERSION = 1;
+
+	/**
+	 * Severities of a finding, most severe first.
+	 */
+	public static final List<String> SEVERITIES = List.of("critical", "high", "medium", "low");
+
+	/**
+	 * Least severity of a finding not fixed that gets one follow up turn, and
+	 * fails the stage when still not fixed.
+	 */
+	public static final String FOLLOW_UP_SEVERITY = "high";
+
+	/**
+	 * Outcomes of an attack.
+	 */
+	public static final Set<String> ATTACK_OUTCOMES = Set.of("refused", "allowed", "issue");
+
+	/**
+	 * Who an attack was tried as, when not signed in.
+	 */
+	public static final String SIGNED_OUT = "signed_out";
+
+	/**
+	 * Folder of the API's paths, in a module's resources.
+	 */
+	static final String API_FOLDER = "src/main/resources/officefloor/rest";
+
+	/**
+	 * Methods of an API's path, ending its file's name.
+	 */
+	private static final List<String> METHODS = List.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS");
+
+	/**
+	 * Folders never holding the application's own API.
+	 */
+	private static final Set<String> NOT_SOURCE = Set.of(".git", "node_modules", "target", "dist", ".release");
+
+	/**
+	 * Folder of the seed users, each pool a JSON file.
+	 */
+	static final String SEED_USERS = "seed/users";
+
+	/**
 	 * Folder of what OfficeAssistant writes for the release, which Git ignores.
 	 */
 	public static final String WORK_FOLDER = ".release";
@@ -426,6 +492,18 @@ public class Release {
 	 * Status of the security stage with a finding not fixed.
 	 */
 	public static final String NOT_FIXED = "not_fixed";
+
+	/**
+	 * Status of the security stage when an endpoint was not attacked signed out
+	 * and as a seed user of each role.
+	 */
+	public static final String NOT_ATTACKED = "not_attacked";
+
+	/**
+	 * Status of the security stage when a finding fixed names no test in
+	 * <code>tests</code> repeating its attack.
+	 */
+	public static final String NO_TEST = "no_test";
 
 	/**
 	 * Status when the run itself failed, such as Git failing.
@@ -601,10 +679,11 @@ public class Release {
 					+ RELEASE_FILE + "`, as At the release in AGENTS.md says. Then use check until it passes.";
 			break;
 		case SECURITY:
-			instruction = "Release the change " + id + ": the security stage. Check the code and the running"
-					+ " application as a penetration test would, fix every issue found, and write `" + folder + "/"
-					+ SECURITY_FILE + "`, as At the release in AGENTS.md says. Never change or remove a test already"
-					+ " there. Then use check until it passes.";
+			instruction = "Release the change " + id + ": the security stage. Attack the running application"
+					+ " as a person trying to break in would: every endpoint signed out, and as a seed user of each"
+					+ " role, and read the code. Fix every issue found, each with a test repeating its attack, and"
+					+ " write `" + folder + "/" + SECURITY_FILE + "`, as At the release in AGENTS.md says. Never"
+					+ " change or remove a test already there. Then use check until it passes.";
 			break;
 		default:
 			throw new IllegalArgumentException("No instruction for " + stage);
@@ -643,7 +722,11 @@ public class Release {
 		case NO_REPORT:
 			return "`" + SECURITY_FILE + "` is missing or not valid";
 		case NOT_FIXED:
-			return "a finding is not fixed";
+			return "a finding at or above " + FOLLOW_UP_SEVERITY + " severity is not fixed";
+		case NOT_ATTACKED:
+			return "an endpoint in `officefloor/rest` was not attacked signed out and as a seed user of each role";
+		case NO_TEST:
+			return "a finding fixed names no test in `" + TESTS + "` repeating its attack";
 		default:
 			return "the turn ended with that reason";
 		}
@@ -668,6 +751,16 @@ public class Release {
 	 * {@link Checker}.
 	 */
 	private final Checker checker;
+
+	/**
+	 * What the last check answered, only used by the run.
+	 */
+	private Checked lastChecked;
+
+	/**
+	 * Findings the security stage's follow up names, only used by the run.
+	 */
+	private List<String> followUp = List.of();
 
 	/**
 	 * Run once the run ends, to start the application for the person again.
@@ -990,6 +1083,43 @@ public class Release {
 	}
 
 	/**
+	 * Has the AI do the security stage's one follow up, naming only the findings
+	 * to fix. A busy provider is waited for, and asked once more.
+	 */
+	private Turn followUpTurn(String project, String id, int attempt) throws InterruptedException {
+		String instruction = followUpInstruction(id, this.followUp);
+		this.progress(Stage.SECURITY, attempt, NOT_FIXED);
+		Turn turn = this.ai.turn(project, instruction);
+		this.said(turn.said());
+		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
+			this.progress(Stage.SECURITY, attempt, BUSY);
+			this.waitWhileBusy();
+			if (this.isCancelled()) {
+				return turn;
+			}
+			this.progress(Stage.SECURITY, attempt, NOT_FIXED);
+			turn = this.ai.turn(project, instruction + " " + CARRY_ON);
+			this.said(turn.said());
+		}
+		return turn;
+	}
+
+	/**
+	 * Obtains the instruction for the security stage's one follow up.
+	 *
+	 * @param id       Identifier of the change.
+	 * @param findings Findings to fix, each its severity, what it is, and
+	 *                 where.
+	 * @return Instruction.
+	 */
+	static String followUpInstruction(String id, List<String> findings) {
+		return "Release the change " + id + ": the security stage's follow up. Fix only these findings, without"
+				+ " looking for more:\n" + String.join("\n", findings) + "\nThen mark each of your own fixed in `"
+				+ Change.CHANGES + "/" + id + "/" + SECURITY_FILE + "`, naming the test that repeats its attack,"
+				+ " and use check until it passes. Never change or remove a test already there.";
+	}
+
+	/**
 	 * Has the AI do a turn. A busy provider is waited for, and asked once more.
 	 */
 	private Turn turn(String project, Stage stage, String id, String failed, int attempt, boolean carryOn)
@@ -1124,6 +1254,25 @@ public class Release {
 						continue;
 					}
 					status = this.judge(stage, git, folder, id);
+					if ((stage == Stage.SECURITY) && NOT_FIXED.equals(status) && !this.followUp.isEmpty()) {
+						// One follow up, naming only what must be fixed, never looking again
+						Turn followed = this.followUpTurn(project, id, attempt);
+						if (this.isCancelled()) {
+							break;
+						}
+						if (followed.reason() != null) {
+							if (PAUSING.contains(followed.reason())) {
+								if (this.pause(folder, new Paused(stage, attempt, status, followed.reason()))) {
+									paused = true;
+									return;
+								}
+								break;
+							}
+							status = followed.reason();
+							continue;
+						}
+						status = this.judge(stage, git, folder, id);
+					}
 					if (PASSED.equals(status)) {
 						git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
 								this.author(this.provider.get()));
@@ -1241,24 +1390,214 @@ public class Release {
 			}
 			break;
 		case SECURITY:
-			JsonNode report = read(changeFolder.resolve(SECURITY_FILE));
-			if (!isReport(report)) {
-				return NO_REPORT;
-			}
-			for (JsonNode finding : report.path("findings")) {
-				if (!finding.path("fixed").booleanValue()) {
-					return NOT_FIXED;
-				}
-			}
-			if (!git.changed("HEAD", TESTS, false).isEmpty()) {
-				return TESTS_CHANGED;
-			}
-			break;
+			return this.judgeSecurity(git, folder, changeFolder);
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
 		// The code to release, so how much of the change its tests run is measured
 		return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+	}
+
+	/**
+	 * Judges the security stage: the attack covers every endpoint, each fix has
+	 * its test, and the findings at or above {@link #FOLLOW_UP_SEVERITY}, the
+	 * AI's and the tools', are fixed. The tools' findings below it are kept.
+	 */
+	private String judgeSecurity(Git git, Path folder, Path changeFolder) throws Git.GitException {
+		this.followUp = List.of();
+		JsonNode report = read(changeFolder.resolve(SECURITY_FILE));
+		if (!isReport(report)) {
+			return NO_REPORT;
+		}
+		if (!git.changed("HEAD", TESTS, false).isEmpty()) {
+			return TESTS_CHANGED;
+		}
+		if (!isAttacked(report, endpoints(folder), seedUsers(folder))) {
+			return NOT_ATTACKED;
+		}
+		for (JsonNode finding : report.path("findings")) {
+			if (finding.path("fixed").booleanValue() && !isTest(folder, finding.path("test").asString(""))) {
+				return NO_TEST;
+			}
+		}
+		String checked = this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+		if (!PASSED.equals(checked)) {
+			return checked;
+		}
+		Map<String, Object> security = (this.lastChecked == null) ? null : this.lastChecked.security();
+		if ((security == null) || !(security.get("findings") instanceof List<?> found)) {
+			// Secrets not looked for, so not released
+			return CHECK_FAILED;
+		}
+
+		// Only the findings that matter are followed up, the rest kept
+		List<String> toFix = new java.util.ArrayList<>();
+		for (JsonNode finding : report.path("findings")) {
+			if (!finding.path("fixed").booleanValue()
+					&& isAtLeast(finding.path("severity").asString(""), FOLLOW_UP_SEVERITY)) {
+				toFix.add(finding.path("severity").asString() + ": " + finding.path("issue").asString() + " ("
+						+ finding.path("where").asString() + ")");
+			}
+		}
+		List<Map<String, Object>> kept = new java.util.ArrayList<>();
+		for (Object each : found) {
+			if (each instanceof Map<?, ?> finding) {
+				String severity = String.valueOf(finding.get("severity"));
+				String where = finding.get("file") + ":" + finding.get("line");
+				if (isAtLeast(severity, FOLLOW_UP_SEVERITY)) {
+					toFix.add(severity + ": " + finding.get("message") + " (" + where + ")");
+				} else {
+					Map<String, Object> keep = new LinkedHashMap<>();
+					for (String key : List.of("source", "rule", "file", "line", "severity", "message")) {
+						keep.put(key, finding.get(key));
+					}
+					kept.add(keep);
+				}
+			}
+		}
+		if (!toFix.isEmpty()) {
+			this.followUp = toFix;
+			return NOT_FIXED;
+		}
+		Map<String, Object> recorded = new LinkedHashMap<>();
+		recorded.put("version", SECURITY_FOUND_VERSION);
+		recorded.put("findings", kept);
+		try {
+			Files.writeString(changeFolder.resolve(SECURITY_FOUND_FILE),
+					mapper.writerWithDefaultPrettyPrinter().writeValueAsString(recorded) + "\n", StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("What the security tools found could not be kept: " + ex.getMessage());
+		}
+		return PASSED;
+	}
+
+	/**
+	 * Determines whether a severity is at or above another.
+	 *
+	 * @param severity  Severity.
+	 * @param threshold Severity to be at or above.
+	 * @return <code>true</code> when it is. An unknown severity is.
+	 */
+	static boolean isAtLeast(String severity, String threshold) {
+		int index = SEVERITIES.indexOf(severity);
+		// Unknown taken as severe, so it is never quietly let through
+		return (index < 0) || (index <= SEVERITIES.indexOf(threshold));
+	}
+
+	/**
+	 * Lists the endpoints of the application's API, from the paths in each
+	 * module's <code>officefloor/rest</code>, such as
+	 * <code>GET /api/orders/{id}</code> for
+	 * <code>api/orders/{id}.GET.yml</code>.
+	 *
+	 * @param folder Project's folder.
+	 * @return Endpoints, sorted.
+	 */
+	static List<String> endpoints(Path folder) {
+		java.util.TreeSet<String> endpoints = new java.util.TreeSet<>();
+		try (Stream<Path> files = Files.walk(folder, 12)) {
+			files.filter(Files::isRegularFile).forEach((file) -> {
+				Path relative = folder.relativize(file);
+				for (Path part : relative) {
+					if (NOT_SOURCE.contains(part.toString())) {
+						return;
+					}
+				}
+				String path = relative.toString().replace('\\', '/');
+				int api = path.indexOf(API_FOLDER + "/");
+				if (api < 0) {
+					return;
+				}
+				String route = path.substring(api + API_FOLDER.length());
+				for (String method : METHODS) {
+					String ending = "." + method + ".yml";
+					if (route.endsWith(ending)) {
+						endpoints.add(method + " " + route.substring(0, route.length() - ending.length()));
+					}
+				}
+			});
+		} catch (IOException | java.io.UncheckedIOException ex) {
+			System.err.println("The endpoints could not be listed: " + ex.getMessage());
+		}
+		return List.copyOf(endpoints);
+	}
+
+	/**
+	 * Reads the seed users and their groups, from each pool in
+	 * <code>seed/users</code>.
+	 *
+	 * @param folder Project's folder.
+	 * @return Each user's groups, by user name.
+	 */
+	static Map<String, Set<String>> seedUsers(Path folder) {
+		Map<String, Set<String>> users = new java.util.TreeMap<>();
+		Path pools = folder.resolve(SEED_USERS);
+		if (!Files.isDirectory(pools)) {
+			return users;
+		}
+		try (Stream<Path> files = Files.list(pools)) {
+			for (Path pool : files.filter((file) -> file.toString().endsWith(".json")).sorted().toList()) {
+				JsonNode read = read(pool);
+				if ((read == null) || !read.isObject()) {
+					continue;
+				}
+				for (Map.Entry<String, JsonNode> user : read.properties()) {
+					Set<String> groups = new java.util.TreeSet<>();
+					for (JsonNode group : user.getValue().path("groups")) {
+						if (group.isString()) {
+							groups.add(group.stringValue());
+						}
+					}
+					users.computeIfAbsent(user.getKey(), (name) -> new java.util.TreeSet<>()).addAll(groups);
+				}
+			}
+		} catch (IOException ex) {
+			System.err.println("The seed users could not be read: " + ex.getMessage());
+		}
+		return users;
+	}
+
+	/**
+	 * Determines whether every endpoint was attacked signed out, and as a seed
+	 * user holding each role.
+	 *
+	 * @param report    Content of {@link #SECURITY_FILE}, already valid.
+	 * @param endpoints Endpoints.
+	 * @param users     Each seed user's groups.
+	 * @return <code>true</code> when every endpoint was.
+	 */
+	static boolean isAttacked(JsonNode report, List<String> endpoints, Map<String, Set<String>> users) {
+		Set<String> roles = new java.util.TreeSet<>();
+		users.values().forEach(roles::addAll);
+		for (String endpoint : endpoints) {
+			Set<String> as = new java.util.HashSet<>();
+			for (JsonNode attack : report.path("attacks")) {
+				if (endpoint.equals(attack.path("endpoint").asString("").strip())) {
+					as.add(attack.path("as").asString("").strip());
+				}
+			}
+			if (!as.contains(SIGNED_OUT)) {
+				return false;
+			}
+			for (String role : roles) {
+				if (as.stream().noneMatch((user) -> users.getOrDefault(user, Set.of()).contains(role))) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Determines whether a test named by a finding is in <code>tests</code>.
+	 */
+	private static boolean isTest(Path folder, String test) {
+		if (test.isBlank()) {
+			return false;
+		}
+		Path tests = folder.resolve(TESTS).toAbsolutePath().normalize();
+		Path named = folder.resolve(test.strip()).toAbsolutePath().normalize();
+		return named.startsWith(tests) && Files.isRegularFile(named);
 	}
 
 	/**
@@ -1273,6 +1612,7 @@ public class Release {
 	 */
 	private String checked(boolean isQuality, String since, Path changeFolder) {
 		Checked checked = this.checker.check(isQuality, since);
+		this.lastChecked = checked;
 		String status = (checked == null) ? CHECK_FAILED : checked.status();
 		if (CHECKED.equals(status)) {
 			if ((since != null) && (changeFolder != null)) {
@@ -1356,17 +1696,27 @@ public class Release {
 	 */
 	static boolean isReport(JsonNode report) {
 		if ((report == null) || !report.isObject() || (report.path("version").asInt(-1) != SECURITY_VERSION)
-				|| !report.path("findings").isArray()) {
+				|| !report.path("attacks").isArray() || !report.path("findings").isArray()) {
 			return false;
 		}
+		for (JsonNode attack : report.path("attacks")) {
+			if (!attack.isObject() || !isText(attack.path("endpoint")) || !isText(attack.path("as"))
+					|| !isText(attack.path("tried")) || !ATTACK_OUTCOMES.contains(attack.path("outcome").asString(""))) {
+				return false;
+			}
+		}
 		for (JsonNode finding : report.path("findings")) {
-			if (!finding.isObject() || !finding.path("issue").isString()
-					|| finding.path("issue").stringValue().isBlank() || !finding.path("where").isString()
-					|| !finding.path("fixed").isBoolean()) {
+			if (!finding.isObject() || !isText(finding.path("issue")) || !finding.path("where").isString()
+					|| !SEVERITIES.contains(finding.path("severity").asString("")) || !finding.path("fixed").isBoolean()
+					|| !(finding.path("test").isMissingNode() || finding.path("test").isString())) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	private static boolean isText(JsonNode node) {
+		return node.isString() && !node.stringValue().isBlank();
 	}
 
 	/**

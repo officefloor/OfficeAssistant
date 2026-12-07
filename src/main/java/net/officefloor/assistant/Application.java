@@ -258,6 +258,20 @@ public class Application {
 	}
 
 	/**
+	 * Reads a map of a tool's details.
+	 *
+	 * @return The map, or <code>null</code> when not one.
+	 */
+	private static Map<String, Object> details(Object value) {
+		if (!(value instanceof Map<?, ?> map)) {
+			return null;
+		}
+		Map<String, Object> read = new LinkedHashMap<>();
+		map.forEach((key, each) -> read.put(String.valueOf(key), each));
+		return read;
+	}
+
+	/**
 	 * Calls a tool of OfficeBuild's MCP server. A client is made for each call,
 	 * so a stop is never held behind a run.
 	 *
@@ -314,7 +328,7 @@ public class Application {
 						coverage.put(String.valueOf(entry.getKey()), entry.getValue());
 					}
 				}
-				return new Release.Checked((String) status, coverage);
+				return new Release.Checked((String) status, coverage, details(answer.get("security")));
 			}
 			System.err.println("The application did not pass its check: " + status);
 			return Release.Checked.of("check_failed");

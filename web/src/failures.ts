@@ -77,6 +77,8 @@ const RELEASE: Record<string, string> = {
   'clean_code/quality_failed': 'Your change, made again cleanly, did not meet the rules for good code.',
   'security/no_report': 'The security check did not say what it found.',
   'security/not_fixed': 'The security check found a problem that could not be fixed.',
+  'security/not_attacked': 'The security check did not try every part of the application, signed out and as each kind of user.',
+  'security/no_test': 'A security problem was fixed without a test to keep it fixed.',
   'security/tests_changed': 'Fixing what the security check found changed the tests.',
   'security/check_failed': 'Your change did not pass its tests once made safe.',
   'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.'
