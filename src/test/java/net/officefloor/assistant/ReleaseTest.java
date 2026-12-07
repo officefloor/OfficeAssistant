@@ -59,7 +59,17 @@ public class ReleaseTest {
 	 */
 	private boolean checks = true;
 
+	/**
+	 * Whether the quality of the code passes, when checked.
+	 */
+	private boolean quality = true;
+
 	private final AtomicInteger checked = new AtomicInteger();
+
+	/**
+	 * Whether each check checked the quality of the code.
+	 */
+	private final List<Boolean> qualities = new ArrayList<>();
 
 	/**
 	 * What checking the tests against the code before the change answers.
@@ -148,9 +158,13 @@ public class ReleaseTest {
 		Release.Checker checker = new Release.Checker() {
 
 			@Override
-			public boolean check() {
+			public String check(boolean isQuality) {
 				ReleaseTest.this.checked.incrementAndGet();
-				return ReleaseTest.this.checks;
+				ReleaseTest.this.qualities.add(isQuality);
+				if (!ReleaseTest.this.checks) {
+					return Release.CHECK_FAILED;
+				}
+				return (isQuality && !ReleaseTest.this.quality) ? Release.QUALITY_FAILED : Release.CHECKED;
 			}
 
 			@Override
@@ -209,6 +223,7 @@ public class ReleaseTest {
 		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null), this.instructions.get(1));
 		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
 		assertEquals(3, this.checked.get());
+		assertEquals(List.of(false, true, true), this.qualities, "Quality from the clean code on");
 		assertEquals(List.of(this.git("rev-parse", "main").get(0)), this.checkedBefore,
 				"The tests checked against the code before the change");
 		assertEquals(1, this.after.get(), "The application started again");
@@ -361,6 +376,24 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals("security", view.stage());
 		assertEquals(Release.NOT_FIXED, view.status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenTheCleanCodeBreaksTheQualityRules() throws Exception {
+		this.quality = false;
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1 + Release.TRIES, this.instructions.size(), "The prototype's quality is not held against the tests");
+		assertTrue(this.instructions.get(2).endsWith("The last try failed: quality_failed, the tests passed, but the code"
+				+ " broke the quality rules, which can not be changed or turned off."), this.instructions.get(2));
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("clean_code", view.stage());
+		assertEquals(Release.QUALITY_FAILED, view.status());
 		this.assertAsItWas();
 	}
 
@@ -618,8 +651,8 @@ public class ReleaseTest {
 				(project, instruction) -> null, new Release.Checker() {
 
 					@Override
-					public boolean check() {
-						return true;
+					public String check(boolean isQuality) {
+						return Release.CHECKED;
 					}
 
 					@Override

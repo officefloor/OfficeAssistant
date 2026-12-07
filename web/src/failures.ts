@@ -74,10 +74,12 @@ const RELEASE: Record<string, string> = {
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
   'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
+  'clean_code/quality_failed': 'Your change, made again cleanly, did not meet the rules for good code.',
   'security/no_report': 'The security check did not say what it found.',
   'security/not_fixed': 'The security check found a problem that could not be fixed.',
   'security/tests_changed': 'Fixing what the security check found changed the tests.',
-  'security/check_failed': 'Your change did not pass its tests once made safe.'
+  'security/check_failed': 'Your change did not pass its tests once made safe.',
+  'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.'
 };
 
 const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, then press Release again.';

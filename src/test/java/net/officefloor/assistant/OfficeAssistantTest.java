@@ -250,8 +250,8 @@ public class OfficeAssistantTest {
 					new Release.Checker() {
 
 						@Override
-						public boolean check() {
-							return true;
+						public String check(boolean isQuality) {
+							return Release.CHECKED;
 						}
 
 						@Override

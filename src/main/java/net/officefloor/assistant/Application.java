@@ -287,20 +287,24 @@ public class Application {
 
 	/**
 	 * Checks the application with OfficeBuild's <code>check</code>, as the
-	 * release run judges each stage: every component built and every test run.
+	 * release run judges each stage: every component built and every test run,
+	 * then the quality of the code if asked.
 	 *
-	 * @return <code>true</code> when it answers <code>checked</code>.
+	 * @param isQuality Whether to check the quality of the code.
+	 * @return Fixed status: <code>checked</code>, <code>quality_failed</code>,
+	 *         else <code>check_failed</code>.
 	 */
-	public static boolean check() {
+	public static String check(boolean isQuality) {
 		try {
-			Object status = callTool(MCP_PORT, "check", Map.of(), CHECK_TIMEOUT).get("status");
-			if (!"checked".equals(status)) {
-				System.err.println("The application did not pass its check: " + status);
+			Object status = callTool(MCP_PORT, "check", Map.of("quality", isQuality), CHECK_TIMEOUT).get("status");
+			if ("checked".equals(status) || "quality_failed".equals(status)) {
+				return (String) status;
 			}
-			return "checked".equals(status);
+			System.err.println("The application did not pass its check: " + status);
+			return "check_failed";
 		} catch (Exception ex) {
 			System.err.println("The application could not be checked, as OfficeBuild's MCP server did not answer: " + ex);
-			return false;
+			return "check_failed";
 		}
 	}
 

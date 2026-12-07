@@ -37,7 +37,7 @@ The containers mount these folders from the person's computer:
 * `~/.officefloor/ai/<provider>/home`, at `/home/assistant` in `officeassistant-ai`, for the AI's sign in, settings and browser profile.
 * `~/.officefloor/dev`, at `/work` in both containers, holding one folder for each application.
 
-The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Node and pnpm with every component's MCP server, such as `officecloud-vite-mcp` for front ends, at fixed versions, Whisper for spoken prompts, Chromium and the xpra server.
+The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Node and pnpm with every component's MCP server, such as `officecloud-vite-mcp` for front ends, and OfficeBuild's checker of front end code, named in `OFFICEBUILD_QUALITY_WEB`, at fixed versions, Whisper for spoken prompts, Chromium and the xpra server.
 OfficeBuild's MCP server also listens on 7879, on the Docker network only, for the AI container.
 Only three ports are published, all on `127.0.0.1`: 7878 for the web interface, 14500 for the application's window and 14501 for the AI's browser.
 The `officeassistant-ai` container holds the chosen AI provider, with its own Chromium and xpra server.

@@ -160,6 +160,17 @@ RUN mkdir -p /opt/officecloud-vite \
  && chmod 755 /opt/officecloud-vite/bin/officecloud-vite-mcp.js \
  && ln -s /opt/officecloud-vite/bin/officecloud-vite-mcp.js /usr/local/bin/officecloud-vite-mcp
 
+# The front end's checker, from OfficeBuild, which formats the code of the
+# person's front end then checks it, with OfficeBuild's rules. mvn package puts
+# it in target/quality-web. Its packages are installed here from its lock file,
+# their scripts not run, so OfficeBuild's quality goal fetches nothing.
+COPY target/quality-web/ /opt/officebuild-quality-web/
+RUN cd /opt/officebuild-quality-web \
+ && pnpm install --frozen-lockfile --prod --ignore-scripts \
+ && rm -rf /root/.cache /root/.local/share/pnpm \
+ && chmod -R a+rX /opt/officebuild-quality-web
+ENV OFFICEBUILD_QUALITY_WEB=/opt/officebuild-quality-web
+
 # Playwright's MCP server, attached to the window where the person tries the
 # application, so the AI sees and works it through OfficeBuild's MCP server.
 # At a fixed version, its scripts not run, as it uses the window's own browser.

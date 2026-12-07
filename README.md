@@ -99,7 +99,7 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `src/main/java` | The back end: an OfficeFloor application |
 | `src/main/resources/officefloor/rest` | Its API, one YAML file for each endpoint, such as `api/status.GET.yml` |
 | `web` | The front end: React with TanStack Router and TanStack Query, built by Vite |
-| `Dockerfile` | The image, with Node, pnpm, the front end's MCP server `officecloud-vite-mcp`, Whisper, Chromium and xpra in it. `build-image.sh` takes the Vite plugin, at the version OfficeBuild names, from the local registry |
+| `Dockerfile` | The image, with Node, pnpm, the front end's MCP server `officecloud-vite-mcp`, OfficeBuild's checker of front end code, Whisper, Chromium and xpra in it. `build-image.sh` takes the Vite plugin, at the version OfficeBuild names, from the local registry. `mvn package` unpacks the checker from OfficeBuild into `target/quality-web` |
 | `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the xpra display |
 | `docker/officeassistant-display-connected` | Tells the server the xpra client connected, so the application's window shows |
 | `docker/officeassistant-browser` | Starts Chromium at OfficeAssistant's page |

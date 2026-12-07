@@ -236,11 +236,15 @@ public class Release {
 	public interface Checker {
 
 		/**
-		 * Builds the application and runs every test.
+		 * Builds the application and runs every test, then checks the quality of
+		 * its code if asked.
 		 *
-		 * @return <code>true</code> when it answers <code>checked</code>.
+		 * @param isQuality Whether to check the quality of the code.
+		 * @return {@link Release#CHECKED}, {@link Release#CHECK_FAILED}, or
+		 *         {@link Release#QUALITY_FAILED} when the tests passed but the
+		 *         quality of the code did not.
 		 */
-		boolean check();
+		String check(boolean isQuality);
 
 		/**
 		 * Runs the tests as they are now against the code of an earlier commit.
@@ -364,6 +368,12 @@ public class Release {
 	public static final String CHECK_FAILED = "check_failed";
 
 	/**
+	 * Status of the clean code and security stages when the tests passed, but
+	 * the code did not pass OfficeBuild's quality rules.
+	 */
+	public static final String QUALITY_FAILED = "quality_failed";
+
+	/**
 	 * Status of a stage that changed or removed a test.
 	 */
 	public static final String TESTS_CHANGED = "tests_changed";
@@ -432,8 +442,8 @@ public class Release {
 			}, new ReleaseAi(AiClient.getAiUrl()), new Checker() {
 
 				@Override
-				public boolean check() {
-					return Application.check();
+				public String check(boolean isQuality) {
+					return Application.check(isQuality);
 				}
 
 				@Override
@@ -548,7 +558,8 @@ public class Release {
 					+ TESTS + "`, from what the person asked for and what they did while trying it, so at least one"
 					+ " fails without the change, as At the release in AGENTS.md says. If the change only alters how"
 					+ " the application looks or its configuration, write `" + folder + "/" + TESTS_FILE
-					+ "` instead. Then use check until it passes.";
+					+ "` instead. Then use check, with quality false, until it passes, as the quality of the code is"
+					+ " checked once the change is made again cleanly.";
 			break;
 		case CLEAN_CODE:
 			instruction = "Release the change " + id + ": the clean code stage. Make the change again cleanly from `"
@@ -589,6 +600,8 @@ public class Release {
 			return "the tests could not be run against the code before the change";
 		case CHECK_FAILED:
 			return "check did not pass";
+		case QUALITY_FAILED:
+			return "the tests passed, but the code broke the quality rules, which can not be changed or turned off";
 		case TESTS_CHANGED:
 			return "a test was changed or removed";
 		case NO_SUMMARY:
@@ -1169,9 +1182,10 @@ public class Release {
 			String base = git.mergeBase(Git.MAIN, "HEAD");
 			if (git.changed(base, TESTS, true).isEmpty()) {
 				// Only a change to how it looks, or its configuration, needs none
-				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked() : NO_TESTS;
+				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked(false) : NO_TESTS;
 			}
-			String checked = this.checked();
+			// The prototype's code is made clean in the next stage, so its quality is checked there
+			String checked = this.checked(false);
 			if (!PASSED.equals(checked)) {
 				return checked;
 			}
@@ -1209,14 +1223,21 @@ public class Release {
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
-		return this.checked();
+		return this.checked(true);
 	}
 
 	/**
 	 * Checks with OfficeBuild's <code>check</code>.
+	 *
+	 * @param isQuality Whether to check the quality of the code.
+	 * @return {@link #PASSED}, {@link #QUALITY_FAILED} or {@link #CHECK_FAILED}.
 	 */
-	private String checked() {
-		return this.checker.check() ? PASSED : CHECK_FAILED;
+	private String checked(boolean isQuality) {
+		String status = this.checker.check(isQuality);
+		if (CHECKED.equals(status)) {
+			return PASSED;
+		}
+		return (isQuality && QUALITY_FAILED.equals(status)) ? QUALITY_FAILED : CHECK_FAILED;
 	}
 
 	/**
