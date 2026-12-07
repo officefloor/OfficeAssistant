@@ -418,19 +418,35 @@ public class Change {
 	}
 
 	/**
+	 * <p>
 	 * Commits renaming the project, which renames the application in the
 	 * module deploying it, so the change's next commit holds only its own.
+	 * <p>
+	 * The name is the project's, not part of the change, so it is committed on
+	 * {@link Git#MAIN} too, then {@link Git#MAIN} is merged into the change. The
+	 * change then leaves {@link Git#MAIN} after the rename, so its release keeps
+	 * the name without making it again.
 	 *
 	 * @param folder Folder of the project, once renamed.
+	 * @param pom    The <code>pom.xml</code> naming the application, relative to
+	 *               the project, or <code>null</code> if not known, so it is
+	 *               committed only on the change.
 	 * @return <code>true</code> when committed, or nothing was changed.
 	 */
-	public boolean renamed(Path folder) {
+	public boolean renamed(Path folder, String pom) {
 		Git git = new Git(folder);
 		try {
 			if (!git.isRepository()) {
 				return true;
 			}
-			git.commitAll("Rename the application to " + folder.getFileName(), this.author(Person.OFFICEASSISTANT));
+			String message = "Rename the application to " + folder.getFileName();
+			Git.Author author = this.author(Person.OFFICEASSISTANT);
+			git.commitAll(message, author);
+			String branch = git.branch();
+			if ((pom != null) && (branch != null) && !Git.MAIN.equals(branch)) {
+				git.commitOnto(Git.MAIN, pom, message, author);
+				git.merge(Git.MAIN, "Take the application's name from " + Git.MAIN, author);
+			}
 			return true;
 		} catch (Git.GitException ex) {
 			return false;

@@ -246,8 +246,17 @@ public class ProjectsTest {
 
 		// The application's new name committed, so the first prompt holds only its own
 		Path renamed = this.work.resolve("cake-orders-2");
-		assertEquals("Rename the application to cake-orders-2", git(renamed, "log", "-1", "--format=%s"));
+		assertEquals("Take the application's name from main\nRename the application to cake-orders-2",
+				git(renamed, "log", "-2", "--format=%s"));
 		assertEquals("", git(renamed, "status", "--porcelain"), "Everything committed");
+
+		// The name is the project's, so on main, with only the name, and the
+		// change leaves main after it, so its release keeps the name
+		assertEquals("Rename the application to cake-orders-2", git(renamed, "log", "-1", "--format=%s", "main"));
+		assertEquals("app/pom.xml", git(renamed, "show", "--name-only", "--format=", "main"));
+		assertTrue(git(renamed, "show", "main:app/pom.xml").contains("<application>cake-orders-2</application>"));
+		assertEquals(git(renamed, "rev-parse", "main"), git(renamed, "merge-base", "main", "HEAD"));
+		assertEquals("", git(renamed, "diff", "main", "HEAD", "--", "app/pom.xml"), "Nothing of the name to make again");
 	}
 
 	private static String git(Path folder, String... arguments) throws Exception {

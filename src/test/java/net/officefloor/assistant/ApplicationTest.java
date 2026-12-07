@@ -94,7 +94,17 @@ public class ApplicationTest {
 		public boolean isOpen() {
 			return ApplicationTest.this.isOpen;
 		}
+
+		@Override
+		public boolean isShowing(String address) {
+			return ApplicationTest.this.isShowing;
+		}
 	});
+
+	/**
+	 * Whether the window shows the application's page, loaded.
+	 */
+	private volatile boolean isShowing = true;
 
 	/**
 	 * Whether the window is open, as the person may close it.
@@ -126,6 +136,26 @@ public class ApplicationTest {
 		// Not running answers at once
 		this.application.stop();
 		assertFalse(this.application.awaitStarted(java.time.Duration.ofMinutes(1)));
+	}
+
+	@Test
+	public void awaitsItsWindowShowingIt() throws Exception {
+		this.isShowing = false;
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		long started = System.nanoTime();
+		Thread thread = new Thread(() -> {
+			try {
+				Thread.sleep(500);
+			} catch (InterruptedException ex) {
+				return;
+			}
+			this.isShowing = true;
+		});
+		thread.start();
+		assertTrue(this.application.awaitStarted(java.time.Duration.ofSeconds(10)));
+		assertTrue(System.nanoTime() - started >= java.time.Duration.ofMillis(400).toNanos(), "Waited for the window");
 	}
 
 	@Test

@@ -462,6 +462,36 @@ public class ApplicationWindow implements Application.Window {
 	}
 
 	@Override
+	public boolean isShowing(String address) {
+		if (!this.isOpen()) {
+			return false;
+		}
+		try {
+			java.net.HttpURLConnection connection = (java.net.HttpURLConnection) java.net.URI
+					.create(DEBUGGING_ADDRESS + "/json/list").toURL().openConnection();
+			connection.setConnectTimeout(1000);
+			connection.setReadTimeout(1000);
+			try (InputStream answer = connection.getInputStream()) {
+				for (tools.jackson.databind.JsonNode page : new tools.jackson.databind.ObjectMapper()
+						.readTree(answer.readAllBytes())) {
+					String url = page.path("url").asString("");
+					String title = page.path("title").asString("");
+					// Loaded once it has its own title, not its address
+					if ("page".equals(page.path("type").asString("")) && url.startsWith(address) && !title.isBlank()
+							&& !url.contains(title)) {
+						return true;
+					}
+				}
+			} finally {
+				connection.disconnect();
+			}
+		} catch (IOException | RuntimeException ex) {
+			// Not yet listening
+		}
+		return false;
+	}
+
+	@Override
 	public synchronized boolean isOpen() {
 		return (this.browser != null) && this.browser.isAlive();
 	}

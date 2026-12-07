@@ -546,7 +546,7 @@ public class Projects {
 		String active = this.active(this.list());
 		Seeding.Status status = Seeding.rename(this.work, from, to);
 		if (status == Seeding.Status.RENAMED) {
-			if ((this.change != null) && !this.change.renamed(this.work.resolve(to))) {
+			if ((this.change != null) && !this.change.renamed(this.work.resolve(to), deployingPom(this.work.resolve(to)))) {
 				System.err.println("Renaming the application could not be committed");
 			}
 			if (from.equals(active)) {
@@ -554,6 +554,21 @@ public class Projects {
 			}
 		}
 		return status;
+	}
+
+	/**
+	 * Obtains the <code>pom.xml</code> naming the application, relative to the
+	 * project.
+	 *
+	 * @return Path, or <code>null</code> if not found.
+	 */
+	private static String deployingPom(Path folder) {
+		try {
+			String module = net.officefloor.build.mcp.Project.find(folder).getModule();
+			return ".".equals(module) ? "pom.xml" : module.replace('\\', '/') + "/pom.xml";
+		} catch (IOException | RuntimeException ex) {
+			return null;
+		}
 	}
 
 	/**

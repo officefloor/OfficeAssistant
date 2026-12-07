@@ -157,6 +157,17 @@ public class Application {
 		default boolean isOpen() {
 			return true;
 		}
+
+		/**
+		 * Indicates whether the window shows a page of the application, loaded,
+		 * so its tools can act on it.
+		 *
+		 * @param address Address of the application.
+		 * @return <code>true</code> if it shows it.
+		 */
+		default boolean isShowing(String address) {
+			return true;
+		}
 	}
 
 	/**
@@ -515,7 +526,8 @@ public class Application {
 	}
 
 	/**
-	 * Waits while the application starts.
+	 * Waits while the application starts, then while its window opens on it,
+	 * so the window's tools can act on it at once.
 	 *
 	 * @param timeout Longest to wait.
 	 * @return <code>true</code> if it is running.
@@ -523,10 +535,15 @@ public class Application {
 	 */
 	public boolean awaitStarted(Duration timeout) throws InterruptedException {
 		long until = System.nanoTime() + timeout.toNanos();
+		String address;
 		for (;;) {
 			synchronized (this) {
 				if (this.state != State.STARTING) {
-					return this.state == State.RUNNING;
+					if (this.state != State.RUNNING) {
+						return false;
+					}
+					address = this.address;
+					break;
 				}
 			}
 			if (System.nanoTime() >= until) {
@@ -534,6 +551,15 @@ public class Application {
 			}
 			Thread.sleep(250);
 		}
+		while (!this.window.isShowing(address) && (System.nanoTime() < until)) {
+			synchronized (this) {
+				if (this.state != State.RUNNING) {
+					return false;
+				}
+			}
+			Thread.sleep(250);
+		}
+		return true;
 	}
 
 	/**

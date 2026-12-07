@@ -123,6 +123,69 @@ public class Git {
 	}
 
 	/**
+	 * Commits a file onto another branch, as it is in the project, without
+	 * leaving the branch the project is on, so what is being worked on is left
+	 * as it is.
+	 *
+	 * @param branch  Branch to commit onto, such as {@link #MAIN}.
+	 * @param path    Path of the file, relative to the project.
+	 * @param message Message of the commit.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void commitOnto(String branch, String path, String message, Author author) throws GitException {
+		Path index = null;
+		try {
+			index = Files.createTempFile("officeassistant-index", null);
+			Files.delete(index); // Git makes it
+			Map<String, String> separate = Map.of("GIT_INDEX_FILE", index.toString());
+			this.run("read " + branch, separate, "read-tree", branch);
+			String blob = this.run("keep " + path, "hash-object", "-w", "--", path).strip();
+			this.run("stage " + path, separate, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path);
+			String tree = this.run("write the tree", separate, "write-tree").strip();
+			String parent = this.commit(branch);
+			String commit = this.run("commit onto " + branch,
+					Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(), "GIT_COMMITTER_NAME",
+							author.name(), "GIT_COMMITTER_EMAIL", author.email()),
+					"commit-tree", tree, "-p", parent, "-m", message).strip();
+			this.run("move " + branch, "update-ref", "refs/heads/" + branch, commit, parent);
+		} catch (IOException ex) {
+			throw new GitException("commit onto " + branch);
+		} finally {
+			if (index != null) {
+				try {
+					Files.deleteIfExists(index);
+				} catch (IOException ex) {
+					// Only a temporary file
+				}
+			}
+		}
+	}
+
+	/**
+	 * Merges a branch into the branch the project is on.
+	 *
+	 * @param branch  Branch to merge.
+	 * @param message Message of the merge.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails, such as on a conflict, leaving it as it was.
+	 */
+	public void merge(String branch, String message, Author author) throws GitException {
+		Map<String, String> as = Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
+				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email());
+		try {
+			this.run("merge " + branch, as, "merge", "--quiet", "--no-ff", "--no-edit", "--message", message, branch);
+		} catch (GitException ex) {
+			try {
+				this.run("abort the merge", "merge", "--abort");
+			} catch (GitException ignored) {
+				// Nothing to abort
+			}
+			throw ex;
+		}
+	}
+
+	/**
 	 * Obtains the branch the project is on.
 	 *
 	 * @return Branch, or <code>null</code> if not on one.
