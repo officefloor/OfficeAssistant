@@ -3,4 +3,5 @@
 !target/lib/
 !target/officeassistant.jar
 !target/npm/
+!target/quality-web/
 !docker/
