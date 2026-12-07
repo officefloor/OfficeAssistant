@@ -1,5 +1,6 @@
 package net.officefloor.assistant;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -48,6 +49,14 @@ public class McpProcessTest {
 	@Test
 	public void stopsWaitingAfterTheTimeout() {
 		assertFalse(McpProcess.awaitListening(freePort(), Duration.ofMillis(300), () -> true));
+	}
+
+	@Test
+	public void recordsTheRequestsForTheSecurityStage() {
+		java.nio.file.Path folder = java.nio.file.Path.of("/home/assistant/projects/shop");
+		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
+				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl",
+				"/home/assistant/projects/shop"), new McpProcess("officebuild-mcp").command(folder));
 	}
 
 	private static int freePort() {

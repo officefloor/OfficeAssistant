@@ -67,6 +67,22 @@ public class ReleaseTest {
 			}
 			""";
 
+	/**
+	 * Requests the application answered for {@link #ATTACKED}, as OfficeBuild
+	 * records them.
+	 */
+	private static final String ATTACK_MADE = """
+			{"time":"2026-12-07T10:15:00Z","method":"GET","path":"/api/orders","status":401}
+			{"time":"2026-12-07T10:15:01Z","method":"POST","path":"/api/auth/login","status":200}
+			{"time":"2026-12-07T10:15:02Z","method":"GET","path":"/api/orders","status":200,"user":"alice","groups":["customer"]}
+			{"time":"2026-12-07T10:15:03Z","method":"GET","path":"/api/orders","status":200,"user":"boss","groups":["admin","customer"]}
+			""";
+
+	/**
+	 * File of the requests the application answered.
+	 */
+	private static final String REQUESTS = Release.WORK_FOLDER + "/" + Release.REQUESTS_FILE;
+
 	private static final String NOTHING_FOUND = "{ \"version\": 1, \"attacks\": [], \"findings\": [] }";
 
 	/**
@@ -280,6 +296,8 @@ public class ReleaseTest {
 				this.write(ORDERS_API, "service: {}\n");
 				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 			} else {
+				assertFalse(Files.exists(this.project.resolve(REQUESTS)), "Emptied as the security stage starts");
+				this.write(REQUESTS, ATTACK_MADE);
 				this.write("changes/" + ID + "/security.json", ATTACKED);
 				this.write("tests/security.spec.ts", "only their own orders\n");
 			}
@@ -294,6 +312,7 @@ public class ReleaseTest {
 		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
 		assertTrue(this.release.isRunning());
 		this.runCaptured();
+		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "The requests are kept only for the security stage");
 
 		// Each stage asked once, and checked once
 		assertEquals(3, this.instructions.size());
@@ -559,6 +578,7 @@ public class ReleaseTest {
 				this.write(ORDERS_API, "service: {}\n");
 				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 			} else {
+				this.write(REQUESTS, ATTACK_MADE);
 				this.write("changes/" + ID + "/security.json", ATTACKED);
 			}
 			return new Release.Turn(null, "Done.");
@@ -566,6 +586,56 @@ public class ReleaseTest {
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(Release.NO_TEST, this.release.view(this.project, PROJECT).status());
+	}
+
+	@Test
+	public void goesBackWhenAnAttackReportedWasNotMade() throws Exception {
+		// Made before the release, so not this stage's attack
+		this.write(REQUESTS, ATTACK_MADE);
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			} else if (instruction.contains("the clean code stage")) {
+				this.write(ORDERS_API, "service: {}\n");
+				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
+			} else {
+				// Reported, but never tried as the administrator
+				this.write(REQUESTS, ATTACK_MADE.lines().filter((line) -> !line.contains("boss"))
+						.map((line) -> line + "\n").collect(java.util.stream.Collectors.joining()));
+				this.write("changes/" + ID + "/security.json", ATTACKED);
+				this.write("tests/security.spec.ts", "only their own orders\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2 + Release.TRIES, this.instructions.size());
+		assertTrue(this.instructions.get(3).contains("an attack reported was not made"), this.instructions.get(3));
+		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
+		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "Not kept once the run ends");
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void provesEachAttackFromTheRequestsAnswered() {
+		List<String> endpoints = List.of("GET /api/orders");
+		List<tools.jackson.databind.JsonNode> made = ATTACK_MADE.lines().map(ReleaseTest::json).toList();
+		assertTrue(Release.isMade(json(ATTACKED), endpoints, made));
+		assertFalse(Release.isMade(json(ATTACKED), endpoints, made.subList(1, made.size())), "Not signed out");
+		assertFalse(Release.isMade(json(ATTACKED), endpoints, made.subList(0, 3)), "Not as boss");
+		assertFalse(Release.isMade(json(ATTACKED), endpoints, List.of()), "Nothing made");
+		assertFalse(Release.isMade(json(ATTACKED), endpoints,
+				ATTACK_MADE.replace("\"GET\"", "\"POST\"").lines().map(ReleaseTest::json).toList()), "Another method");
+		assertTrue(Release.isMade(json(ATTACKED), List.of("GET /api/notes"), List.of()),
+				"Only attacks on the API are answered by it");
+		assertTrue(Release.isMade(json(NOTHING_FOUND), endpoints, List.of()));
+	}
+
+	@Test
+	public void readsTheRequestsAnswered() throws Exception {
+		assertEquals(List.of(), Release.requests(this.project.resolve(REQUESTS)), "None recorded");
+		this.write(REQUESTS, ATTACK_MADE + "{\"time\":\"2026-12-07T10:16:00Z\",\"meth");
+		assertEquals(4, Release.requests(this.project.resolve(REQUESTS)).size(), "A line cut short is left out");
 	}
 
 	@Test

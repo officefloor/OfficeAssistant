@@ -93,6 +93,8 @@ public class McpProcess implements Projects.McpFolder {
 	 */
 	List<String> command(Path folder) {
 		return List.of(this.command, "--http", String.valueOf(PORT), "--window", ApplicationWindow.DEBUGGING_ADDRESS,
+				"--requests",
+				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString(),
 				folder.toAbsolutePath().toString());
 	}
 

@@ -426,6 +426,14 @@ public class Release {
 	public static final String DIFF_FILE = "prototype.diff";
 
 	/**
+	 * File of each request the application answers, in {@link #WORK_FOLDER}, as
+	 * OfficeBuild's MCP server records them when started with
+	 * <code>--requests</code>. Emptied as the security stage starts, so its
+	 * attack is proven made.
+	 */
+	public static final String REQUESTS_FILE = "requests.jsonl";
+
+	/**
 	 * File of where a paused run carries on, in {@link #WORK_FOLDER}.
 	 */
 	public static final String PAUSE_FILE = "paused.json";
@@ -724,7 +732,9 @@ public class Release {
 		case NOT_FIXED:
 			return "a finding at or above " + FOLLOW_UP_SEVERITY + " severity is not fixed";
 		case NOT_ATTACKED:
-			return "an endpoint in `officefloor/rest` was not attacked signed out and as a seed user of each role";
+			return "an endpoint in `officefloor/rest` was not attacked signed out and as a seed user of each role,"
+					+ " or an attack reported was not made on the application `run` started, as each request it"
+					+ " answers is recorded";
 		case NO_TEST:
 			return "a finding fixed names no test in `" + TESTS + "` repeating its attack";
 		default:
@@ -1237,6 +1247,10 @@ public class Release {
 					if (stage == Stage.CLEAN_CODE) {
 						this.prepareCleanCode(git, folder, id, (attempt == 1) && !carrying);
 					}
+					if ((stage == Stage.SECURITY) && (attempt == 1) && !carrying) {
+						// Only the attack of this stage proves it made
+						Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
+					}
 					Turn turn = this.turn(project, stage, id, status, attempt, carrying);
 					if (this.isCancelled()) {
 						break;
@@ -1302,6 +1316,12 @@ public class Release {
 			this.finish(Outcome.WENT_BACK, stage, FAILED);
 		} finally {
 			if (!paused) {
+				// Kept only for the security stage, so not added to while prototyping
+				try {
+					Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
+				} catch (IOException ex) {
+					System.err.println("The requests recorded could not be removed: " + ex.getMessage());
+				}
 				this.started();
 			}
 		}
@@ -1412,7 +1432,9 @@ public class Release {
 		if (!git.changed("HEAD", TESTS, false).isEmpty()) {
 			return TESTS_CHANGED;
 		}
-		if (!isAttacked(report, endpoints(folder), seedUsers(folder))) {
+		List<String> endpoints = endpoints(folder);
+		if (!isAttacked(report, endpoints, seedUsers(folder))
+				|| !isMade(report, endpoints, requests(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE)))) {
 			return NOT_ATTACKED;
 		}
 		for (JsonNode finding : report.path("findings")) {
@@ -1583,6 +1605,75 @@ public class Release {
 				if (as.stream().noneMatch((user) -> users.getOrDefault(user, Set.of()).contains(role))) {
 					return false;
 				}
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Reads the requests the application answered, one JSON line each, as
+	 * OfficeBuild records them: <code>method</code>, <code>path</code> as the API
+	 * names it, <code>status</code>, and the signed in <code>user</code> with
+	 * their <code>groups</code>.
+	 *
+	 * @param file File of the requests.
+	 * @return Requests, empty when none.
+	 */
+	static List<JsonNode> requests(Path file) {
+		List<JsonNode> requests = new java.util.ArrayList<>();
+		if (!Files.isRegularFile(file)) {
+			return requests;
+		}
+		try {
+			for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+				try {
+					JsonNode request = mapper.readTree(line);
+					if ((request != null) && request.isObject()) {
+						requests.add(request);
+					}
+				} catch (RuntimeException ex) {
+					// Not a request, such as a line cut short as the application stopped
+				}
+			}
+		} catch (IOException ex) {
+			System.err.println("The requests could not be read: " + ex.getMessage());
+		}
+		return requests;
+	}
+
+	/**
+	 * Determines whether each attack on an endpoint of the API was made, as the
+	 * requests the application answered show: one to the endpoint, signed out
+	 * or as the user it was tried as. Attacks on anything else, such as a page,
+	 * are not answered by the API, so are not looked for.
+	 *
+	 * @param report    Content of {@link #SECURITY_FILE}, already valid.
+	 * @param endpoints Endpoints of the API.
+	 * @param requests  Requests the application answered.
+	 * @return <code>true</code> when every attack was made.
+	 */
+	static boolean isMade(JsonNode report, List<String> endpoints, List<JsonNode> requests) {
+		for (JsonNode attack : report.path("attacks")) {
+			String endpoint = attack.path("endpoint").asString("").strip();
+			if (!endpoints.contains(endpoint)) {
+				continue;
+			}
+			int space = endpoint.indexOf(' ');
+			String method = endpoint.substring(0, space);
+			String path = endpoint.substring(space + 1);
+			String as = attack.path("as").asString("").strip();
+			boolean isMade = false;
+			for (JsonNode request : requests) {
+				if (method.equalsIgnoreCase(request.path("method").asString(""))
+						&& path.equals(request.path("path").asString(""))
+						&& (SIGNED_OUT.equals(as) ? !request.path("user").isString()
+								: as.equals(request.path("user").asString("")))) {
+					isMade = true;
+					break;
+				}
+			}
+			if (!isMade) {
+				return false;
 			}
 		}
 		return true;
