@@ -291,20 +291,36 @@ public class Application {
 	 * then the quality of the code if asked.
 	 *
 	 * @param isQuality Whether to check the quality of the code.
+	 * @param since     Commit the lines changed since are measured, or
+	 *                  <code>null</code> to not measure.
 	 * @return Fixed status: <code>checked</code>, <code>quality_failed</code>,
-	 *         else <code>check_failed</code>.
+	 *         else <code>check_failed</code>, with how much of the change the
+	 *         tests ran when measured.
 	 */
-	public static String check(boolean isQuality) {
+	public static Release.Checked check(boolean isQuality, String since) {
 		try {
-			Object status = callTool(MCP_PORT, "check", Map.of("quality", isQuality), CHECK_TIMEOUT).get("status");
+			Map<String, Object> arguments = new LinkedHashMap<>();
+			arguments.put("quality", isQuality);
+			if (since != null) {
+				arguments.put("since", since);
+			}
+			Map<String, Object> answer = callTool(MCP_PORT, "check", arguments, CHECK_TIMEOUT);
+			Object status = answer.get("status");
 			if ("checked".equals(status) || "quality_failed".equals(status)) {
-				return (String) status;
+				Map<String, Object> coverage = null;
+				if (answer.get("coverage") instanceof Map<?, ?> measured) {
+					coverage = new LinkedHashMap<>();
+					for (Map.Entry<?, ?> entry : measured.entrySet()) {
+						coverage.put(String.valueOf(entry.getKey()), entry.getValue());
+					}
+				}
+				return new Release.Checked((String) status, coverage);
 			}
 			System.err.println("The application did not pass its check: " + status);
-			return "check_failed";
+			return Release.Checked.of("check_failed");
 		} catch (Exception ex) {
 			System.err.println("The application could not be checked, as OfficeBuild's MCP server did not answer: " + ex);
-			return "check_failed";
+			return Release.Checked.of("check_failed");
 		}
 	}
 

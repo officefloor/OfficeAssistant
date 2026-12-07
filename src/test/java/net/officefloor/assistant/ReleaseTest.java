@@ -14,7 +14,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,6 +72,17 @@ public class ReleaseTest {
 	 * Whether each check checked the quality of the code.
 	 */
 	private final List<Boolean> qualities = new ArrayList<>();
+
+	/**
+	 * Commit each check measured the change since.
+	 */
+	private final List<String> since = new ArrayList<>();
+
+	/**
+	 * How much of the change the tests ran, as <code>check</code> answers it.
+	 */
+	private Map<String, Object> coverage = Map.of("status", "measured", "backEnd", Map.of("lines", 10, "covered", 8),
+			"frontEnd", Map.of("lines", 4, "covered", 1));
 
 	/**
 	 * What checking the tests against the code before the change answers.
@@ -158,13 +171,17 @@ public class ReleaseTest {
 		Release.Checker checker = new Release.Checker() {
 
 			@Override
-			public String check(boolean isQuality) {
+			public Release.Checked check(boolean isQuality, String since) {
 				ReleaseTest.this.checked.incrementAndGet();
 				ReleaseTest.this.qualities.add(isQuality);
+				ReleaseTest.this.since.add(since);
 				if (!ReleaseTest.this.checks) {
-					return Release.CHECK_FAILED;
+					return Release.Checked.of(Release.CHECK_FAILED);
 				}
-				return (isQuality && !ReleaseTest.this.quality) ? Release.QUALITY_FAILED : Release.CHECKED;
+				if (isQuality && !ReleaseTest.this.quality) {
+					return Release.Checked.of(Release.QUALITY_FAILED);
+				}
+				return new Release.Checked(Release.CHECKED, (since == null) ? null : ReleaseTest.this.coverage);
 			}
 
 			@Override
@@ -224,6 +241,24 @@ public class ReleaseTest {
 		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
 		assertEquals(3, this.checked.get());
 		assertEquals(List.of(false, true, true), this.qualities, "Quality from the clean code on");
+		String main = this.git("rev-parse", "main").get(0);
+		assertEquals(Arrays.asList(null, main, main), this.since, "Measured from the clean code on");
+		assertEquals("""
+				{
+				  "version" : 1,
+				  "coverage" : {
+				    "status" : "measured",
+				    "backEnd" : {
+				      "lines" : 10,
+				      "covered" : 8
+				    },
+				    "frontEnd" : {
+				      "lines" : 4,
+				      "covered" : 1
+				    }
+				  }
+				}
+				""", this.read("changes/" + ID + "/quality.json"), "Recorded for final review");
 		assertEquals(List.of(this.git("rev-parse", "main").get(0)), this.checkedBefore,
 				"The tests checked against the code before the change");
 		assertEquals(1, this.after.get(), "The application started again");
@@ -395,6 +430,29 @@ public class ReleaseTest {
 		assertEquals("clean_code", view.stage());
 		assertEquals(Release.QUALITY_FAILED, view.status());
 		this.assertAsItWas();
+	}
+
+	@Test
+	public void recordsWhenNotMeasured() throws Exception {
+		Path change = this.project.resolve("changes/" + ID);
+		Release.recordQuality(change, Map.of("status", "not_measured", "message", "Not worked out"));
+		assertEquals("""
+				{
+				  "version" : 1,
+				  "coverage" : {
+				    "status" : "not_measured"
+				  }
+				}
+				""", this.read("changes/" + ID + "/quality.json"));
+		Release.recordQuality(change, null);
+		assertTrue(this.read("changes/" + ID + "/quality.json").contains("not_measured"));
+
+		// Only figures kept, never more covered than there are lines
+		Release.recordQuality(change, Map.of("status", "measured", "backEnd", Map.of("lines", 2, "covered", 5, "x", "y"),
+				"frontEnd", "not a figure", "message", "kept out"));
+		String recorded = this.read("changes/" + ID + "/quality.json");
+		assertTrue(recorded.contains("\"covered\" : 2"), recorded);
+		assertFalse(recorded.contains("kept out"), recorded);
 	}
 
 	@Test
@@ -651,8 +709,8 @@ public class ReleaseTest {
 				(project, instruction) -> null, new Release.Checker() {
 
 					@Override
-					public String check(boolean isQuality) {
-						return Release.CHECKED;
+					public Release.Checked check(boolean isQuality, String since) {
+						return Release.Checked.of(Release.CHECKED);
 					}
 
 					@Override

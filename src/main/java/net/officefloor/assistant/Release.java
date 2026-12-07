@@ -237,14 +237,15 @@ public class Release {
 
 		/**
 		 * Builds the application and runs every test, then checks the quality of
-		 * its code if asked.
+		 * its code if asked, and measures how much of the change the tests ran if
+		 * asked.
 		 *
 		 * @param isQuality Whether to check the quality of the code.
-		 * @return {@link Release#CHECKED}, {@link Release#CHECK_FAILED}, or
-		 *         {@link Release#QUALITY_FAILED} when the tests passed but the
-		 *         quality of the code did not.
+		 * @param since     Commit the lines changed since are measured, or
+		 *                  <code>null</code> to not measure.
+		 * @return {@link Checked}.
 		 */
-		String check(boolean isQuality);
+		Checked check(boolean isQuality, String since);
 
 		/**
 		 * Runs the tests as they are now against the code of an earlier commit.
@@ -255,6 +256,29 @@ public class Release {
 		 *         {@link Release#NOT_CHECKED}.
 		 */
 		String checkBefore(String before);
+	}
+
+	/**
+	 * What {@link Checker#check(boolean, String)} answered.
+	 *
+	 * @param status   {@link Release#CHECKED}, {@link Release#CHECK_FAILED}, or
+	 *                 {@link Release#QUALITY_FAILED} when the tests passed but
+	 *                 the quality of the code did not.
+	 * @param coverage How much of the change the tests ran, as OfficeBuild's
+	 *                 <code>check</code> answers it, or <code>null</code> when
+	 *                 not measured.
+	 */
+	public record Checked(String status, Map<String, Object> coverage) {
+
+		/**
+		 * Answers a status, with nothing measured.
+		 *
+		 * @param status Status.
+		 * @return {@link Checked}.
+		 */
+		public static Checked of(String status) {
+			return new Checked(status, null);
+		}
 	}
 
 	/**
@@ -304,6 +328,16 @@ public class Release {
 	 * File of what the security check found, in the change's folder.
 	 */
 	public static final String SECURITY_FILE = "security.json";
+
+	/**
+	 * File of the measures of the change's quality, in the change's folder.
+	 */
+	public static final String QUALITY_FILE = "quality.json";
+
+	/**
+	 * Version of {@link #QUALITY_FILE}.
+	 */
+	public static final int QUALITY_VERSION = 1;
 
 	/**
 	 * Format of {@link #RELEASE_FILE}.
@@ -442,8 +476,8 @@ public class Release {
 			}, new ReleaseAi(AiClient.getAiUrl()), new Checker() {
 
 				@Override
-				public String check(boolean isQuality) {
-					return Application.check(isQuality);
+				public Checked check(boolean isQuality, String since) {
+					return Application.check(isQuality, since);
 				}
 
 				@Override
@@ -1182,10 +1216,10 @@ public class Release {
 			String base = git.mergeBase(Git.MAIN, "HEAD");
 			if (git.changed(base, TESTS, true).isEmpty()) {
 				// Only a change to how it looks, or its configuration, needs none
-				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked(false) : NO_TESTS;
+				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked(false, null, null) : NO_TESTS;
 			}
 			// The prototype's code is made clean in the next stage, so its quality is checked there
-			String checked = this.checked(false);
+			String checked = this.checked(false, null, null);
 			if (!PASSED.equals(checked)) {
 				return checked;
 			}
@@ -1223,21 +1257,72 @@ public class Release {
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
-		return this.checked(true);
+		// The code to release, so how much of the change its tests run is measured
+		return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
 	}
 
 	/**
 	 * Checks with OfficeBuild's <code>check</code>.
 	 *
-	 * @param isQuality Whether to check the quality of the code.
+	 * @param isQuality    Whether to check the quality of the code.
+	 * @param since        Commit the lines changed since are measured, or
+	 *                     <code>null</code> to not measure.
+	 * @param changeFolder Change's folder, to record what was measured in, or
+	 *                     <code>null</code>.
 	 * @return {@link #PASSED}, {@link #QUALITY_FAILED} or {@link #CHECK_FAILED}.
 	 */
-	private String checked(boolean isQuality) {
-		String status = this.checker.check(isQuality);
+	private String checked(boolean isQuality, String since, Path changeFolder) {
+		Checked checked = this.checker.check(isQuality, since);
+		String status = (checked == null) ? CHECK_FAILED : checked.status();
 		if (CHECKED.equals(status)) {
+			if ((since != null) && (changeFolder != null)) {
+				recordQuality(changeFolder, checked.coverage());
+			}
 			return PASSED;
 		}
 		return (isQuality && QUALITY_FAILED.equals(status)) ? QUALITY_FAILED : CHECK_FAILED;
+	}
+
+	/**
+	 * Records how much of the change the tests ran in {@link #QUALITY_FILE}, for
+	 * final review. Only recorded, so never fails the stage.
+	 *
+	 * @param changeFolder Change's folder.
+	 * @param coverage     As OfficeBuild's <code>check</code> answered it, or
+	 *                     <code>null</code>.
+	 */
+	static void recordQuality(Path changeFolder, Map<String, Object> coverage) {
+		Map<String, Object> recorded = new LinkedHashMap<>();
+		if ((coverage != null) && "measured".equals(coverage.get("status"))) {
+			recorded.put("status", "measured");
+			for (String side : List.of("backEnd", "frontEnd")) {
+				Map<String, Object> figure = new LinkedHashMap<>();
+				if (coverage.get(side) instanceof Map<?, ?> given) {
+					figure.put("lines", count(given.get("lines")));
+					figure.put("covered", Math.min(count(given.get("covered")), count(given.get("lines"))));
+				} else {
+					figure.put("lines", 0);
+					figure.put("covered", 0);
+				}
+				recorded.put(side, figure);
+			}
+		} else {
+			recorded.put("status", "not_measured");
+		}
+		Map<String, Object> quality = new LinkedHashMap<>();
+		quality.put("version", QUALITY_VERSION);
+		quality.put("coverage", recorded);
+		try {
+			Files.createDirectories(changeFolder);
+			Files.writeString(changeFolder.resolve(QUALITY_FILE), mapper.writerWithDefaultPrettyPrinter()
+					.writeValueAsString(quality) + "\n", StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("How much of the change its tests ran could not be recorded: " + ex.getMessage());
+		}
+	}
+
+	private static int count(Object value) {
+		return (value instanceof Number number) ? Math.max(0, number.intValue()) : 0;
 	}
 
 	/**
