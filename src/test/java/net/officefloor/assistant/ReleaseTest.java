@@ -61,6 +61,16 @@ public class ReleaseTest {
 
 	private final AtomicInteger checked = new AtomicInteger();
 
+	/**
+	 * What checking the tests against the code before the change answers.
+	 */
+	private String before = Release.CHECK_FAILED;
+
+	/**
+	 * Commits the tests were checked against.
+	 */
+	private final List<String> checkedBefore = new ArrayList<>();
+
 	private final AtomicInteger after = new AtomicInteger();
 
 	/**
@@ -135,10 +145,22 @@ public class ReleaseTest {
 				ReleaseTest.this.aiCancelled.incrementAndGet();
 			}
 		};
-		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", standIn, () -> {
-			this.checked.incrementAndGet();
-			return this.checks;
-		}, this.after::incrementAndGet, this.captured::add);
+		Release.Checker checker = new Release.Checker() {
+
+			@Override
+			public boolean check() {
+				ReleaseTest.this.checked.incrementAndGet();
+				return ReleaseTest.this.checks;
+			}
+
+			@Override
+			public String checkBefore(String before) {
+				ReleaseTest.this.checkedBefore.add(before);
+				return ReleaseTest.this.before;
+			}
+		};
+		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", standIn, checker,
+				this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
 		return release;
 	}
@@ -187,6 +209,8 @@ public class ReleaseTest {
 		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null), this.instructions.get(1));
 		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
 		assertEquals(3, this.checked.get());
+		assertEquals(List.of(this.git("rev-parse", "main").get(0)), this.checkedBefore,
+				"The tests checked against the code before the change");
 		assertEquals(1, this.after.get(), "The application started again");
 		assertFalse(this.release.isRunning());
 		Release.View ready = this.release.view(this.project, PROJECT);
@@ -233,10 +257,63 @@ public class ReleaseTest {
 		// Three tries, each after the first naming why the last failed
 		assertEquals(Release.TRIES, this.instructions.size());
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, Release.NO_TESTS), this.instructions.get(1));
-		assertTrue(this.instructions.get(2).endsWith(
-				"The last try failed: no_tests, no file in `tests` was added or changed."), this.instructions.get(2));
+		assertTrue(this.instructions.get(2).endsWith("The last try failed: no_tests, no file in `tests` was added or"
+				+ " changed, and `tests.json` gives no reason none is needed."), this.instructions.get(2));
 		assertEquals(0, this.checked.get(), "Never checked without tests");
 		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any."),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenTheTestsTestNothingOfTheChange() throws Exception {
+		this.before = Release.CHECKED;
+		this.ai = (instruction) -> {
+			this.write("tests/orders.spec.ts", "passes either way " + this.instructions.size() + "\n");
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.TRIES, this.checkedBefore.size());
+		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_testing_change, every test passed"
+				+ " against the code before the change, so none tests it."), this.instructions.get(1));
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_TESTING_CHANGE, "Done."),
+				this.release.view(this.project, PROJECT));
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void releasesAChangeNeedingNoNewTest() throws Exception {
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage")) {
+				this.write("changes/" + ID + "/tests.json", "{ \"version\": 1, \"reason\": \"looks_only\" }");
+			} else {
+				this.passStage(instruction);
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(3, this.checked.get(), "The tests already there still pass");
+		assertTrue(this.checkedBefore.isEmpty(), "No new test to check");
+		assertEquals("{ \"version\": 1, \"reason\": \"looks_only\" }", this.read("changes/" + ID + "/tests.json"),
+				"Kept with the change");
+	}
+
+	@Test
+	public void goesBackWhenTheTestsCanNotRunBefore() throws Exception {
+		this.before = Release.NOT_CHECKED;
+		this.ai = (instruction) -> {
+			this.write("tests/orders.spec.ts", "can not run " + this.instructions.size() + "\n");
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.TRIES, this.checkedBefore.size(), "Each a try");
+		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_checked, the tests could not be run"
+				+ " against the code before the change."), this.instructions.get(1));
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_CHECKED, "Done."),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
 	}
@@ -538,7 +615,18 @@ public class ReleaseTest {
 
 		// Ready, as read from Git, even by another run
 		Release another = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
-				(project, instruction) -> null, () -> true, () -> {
+				(project, instruction) -> null, new Release.Checker() {
+
+					@Override
+					public boolean check() {
+						return true;
+					}
+
+					@Override
+					public String checkBefore(String before) {
+						return Release.CHECK_FAILED;
+					}
+				}, () -> {
 				}, this.captured::add);
 		assertEquals(new Release.View(0, "ready", 0, "ready", null, null), another.view(this.project, PROJECT));
 		assertTrue(this.captured.isEmpty(), "Nothing more to run");
@@ -565,6 +653,11 @@ public class ReleaseTest {
 		assertFalse(Release.isReport(
 				json("{ \"version\": 1, \"findings\": [ { \"issue\": \"A\", \"where\": \"B\", \"fixed\": \"yes\" } ] }")));
 		assertFalse(Release.isReport(json("{ \"version\": 1, \"findings\": [ { \"where\": \"B\", \"fixed\": true } ] }")));
+		assertTrue(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"looks_only\" }")));
+		assertTrue(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"configuration_only\" }")));
+		assertFalse(Release.isNoTests(json("{ \"version\": 1, \"reason\": \"too hard to test\" }")));
+		assertFalse(Release.isNoTests(json("{ \"version\": 2, \"reason\": \"looks_only\" }")));
+		assertFalse(Release.isNoTests(null));
 	}
 
 	/**

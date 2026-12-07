@@ -233,7 +233,6 @@ public class Release {
 	/**
 	 * OfficeBuild's <code>check</code>.
 	 */
-	@FunctionalInterface
 	public interface Checker {
 
 		/**
@@ -242,7 +241,29 @@ public class Release {
 		 * @return <code>true</code> when it answers <code>checked</code>.
 		 */
 		boolean check();
+
+		/**
+		 * Runs the tests as they are now against the code of an earlier commit.
+		 *
+		 * @param before Commit holding the code before the change.
+		 * @return {@link Release#CHECKED} when every test passed there,
+		 *         {@link Release#CHECK_FAILED} when one failed, else
+		 *         {@link Release#NOT_CHECKED}.
+		 */
+		String checkBefore(String before);
 	}
+
+	/**
+	 * Answer of {@link Checker#checkBefore(String)} when every test passed.
+	 */
+	public static final String CHECKED = "checked";
+
+	/**
+	 * Answer of {@link Checker#checkBefore(String)} when the code before the
+	 * change could not be made, so nothing was checked. The tests stage then
+	 * fails with it, as a try.
+	 */
+	public static final String NOT_CHECKED = "not_checked";
 
 	/**
 	 * Tries for each stage.
@@ -258,6 +279,22 @@ public class Release {
 	 * File of the AI's summary of the change, in the change's folder.
 	 */
 	public static final String RELEASE_FILE = "release.json";
+
+	/**
+	 * File saying why a change needs no new test, in the change's folder.
+	 */
+	public static final String TESTS_FILE = "tests.json";
+
+	/**
+	 * Format of {@link #TESTS_FILE}.
+	 */
+	public static final int TESTS_VERSION = 1;
+
+	/**
+	 * The reasons a change needs no new test: it only alters how the
+	 * application looks, or only its configuration.
+	 */
+	static final Set<String> NO_TESTS_REASONS = Set.of("looks_only", "configuration_only");
 
 	/**
 	 * File of what the security check found, in the change's folder.
@@ -314,6 +351,12 @@ public class Release {
 	 * changed.
 	 */
 	public static final String NO_TESTS = "no_tests";
+
+	/**
+	 * Status of the tests stage when every test passed against the code before
+	 * the change, so none tests it.
+	 */
+	public static final String NOT_TESTING_CHANGE = "not_testing_change";
 
 	/**
 	 * Status of a stage when OfficeBuild's <code>check</code> did not pass.
@@ -386,7 +429,18 @@ public class Release {
 			singleton = new Release(Person.of(), () -> {
 				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
 				return status.available ? status.provider : null;
-			}, new ReleaseAi(AiClient.getAiUrl()), Application::check, () -> {
+			}, new ReleaseAi(AiClient.getAiUrl()), new Checker() {
+
+				@Override
+				public boolean check() {
+					return Application.check();
+				}
+
+				@Override
+				public String checkBefore(String before) {
+					return Application.checkBefore(before);
+				}
+			}, () -> {
 				// Started again for the person, as the run built it, or went back
 				Application.get().start(Projects.get().trying(), Projects.get().version());
 			}, (run) -> {
@@ -491,8 +545,10 @@ public class Release {
 		switch (stage) {
 		case TESTS:
 			instruction = "Release the change " + id + ": the tests stage. Write black box tests for the change in `"
-					+ TESTS + "`, from what the person asked for and what they did while trying it, as At the"
-					+ " release in AGENTS.md says. Then use check until it passes.";
+					+ TESTS + "`, from what the person asked for and what they did while trying it, so at least one"
+					+ " fails without the change, as At the release in AGENTS.md says. If the change only alters how"
+					+ " the application looks or its configuration, write `" + folder + "/" + TESTS_FILE
+					+ "` instead. Then use check until it passes.";
 			break;
 		case CLEAN_CODE:
 			instruction = "Release the change " + id + ": the clean code stage. Make the change again cleanly from `"
@@ -525,7 +581,12 @@ public class Release {
 	private static String why(String status) {
 		switch (status) {
 		case NO_TESTS:
-			return "no file in `" + TESTS + "` was added or changed";
+			return "no file in `" + TESTS + "` was added or changed, and `" + TESTS_FILE
+					+ "` gives no reason none is needed";
+		case NOT_TESTING_CHANGE:
+			return "every test passed against the code before the change, so none tests it";
+		case NOT_CHECKED:
+			return "the tests could not be run against the code before the change";
 		case CHECK_FAILED:
 			return "check did not pass";
 		case TESTS_CHANGED:
@@ -1105,10 +1166,24 @@ public class Release {
 		Path changeFolder = folder.resolve(Change.CHANGES).resolve(id);
 		switch (stage) {
 		case TESTS:
-			if (git.changed(git.mergeBase(Git.MAIN, "HEAD"), TESTS, true).isEmpty()) {
-				return NO_TESTS;
+			String base = git.mergeBase(Git.MAIN, "HEAD");
+			if (git.changed(base, TESTS, true).isEmpty()) {
+				// Only a change to how it looks, or its configuration, needs none
+				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked() : NO_TESTS;
 			}
-			break;
+			String checked = this.checked();
+			if (!PASSED.equals(checked)) {
+				return checked;
+			}
+			// At least one test must fail without the change, or none tests it
+			String before = this.checker.checkBefore(base);
+			if (CHECKED.equals(before)) {
+				return NOT_TESTING_CHANGE;
+			} else if (!CHECK_FAILED.equals(before)) {
+				// Released tests must run, so try writing them again
+				return NOT_CHECKED;
+			}
+			return PASSED;
 		case CLEAN_CODE:
 			if (!git.changed(Change.BRANCH + id, TESTS, true).isEmpty()) {
 				return TESTS_CHANGED;
@@ -1134,7 +1209,25 @@ public class Release {
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
+		return this.checked();
+	}
+
+	/**
+	 * Checks with OfficeBuild's <code>check</code>.
+	 */
+	private String checked() {
 		return this.checker.check() ? PASSED : CHECK_FAILED;
+	}
+
+	/**
+	 * Determines whether the AI's reason a change needs no new test is valid.
+	 *
+	 * @param noTests Content of {@link #TESTS_FILE}, or <code>null</code>.
+	 * @return <code>true</code> if valid.
+	 */
+	static boolean isNoTests(JsonNode noTests) {
+		return (noTests != null) && noTests.isObject() && (noTests.path("version").asInt(-1) == TESTS_VERSION)
+				&& NO_TESTS_REASONS.contains(noTests.path("reason").asString(""));
 	}
 
 	/**

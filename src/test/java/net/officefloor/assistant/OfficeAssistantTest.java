@@ -247,7 +247,18 @@ public class OfficeAssistantTest {
 
 		private StandInRelease() {
 			super(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", (project, instruction) -> null,
-					() -> true, () -> {
+					new Release.Checker() {
+
+						@Override
+						public boolean check() {
+							return true;
+						}
+
+						@Override
+						public String checkBefore(String before) {
+							return Release.CHECK_FAILED;
+						}
+					}, () -> {
 					}, (run) -> {
 					});
 		}

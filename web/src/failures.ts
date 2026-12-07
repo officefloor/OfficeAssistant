@@ -68,6 +68,8 @@ export function applicationFailure(reason: unknown): string {
 // Why a stage of the release did not pass, by the stage and its fixed status
 const RELEASE: Record<string, string> = {
   'tests/no_tests': 'No tests could be written for your change.',
+  'tests/not_testing_change': 'The tests written did not test your change.',
+  'tests/not_checked': 'The tests written could not be run to show they test your change.',
   'tests/check_failed': 'The tests written for your change did not pass.',
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',

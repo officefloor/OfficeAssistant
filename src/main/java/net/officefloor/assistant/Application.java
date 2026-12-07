@@ -305,6 +305,27 @@ public class Application {
 	}
 
 	/**
+	 * Checks the tests as they are now against the code of an earlier commit,
+	 * with OfficeBuild's <code>check</code> given <code>before</code>, so the
+	 * release run sees whether they test the change.
+	 *
+	 * @param before Commit holding the code before the change.
+	 * @return Fixed status: <code>checked</code> when every test passed there,
+	 *         <code>check_failed</code> when one failed, else
+	 *         <code>not_checked</code>.
+	 */
+	public static String checkBefore(String before) {
+		try {
+			Object status = callTool(MCP_PORT, "check", Map.of("before", before), CHECK_TIMEOUT).get("status");
+			return ("checked".equals(status) || "check_failed".equals(status)) ? (String) status : "not_checked";
+		} catch (Exception ex) {
+			System.err.println("The tests could not be checked against the code before the change, as OfficeBuild's"
+					+ " MCP server did not answer: " + ex);
+			return "not_checked";
+		}
+	}
+
+	/**
 	 * {@link Runner}.
 	 */
 	private final Runner runner;
