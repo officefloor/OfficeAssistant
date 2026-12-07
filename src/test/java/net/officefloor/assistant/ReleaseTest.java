@@ -385,6 +385,76 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void measuresTheChange() throws Exception {
+		// The prototype changed one line of the pom.xml, and the usage is not counted
+		assertEquals(new Release.Size(2, Release.WARN_LINES), Release.size(new Git(this.project)));
+
+		// What is not yet committed counts, but not the tests, seed, history or lock files
+		this.write("Orders.java", "order\n".repeat(10));
+		String many = "line\n".repeat(5000);
+		this.write("tests/many.spec.ts", many);
+		this.write("seed/many.json", many);
+		this.write("changes/" + ID + "/many.json", many);
+		this.write("web/pnpm-lock.yaml", many);
+		this.write("package-lock.json", many);
+		this.write(".release/prototype.diff", many);
+		assertEquals(new Release.Size(12, Release.WARN_LINES), Release.size(new Git(this.project)));
+		assertFalse(Release.size(new Git(this.project)).isLarge());
+	}
+
+	@Test
+	public void warnsOfALargeChange() throws Exception {
+		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES));
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+
+		// Warned first, so nothing starts
+		Release.Size size = Release.size(new Git(this.project));
+		assertEquals(Release.WARN_LINES + 2, size.lines());
+		assertTrue(size.isLarge());
+		assertEquals(Release.Status.LARGE_CHANGE, this.release.start(this.project, PROJECT, false));
+		assertTrue(this.captured.isEmpty(), "Not started");
+		assertFalse(this.release.isRunning());
+		assertEquals("none", this.release.view(this.project, PROJECT).outcome());
+
+		// Started once the person goes on
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, true));
+		this.runCaptured();
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void startsASmallChangeWithoutWarning() throws Exception {
+		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES - 3));
+		assertFalse(Release.size(new Git(this.project)).isLarge());
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, false));
+	}
+
+	@Test
+	public void carriesOnALargeChangeWithoutWarningAgain() throws Exception {
+		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES));
+		AtomicBoolean signedIn = new AtomicBoolean(false);
+		this.ai = (instruction) -> {
+			if (!signedIn.get()) {
+				return new Release.Turn("signed_out", null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, true));
+		this.runCaptured();
+		assertEquals("paused", this.release.view(this.project, PROJECT).outcome());
+
+		// Already warned when it started
+		signedIn.set(true);
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, false));
+		this.runCaptured();
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
 	public void goesBackWhenNoTestsAreWritten() throws Exception {
 		this.ai = (instruction) -> new Release.Turn(null, "I could not write any.");
 		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));

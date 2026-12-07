@@ -5,6 +5,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -156,9 +157,34 @@ public class Release {
 		NOT_RELEASING,
 
 		/**
+		 * The prototype's change is large, so the person is warned before the run
+		 * starts, and may go on.
+		 */
+		LARGE_CHANGE,
+
+		/**
 		 * Git could not read the project.
 		 */
 		FAILED
+	}
+
+	/**
+	 * Size of the prototype's change.
+	 *
+	 * @param lines  Lines the prototype adds and removes, leaving out its tests,
+	 *               seed data, the history of changes and lock files.
+	 * @param warnAt Lines from which the change is warned of as large.
+	 */
+	public record Size(long lines, long warnAt) {
+
+		/**
+		 * Indicates whether the change is large, so is warned of.
+		 *
+		 * @return <code>true</code> when large.
+		 */
+		public boolean isLarge() {
+			return this.lines >= this.warnAt;
+		}
 	}
 
 	/**
@@ -384,6 +410,18 @@ public class Release {
 	 * fails the stage when still not fixed.
 	 */
 	public static final String FOLLOW_UP_SEVERITY = "high";
+
+	/**
+	 * Lines a prototype changes from which it is warned of as large, as releasing
+	 * it uses more of the person's AI allowance and gives more to check.
+	 */
+	public static final long WARN_LINES = 1000;
+
+	/**
+	 * Files left out of a change's size, as the tools write them.
+	 */
+	private static final String[] LOCK_FILES = { ":(glob)**/pnpm-lock.yaml", ":(glob)**/package-lock.json",
+			":(glob)**/yarn.lock" };
 
 	/**
 	 * Outcomes of an attack.
@@ -871,13 +909,44 @@ public class Release {
 	}
 
 	/**
-	 * Starts releasing the change being prototyped.
+	 * Measures the size of the prototype's change: the lines it adds and removes
+	 * since it left {@link Git#MAIN}, counting what is not yet committed.
+	 *
+	 * @param git {@link Git} of the project, on the change's branch.
+	 * @return {@link Size}.
+	 * @throws Git.GitException If Git fails.
+	 */
+	public static Size size(Git git) throws Git.GitException {
+		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER));
+		excluded.addAll(List.of(LOCK_FILES));
+		long lines = git.linesChanged(git.mergeBase(Git.MAIN, "HEAD"), excluded.toArray(String[]::new));
+		return new Size(lines, WARN_LINES);
+	}
+
+	/**
+	 * Starts releasing the change being prototyped, even when it is large, or
+	 * carries on a paused release.
 	 *
 	 * @param folder  Folder of the project.
 	 * @param project Project.
 	 * @return {@link Status}.
 	 */
 	public Status start(Path folder, String project) {
+		return this.start(folder, project, true);
+	}
+
+	/**
+	 * Starts releasing the change being prototyped, or carries on a paused
+	 * release.
+	 *
+	 * @param folder        Folder of the project.
+	 * @param project       Project.
+	 * @param isLargeWanted Whether the person was warned the change is large, and
+	 *                      went on. Otherwise a large change is not started, so
+	 *                      the person is warned first.
+	 * @return {@link Status}.
+	 */
+	public Status start(Path folder, String project, boolean isLargeWanted) {
 		Runnable run;
 		synchronized (this) {
 			if (this.running) {
@@ -903,6 +972,9 @@ public class Release {
 					if ((id == null) || !git.has("HEAD",
 							Change.CHANGES + "/" + id + "/" + Change.REQUIREMENTS_FILE)) {
 						return Status.NOT_PROTOTYPING;
+					}
+					if (!isLargeWanted && size(git).isLarge()) {
+						return Status.LARGE_CHANGE;
 					}
 					run = this.begin(folder, project, id, Stage.TESTS);
 				}

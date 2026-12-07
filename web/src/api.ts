@@ -335,20 +335,35 @@ export async function cancelRelease(): Promise<void> {
   }
 }
 
+// A change large enough to be warned of before it is released
+export interface LargeChange {
+  // Lines the change adds and removes
+  lines: number;
+  // Lines from which a change is large
+  warnAt: number;
+}
+
 // Starts releasing the change, or carries on a paused release. One already
-// releasing is taken as started.
-export async function startRelease(): Promise<void> {
-  const response = await fetch('/api/release', { method: 'POST' });
+// releasing is taken as started. A large change is not started, but answers its
+// size, so the person is warned first, then started once they want it.
+export async function startRelease(largeWanted = false): Promise<LargeChange | null> {
+  const response = await fetch(largeWanted ? '/api/release?large=wanted' : '/api/release', { method: 'POST' });
   if (response.ok) {
-    return;
+    return null;
   }
   let reason = 'failed';
+  let answer: { reason?: string; lines?: unknown; warnAt?: unknown } = {};
   try {
-    reason = (await response.json()).reason ?? 'failed';
+    answer = await response.json();
+    reason = answer.reason ?? 'failed';
   } catch {
     // No reason given
+  }
+  if (reason === 'large_change' && typeof answer.lines === 'number' && typeof answer.warnAt === 'number') {
+    return { lines: answer.lines, warnAt: answer.warnAt };
   }
   if (reason !== 'already_releasing') {
     throw new ReleaseRefused(reason);
   }
+  return null;
 }

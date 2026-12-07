@@ -311,6 +311,35 @@ public class Git {
 	}
 
 	/**
+	 * Counts the lines added and removed since a revision, counting what is not
+	 * yet committed, apart from what Git ignores. A file Git sees as binary has
+	 * no lines.
+	 *
+	 * @param revision Revision compared with.
+	 * @param excluded Paths left out, as Git's pathspecs, such as
+	 *                 <code>tests</code> or
+	 *                 <code>:(glob)**&#47;pnpm-lock.yaml</code>.
+	 * @return Lines added and removed.
+	 * @throws GitException If fails.
+	 */
+	public long linesChanged(String revision, String... excluded) throws GitException {
+		this.run("add", "add", "--all");
+		List<String> command = new ArrayList<>(
+				List.of("diff", "--cached", "--numstat", "--no-renames", revision, "--", "."));
+		for (String path : excluded) {
+			command.add(path.startsWith(":(") ? ":(exclude," + path.substring(2) : ":(exclude)" + path);
+		}
+		long lines = 0;
+		for (String line : this.run("count the lines changed", command.toArray(String[]::new)).split("\\R")) {
+			String[] counts = line.split("\t", 3);
+			if ((counts.length == 3) && counts[0].matches("\\d+") && counts[1].matches("\\d+")) {
+				lines += Long.parseLong(counts[0]) + Long.parseLong(counts[1]);
+			}
+		}
+		return lines;
+	}
+
+	/**
 	 * Writes what changed between two revisions, as one diff, leaving out
 	 * folders.
 	 *

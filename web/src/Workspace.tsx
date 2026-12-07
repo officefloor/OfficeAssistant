@@ -15,6 +15,7 @@ import {
   startRelease,
   AiRefused,
   ReleaseRefused,
+  type LargeChange,
   VoiceProblem,
   type AiEvent,
   type Change
@@ -211,6 +212,14 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
   const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
   // Cancelling asks first, as the release then starts again from the beginning
   const [confirmingCancel, setConfirmingCancel] = useState(false);
+  // A large change is warned of before its release starts
+  const [largeChange, setLargeChange] = useState<LargeChange | null>(null);
+  // A prompt changes the change, so it is measured again when Release is next pressed
+  useEffect(() => {
+    if (turn) {
+      setLargeChange(null);
+    }
+  }, [turn]);
 
   useEffect(() => {
     if (!release) {
@@ -244,12 +253,19 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   }, [release?.run, release?.outcome]);
 
-  const pressRelease = async () => {
+  const pressRelease = async (largeWanted = false) => {
     hush();
     setProblem(null);
+    setLargeChange(null);
     setPressingRelease(true);
     try {
-      await startRelease();
+      const large = await startRelease(largeWanted);
+      if (large) {
+        if (mounted.current) {
+          setLargeChange(large);
+        }
+        return;
+      }
       await queryClient.invalidateQueries({ queryKey: ['release'] });
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch (failure) {
@@ -866,7 +882,23 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
             )}
           </div>
         )}
-        {stage === 'prototyping' && !releasing && (
+        {stage === 'prototyping' && !releasing && largeChange && (
+          <div className="release">
+            <p className="detail">
+              This is a large change, of {largeChange.lines.toLocaleString()} lines, where{' '}
+              {largeChange.warnAt.toLocaleString()} or more is large. Releasing it takes longer, uses more of your
+              plan's allowance, and leaves more for you to check before it goes live. You can still release it, or
+              keep trying it and release it in smaller steps.
+            </p>
+            <button type="button" onClick={() => void pressRelease(true)} disabled={!canRelease}>
+              Release anyway
+            </button>{' '}
+            <button type="button" onClick={() => setLargeChange(null)}>
+              Not yet
+            </button>
+          </div>
+        )}
+        {stage === 'prototyping' && !releasing && !largeChange && (
           <div className="release">
             {/* Pressed once the change has built, the application is running,
                 and OfficeAssistant is not working */}

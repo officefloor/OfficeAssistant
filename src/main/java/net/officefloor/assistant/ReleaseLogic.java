@@ -20,9 +20,18 @@ import net.officefloor.server.http.ServerHttpConnection;
 public class ReleaseLogic {
 
 	/**
+	 * Value of <code>large</code> once the person was warned and went on.
+	 */
+	private static final String LARGE_WANTED = "wanted";
+
+	/**
 	 * Answers <code>POST /api/release</code>: starts releasing the change being
-	 * prototyped, or carries on a paused release. Answers <code>202</code> once started, else a status and its
-	 * fixed reason.
+	 * prototyped, or carries on a paused release. Answers <code>202</code> once
+	 * started, else a status and its fixed reason.
+	 * <p>
+	 * A large change is answered <code>large_change</code>, with its lines and
+	 * the lines warned at, so the person is warned first. Then
+	 * <code>?large=wanted</code> starts it.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
@@ -34,10 +43,22 @@ public class ReleaseLogic {
 			reason(connection, 409, Release.Status.NOT_PROTOTYPING);
 			return;
 		}
-		Release.Status status = Release.get().start(folder, project);
+		boolean isLargeWanted = LARGE_WANTED.equals(AiSessionLogic.query(connection, "large"));
+		Release.Status status = Release.get().start(folder, project, isLargeWanted);
 		switch (status) {
 		case STARTED:
 			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+			break;
+		case LARGE_CHANGE:
+			Release.Size size;
+			try {
+				size = Release.size(new Git(folder));
+			} catch (Git.GitException ex) {
+				reason(connection, 503, Release.Status.FAILED);
+				return;
+			}
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", lower(status), "lines", size.lines(),
+					"warnAt", size.warnAt()));
 			break;
 		case FAILED:
 			reason(connection, 503, status);
@@ -95,7 +116,11 @@ public class ReleaseLogic {
 
 	private static void reason(ServerHttpConnection connection, int status, Release.Status reason)
 			throws IOException {
-		AiSessionLogic.writeJson(connection, status, Map.of("reason", reason.name().toLowerCase(Locale.ROOT)));
+		AiSessionLogic.writeJson(connection, status, Map.of("reason", lower(reason)));
+	}
+
+	private static String lower(Release.Status status) {
+		return status.name().toLowerCase(Locale.ROOT);
 	}
 
 }
