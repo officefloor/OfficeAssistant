@@ -180,6 +180,11 @@ public class ReleaseTest {
 	 */
 	private final List<Runnable> captured = new ArrayList<>();
 
+	/**
+	 * What the MCP server served, each time: <code>true</code> for releasing.
+	 */
+	private final List<Boolean> served = new ArrayList<>();
+
 	private Release release;
 
 	@BeforeEach
@@ -275,7 +280,10 @@ public class ReleaseTest {
 			}
 		};
 		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), settings, () -> "claude",
-				standIn, checker, this.after::incrementAndGet, this.captured::add);
+				standIn, checker, (folder, isReleasing) -> {
+					assertEquals(this.project, folder);
+					this.served.add(isReleasing);
+				}, this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
 		return release;
 	}
@@ -320,6 +328,9 @@ public class ReleaseTest {
 		assertTrue(this.release.isRunning());
 		this.runCaptured();
 		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "The requests are kept only for the security stage");
+
+		// Built with tests while releasing, and without once prototyping again
+		assertEquals(List.of(true, false), this.served);
 
 		// Each stage asked once, and checked once
 		assertEquals(3, this.instructions.size());
@@ -481,6 +492,7 @@ public class ReleaseTest {
 		assertTrue(this.instructions.get(2).endsWith("The last try failed: no_tests, no file in `tests` was added or"
 				+ " changed, and `tests.json` gives no reason none is needed."), this.instructions.get(2));
 		assertEquals(0, this.checked.get(), "Never checked without tests");
+		assertEquals(List.of(true, false), this.served, "Prototyping again once gone back");
 		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any."),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
@@ -866,6 +878,7 @@ public class ReleaseTest {
 		assertEquals(new Release.Paused(Release.Stage.CLEAN_CODE, 1, null, "signed_out"),
 				Release.paused(this.project));
 		assertTrue(this.git("ls-files", ".release").isEmpty(), "The pause is never committed");
+		assertEquals(List.of(true), this.served, "Still releasing while paused");
 
 		// Carries on with the same try, from what is there
 		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
@@ -877,6 +890,7 @@ public class ReleaseTest {
 		assertNull(Release.paused(this.project));
 		assertEquals(List.of("security", "clean_code"), this.trailers("main..HEAD"));
 		assertEquals(1, this.after.get());
+		assertEquals(List.of(true, true, false), this.served);
 	}
 
 	@Test
@@ -1027,6 +1041,7 @@ public class ReleaseTest {
 		assertEquals(new Release.View(1, "security", 0, "cancelled", null, null),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
+		assertEquals(Boolean.FALSE, this.served.get(this.served.size() - 1), "Prototyping again");
 		assertEquals(Release.Status.NOT_RELEASING, this.release.cancel(this.project, PROJECT));
 	}
 

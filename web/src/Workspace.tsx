@@ -236,6 +236,9 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     releaseSeen.current = -1;
     setConfirmingCancel(false);
     void queryClient.invalidateQueries({ queryKey: ['projects'] });
+    if (release.outcome === 'went_back' || release.outcome === 'cancelled') {
+      renewSession();
+    }
     if (release.outcome === 'cancelled') {
       setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: RELEASE_CANCELLED }]);
     }
@@ -252,6 +255,33 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
       }
     }
   }, [release?.run, release?.outcome]);
+
+  // Back to prototyping, OfficeBuild's tools were started again to build
+  // without tests, so the conversation carries on in a new session that uses
+  // them, still showing all that was said
+  const renewSession = () => {
+    const old = created.current;
+    created.current = null;
+    setSessionId(null);
+    if (old) {
+      void deleteAiSession(old);
+    }
+    createAiSession()
+      .then((id) => {
+        if (!mounted.current) {
+          void deleteAiSession(id);
+          return;
+        }
+        created.current = id;
+        lastEventId.current = 0;
+        setSessionId(id);
+      })
+      .catch(() => {
+        if (mounted.current) {
+          setProblem('OfficeAssistant could not start. Try closing and opening it again.');
+        }
+      });
+  };
 
   const pressRelease = async (largeWanted = false) => {
     hush();

@@ -15,6 +15,11 @@ import java.util.function.BooleanSupplier;
  * Runs OfficeBuild's MCP server for the AI container, in the project the
  * person works on, starting it again when that changes.
  * <p>
+ * While the person prototypes, it serves prototyping, where the tests never
+ * run, so each change is tried quickly. While releasing, it runs the tests and
+ * offers <code>check</code>. So it is started again as a release starts and
+ * ends.
+ * <p>
  * OfficeBuild provides the MCP server. OfficeAssistant only starts it, as it
  * works in one project at a time.
  *
@@ -77,6 +82,26 @@ public class McpProcess implements Projects.McpFolder {
 	private Process process = null;
 
 	/**
+	 * Folder of the project the MCP server works in, or <code>null</code>.
+	 */
+	private Path folder = null;
+
+	/**
+	 * Whether the MCP server serves releasing, else prototyping.
+	 */
+	private boolean releasing = false;
+
+	/**
+	 * Each command started, for testing.
+	 */
+	final List<List<String>> started = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+	/**
+	 * Longest to wait for the MCP server to answer, shortened for testing.
+	 */
+	Duration startTimeout = START_TIMEOUT;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param command Command starting OfficeBuild's MCP server.
@@ -88,14 +113,36 @@ public class McpProcess implements Projects.McpFolder {
 	/**
 	 * Obtains the command to start the MCP server in the folder.
 	 *
-	 * @param folder Folder of the project.
+	 * @param folder      Folder of the project.
+	 * @param isReleasing Whether to serve releasing, else prototyping.
 	 * @return Command.
 	 */
-	List<String> command(Path folder) {
-		return List.of(this.command, "--http", String.valueOf(PORT), "--window", ApplicationWindow.DEBUGGING_ADDRESS,
-				"--requests",
-				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString(),
-				folder.toAbsolutePath().toString());
+	List<String> command(Path folder, boolean isReleasing) {
+		List<String> command = new java.util.ArrayList<>(List.of(this.command, "--http", String.valueOf(PORT),
+				"--window", ApplicationWindow.DEBUGGING_ADDRESS, "--requests",
+				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString()));
+		if (!isReleasing) {
+			command.add("--prototyping");
+		}
+		command.add(folder.toAbsolutePath().toString());
+		return command;
+	}
+
+	/**
+	 * Indicates whether a project is being released, as Git shows, so the MCP
+	 * server serves releasing.
+	 *
+	 * @param folder Folder of the project.
+	 * @return <code>true</code> while releasing, or paused releasing.
+	 */
+	static boolean isReleasing(Path folder) {
+		try {
+			Git git = new Git(folder);
+			Release.Reached reached = git.isRepository() ? Release.reached(git) : null;
+			return (reached != null) && (reached.stage() != Release.Stage.READY);
+		} catch (Git.GitException ex) {
+			return false;
+		}
 	}
 
 	/**
@@ -107,17 +154,41 @@ public class McpProcess implements Projects.McpFolder {
 	 */
 	@Override
 	public synchronized void workIn(Path folder) {
+		this.start(folder, isReleasing(folder));
+	}
+
+	/**
+	 * Starts the MCP server again only when it is to serve the other of
+	 * prototyping and releasing, or another project.
+	 */
+	@Override
+	public synchronized void serve(Path folder, boolean isReleasing) {
+		if (folder.equals(this.folder) && (isReleasing == this.releasing) && (this.process != null)
+				&& this.process.isAlive()) {
+			return;
+		}
+		this.start(folder, isReleasing);
+	}
+
+	/**
+	 * Starts the MCP server in the folder, returning once it answers.
+	 */
+	private void start(Path folder, boolean isReleasing) {
 		this.stop();
+		this.folder = folder;
+		this.releasing = isReleasing;
+		List<String> command = this.command(folder, isReleasing);
+		this.started.add(command);
 		Process started;
 		try {
-			started = new ProcessBuilder(this.command(folder)).inheritIO().start();
+			started = new ProcessBuilder(command).inheritIO().start();
 		} catch (IOException ex) {
 			System.err.println("OfficeBuild's MCP server could not be started");
 			this.process = null;
 			return;
 		}
 		this.process = started;
-		if (!awaitListening(PORT, START_TIMEOUT, started::isAlive)) {
+		if (!awaitListening(PORT, this.startTimeout, started::isAlive)) {
 			System.err.println("OfficeBuild's MCP server did not answer");
 		}
 	}

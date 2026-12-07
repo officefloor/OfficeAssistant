@@ -596,7 +596,7 @@ public class Release {
 				public String checkBefore(String before) {
 					return Application.checkBefore(before);
 				}
-			}, () -> {
+			}, (folder, isReleasing) -> Projects.get().serve(folder, isReleasing), () -> {
 				// Started again for the person, as the run built it, or went back
 				Application.get().start(Projects.get().trying(), Projects.get().version());
 			}, (run) -> {
@@ -795,6 +795,11 @@ public class Release {
 	private final ReleaseSettings settings;
 
 	/**
+	 * {@link Tools}.
+	 */
+	private final Tools tools;
+
+	/**
 	 * Obtains the AI's provider, such as <code>claude</code>.
 	 */
 	private final Supplier<String> provider;
@@ -907,7 +912,28 @@ public class Release {
 	 */
 	public Release(Person person, ReleaseSettings settings, Supplier<String> provider, Ai ai, Checker checker,
 			Runnable after, Executor executor) {
+		this(person, settings, provider, ai, checker, (folder, isReleasing) -> {
+			// Nothing served
+		}, after, executor);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param person   {@link Person} releasing.
+	 * @param settings {@link ReleaseSettings}.
+	 * @param provider Obtains the AI's provider, such as <code>claude</code>.
+	 * @param ai       {@link Ai}.
+	 * @param checker  {@link Checker}.
+	 * @param tools    {@link Tools}, served for releasing as a run starts, and for
+	 *                 prototyping as it ends, unless paused.
+	 * @param after    Run once each run ends.
+	 * @param executor Runs the run.
+	 */
+	public Release(Person person, ReleaseSettings settings, Supplier<String> provider, Ai ai, Checker checker,
+			Tools tools, Runnable after, Executor executor) {
 		this.person = person;
+		this.tools = tools;
 		this.settings = settings;
 		this.provider = provider;
 		this.ai = ai;
@@ -921,6 +947,23 @@ public class Release {
 	 *
 	 * @param wait Longest to wait.
 	 */
+	/**
+	 * What the AI builds with, OfficeBuild's MCP server, serving prototyping or
+	 * releasing.
+	 */
+	@FunctionalInterface
+	public interface Tools {
+
+		/**
+		 * Has the MCP server serve releasing, where the tests run and
+		 * <code>check</code> is offered, or prototyping, where they are not.
+		 *
+		 * @param folder      Folder of the project.
+		 * @param isReleasing Whether releasing, else prototyping.
+		 */
+		void serve(Path folder, boolean isReleasing);
+	}
+
 	synchronized void busyWait(Duration wait) {
 		this.busyWait = wait;
 	}
@@ -1156,10 +1199,10 @@ public class Release {
 					Git git = new Git(folder);
 					try {
 						this.goBack(git, folder, id);
-						this.finish(Outcome.CANCELLED, stage, null);
+						this.finish(folder, Outcome.CANCELLED, stage, null);
 					} catch (Git.GitException | IOException | RuntimeException ex) {
 						System.err.println("The release could not go back: " + ex.getMessage());
-						this.finish(Outcome.WENT_BACK, stage, FAILED);
+						this.finish(folder, Outcome.WENT_BACK, stage, FAILED);
 					} finally {
 						this.started();
 					}
@@ -1307,9 +1350,29 @@ public class Release {
 	}
 
 	/**
-	 * Ends the run.
+	 * Ends the run, the MCP server serving prototyping again first, so a
+	 * conversation started once the page sees the end builds without tests.
 	 */
-	private synchronized void finish(Outcome outcome, Stage stage, String status) {
+	private void finish(Path folder, Outcome outcome, Stage stage, String status) {
+		this.serve(folder, false);
+		this.ended(outcome, stage, status);
+	}
+
+	/**
+	 * Has the MCP server serve releasing, or prototyping.
+	 */
+	private void serve(Path folder, boolean isReleasing) {
+		try {
+			this.tools.serve(folder, isReleasing);
+		} catch (RuntimeException ex) {
+			System.err.println("OfficeBuild's MCP server could not be started again");
+		}
+	}
+
+	/**
+	 * Notes the run ended.
+	 */
+	private synchronized void ended(Outcome outcome, Stage stage, String status) {
 		this.running = false;
 		this.outcome = outcome;
 		this.stage = stage;
@@ -1324,6 +1387,7 @@ public class Release {
 		Git git = new Git(folder);
 		Stage stage = from.stage();
 		boolean paused = false;
+		this.serve(folder, true);
 		try {
 			git.ignore(WORK_FOLDER + "/");
 			Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(PAUSE_FILE));
@@ -1394,16 +1458,16 @@ public class Release {
 				}
 				if (this.isCancelled()) {
 					this.goBack(git, folder, id);
-					this.finish(Outcome.CANCELLED, stage, null);
+					this.finish(folder, Outcome.CANCELLED, stage, null);
 					return;
 				}
 				if (!passed) {
 					this.goBack(git, folder, id);
-					this.finish(Outcome.WENT_BACK, stage, status);
+					this.finish(folder, Outcome.WENT_BACK, stage, status);
 					return;
 				}
 			}
-			this.finish(Outcome.READY, Stage.READY, null);
+			this.finish(folder, Outcome.READY, Stage.READY, null);
 		} catch (Git.GitException | IOException | RuntimeException | InterruptedException ex) {
 			System.err.println("The release could not be run: " + ex.getMessage());
 			try {
@@ -1411,7 +1475,7 @@ public class Release {
 			} catch (Git.GitException | IOException | RuntimeException goingBack) {
 				System.err.println("The release could not go back: " + goingBack.getMessage());
 			}
-			this.finish(Outcome.WENT_BACK, stage, FAILED);
+			this.finish(folder, Outcome.WENT_BACK, stage, FAILED);
 		} finally {
 			if (!paused) {
 				// Kept only for the security stage, so not added to while prototyping

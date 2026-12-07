@@ -73,6 +73,17 @@ public class Projects {
 		 * @param folder Folder of the project.
 		 */
 		void workIn(Path folder);
+
+		/**
+		 * Has the MCP server serve releasing, or prototyping, in the project's
+		 * folder, starting it again only when that changes.
+		 *
+		 * @param folder      Folder of the project.
+		 * @param isReleasing Whether releasing, else prototyping.
+		 */
+		default void serve(Path folder, boolean isReleasing) {
+			// Nothing served, such as in tests
+		}
 	}
 
 	/**
@@ -134,10 +145,21 @@ public class Projects {
 			// The application runs in the MCP server, so is stopped before it
 			// moves to another project, and started for the person to try after
 			McpFolder mcp = McpProcess.of();
-			McpFolder folder = (project) -> {
-				Application.get().stop();
-				mcp.workIn(project);
-				Application.get().start(Projects.get().trying(), Projects.get().version());
+			McpFolder folder = new McpFolder() {
+
+				@Override
+				public void workIn(Path project) {
+					Application.get().stop();
+					mcp.workIn(project);
+					Application.get().start(Projects.get().trying(), Projects.get().version());
+				}
+
+				@Override
+				public void serve(Path project, boolean isReleasing) {
+					// Started again by the release once it ends
+					Application.get().stop();
+					mcp.serve(project, isReleasing);
+				}
 			};
 			singleton = new Projects(StatusLogic.getWorkFolder(), Path.of(System.getProperty("user.home")),
 					(work, name) -> seeding.seed(work, name, (line) -> System.out.println(line)), folder, change);
@@ -601,6 +623,20 @@ public class Projects {
 		if (!name.equals(this.mcpProject)) {
 			this.mcpProject = name;
 			this.mcp.workIn(this.work.resolve(name));
+		}
+	}
+
+	/**
+	 * Has the MCP server serve releasing, or prototyping, in the project it
+	 * works in. A project it does not work in is left, as it serves as Git
+	 * shows once it moves there.
+	 *
+	 * @param folder      Folder of the project.
+	 * @param isReleasing Whether releasing, else prototyping.
+	 */
+	public synchronized void serve(Path folder, boolean isReleasing) {
+		if ((this.mcpProject != null) && this.work.resolve(this.mcpProject).equals(folder)) {
+			this.mcp.serve(folder, isReleasing);
 		}
 	}
 
