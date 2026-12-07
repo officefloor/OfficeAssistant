@@ -1,6 +1,7 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
@@ -113,6 +114,18 @@ public class ApplicationTest {
 		this.application.stop();
 		assertEquals(new Application.View("stopped", null), this.application.view());
 		assertEquals(List.of("close", "stop"), this.happened.subList(2, 4));
+	}
+
+	@Test
+	public void awaitsItStarting() throws Exception {
+		this.application.start(TRYING);
+		assertFalse(this.application.awaitStarted(java.time.Duration.ofMillis(300)), "Still starting");
+		this.letGo.countDown();
+		assertTrue(this.application.awaitStarted(java.time.Duration.ofSeconds(10)));
+
+		// Not running answers at once
+		this.application.stop();
+		assertFalse(this.application.awaitStarted(java.time.Duration.ofMinutes(1)));
 	}
 
 	@Test

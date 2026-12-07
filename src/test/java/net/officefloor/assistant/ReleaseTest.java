@@ -185,6 +185,11 @@ public class ReleaseTest {
 	 */
 	private final List<Boolean> served = new ArrayList<>();
 
+	/**
+	 * How often the application was started for the AI to attack it.
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger ran = new java.util.concurrent.atomic.AtomicInteger();
+
 	private Release release;
 
 	@BeforeEach
@@ -280,9 +285,19 @@ public class ReleaseTest {
 			}
 		};
 		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), settings, () -> "claude",
-				standIn, checker, (folder, isReleasing) -> {
-					assertEquals(this.project, folder);
-					this.served.add(isReleasing);
+				standIn, checker, new Release.Tools() {
+
+					@Override
+					public void serve(Path folder, boolean isReleasing) {
+						assertEquals(ReleaseTest.this.project, folder);
+						ReleaseTest.this.served.add(isReleasing);
+					}
+
+					@Override
+					public void run(Path folder) {
+						assertEquals(ReleaseTest.this.project, folder);
+						ReleaseTest.this.ran.incrementAndGet();
+					}
 				}, this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
 		return release;
@@ -312,6 +327,7 @@ public class ReleaseTest {
 				this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 			} else {
 				assertFalse(Files.exists(this.project.resolve(REQUESTS)), "Emptied as the security stage starts");
+				assertEquals(1, this.ran.get(), "Running, to be attacked");
 				this.write(REQUESTS, ATTACK_MADE);
 				this.write("changes/" + ID + "/security.json", ATTACKED);
 				this.write("tests/security.spec.ts", "only their own orders\n");
@@ -331,6 +347,7 @@ public class ReleaseTest {
 
 		// Built with tests while releasing, and without once prototyping again
 		assertEquals(List.of(true, false), this.served);
+		assertEquals(1, this.ran.get(), "Started only for the attack");
 
 		// Each stage asked once, and checked once
 		assertEquals(3, this.instructions.size());
@@ -687,6 +704,7 @@ public class ReleaseTest {
 		assertEquals(2 + Release.TRIES, this.instructions.size(), "Not followed up, as nothing was found to fix");
 		assertTrue(this.instructions.get(3).contains("The last try failed: not_attacked"), this.instructions.get(3));
 		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
+		assertEquals(Release.TRIES, this.ran.get(), "Started again for each try, as checking stops it");
 		this.assertAsItWas();
 	}
 

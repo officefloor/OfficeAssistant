@@ -561,6 +561,12 @@ public class Release {
 	static final Duration BUSY_WAIT = Duration.ofMinutes(1);
 
 	/**
+	 * Longest to wait for the application to start, for the AI to attack it.
+	 * Building it from nothing takes minutes.
+	 */
+	static final Duration RUN_TIMEOUT = Duration.ofMinutes(5);
+
+	/**
 	 * Largest file of the AI's read.
 	 */
 	private static final long MAX_FILE = 256 * 1024;
@@ -596,7 +602,23 @@ public class Release {
 				public String checkBefore(String before) {
 					return Application.checkBefore(before);
 				}
-			}, (folder, isReleasing) -> Projects.get().serve(folder, isReleasing), () -> {
+			}, new Tools() {
+
+				@Override
+				public void serve(Path folder, boolean isReleasing) {
+					Projects.get().serve(folder, isReleasing);
+				}
+
+				@Override
+				public void run(Path folder) {
+					Application.get().start(Projects.get().trying(), Projects.get().version());
+					try {
+						Application.get().awaitStarted(RUN_TIMEOUT);
+					} catch (InterruptedException ex) {
+						Thread.currentThread().interrupt();
+					}
+				}
+			}, () -> {
 				// Started again for the person, as the run built it, or went back
 				Application.get().start(Projects.get().trying(), Projects.get().version());
 			}, (run) -> {
@@ -730,8 +752,9 @@ public class Release {
 			break;
 		case SECURITY:
 			instruction = "Release the change " + id + ": the security stage. Attack the running application"
-					+ " as a person trying to break in would: every endpoint signed out, and as a seed user of each"
-					+ " role, and read the code. Fix every issue found, each with a test repeating its attack, and"
+					+ " as a person trying to break in would: every endpoint with request, signed out and as a seed"
+					+ " user of each role, the sign in itself with the seed users' passwords, the pages through the"
+					+ " window, and read the code. Fix every issue found, each with a test repeating its attack, and"
 					+ " write `" + folder + "/" + SECURITY_FILE + "`, as At the release in AGENTS.md says. Never"
 					+ " change or remove a test already there. Then use check until it passes.";
 			break;
@@ -962,6 +985,17 @@ public class Release {
 		 * @param isReleasing Whether releasing, else prototyping.
 		 */
 		void serve(Path folder, boolean isReleasing);
+
+		/**
+		 * Starts the application, with its window open, so the AI attacks it
+		 * running, through its window and OfficeBuild's <code>request</code>.
+		 * Answers once it runs, or failed to start.
+		 *
+		 * @param folder Folder of the project.
+		 */
+		default void run(Path folder) {
+			// Nothing run
+		}
 	}
 
 	synchronized void busyWait(Duration wait) {
@@ -1370,6 +1404,18 @@ public class Release {
 	}
 
 	/**
+	 * Starts the application for the AI to attack. Should it not start, the AI
+	 * runs it itself, as it does when it builds.
+	 */
+	private void run(Path folder) {
+		try {
+			this.tools.run(folder);
+		} catch (RuntimeException ex) {
+			System.err.println("The application could not be started to attack it");
+		}
+	}
+
+	/**
 	 * Notes the run ended.
 	 */
 	private synchronized void ended(Outcome outcome, Stage stage, String status) {
@@ -1412,6 +1458,13 @@ public class Release {
 					if ((stage == Stage.SECURITY) && (attempt == 1) && !carrying) {
 						// Only the attack of this stage proves it made
 						Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
+					}
+					if (stage == Stage.SECURITY) {
+						// Running, so it is attacked as it would be live
+						this.run(folder);
+						if (this.isCancelled()) {
+							break;
+						}
 					}
 					Turn turn = this.turn(project, stage, id, status, attempt, carrying);
 					if (this.isCancelled()) {

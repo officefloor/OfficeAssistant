@@ -515,6 +515,28 @@ public class Application {
 	}
 
 	/**
+	 * Waits while the application starts.
+	 *
+	 * @param timeout Longest to wait.
+	 * @return <code>true</code> if it is running.
+	 * @throws InterruptedException If interrupted waiting.
+	 */
+	public boolean awaitStarted(Duration timeout) throws InterruptedException {
+		long until = System.nanoTime() + timeout.toNanos();
+		for (;;) {
+			synchronized (this) {
+				if (this.state != State.STARTING) {
+					return this.state == State.RUNNING;
+				}
+			}
+			if (System.nanoTime() >= until) {
+				return false;
+			}
+			Thread.sleep(250);
+		}
+	}
+
+	/**
 	 * Watches the running application, closing its window once it no longer
 	 * answers, as when OfficeBuild's MCP server stops it to build.
 	 *
