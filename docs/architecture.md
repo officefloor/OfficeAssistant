@@ -4,6 +4,46 @@ This is the architecture of OfficeAssistant and the system around it.
 It is the one place the architecture is described.
 OfficeBootstrap links here, and keeps only its own configuration.
 
+## The approach
+
+OfficeAssistant takes the software development lifecycle built for people, and puts an AI agent where the developer was.
+That lifecycle is decades of learning how to get working software from workers who make mistakes.
+OfficeAssistant keeps the structure fixed and deterministic, and lets the AI do the work inside it.
+
+Agentic pipelines differ.
+They make the process itself out of agents, such as a planner, a coder and a reviewer, each trusting the judgement of the one before.
+Their quality is whatever the models give, checked by more models.
+OfficeAssistant puts the checking in structure instead, which gives the same answer every time and cannot be talked round.
+
+What is kept, as it comes from the nature of software:
+
+* Requirements are unclear until someone asks, so questions come before any change.
+* Changes break other things, so every change is built and tested.
+* Done needs a check from outside whoever did the work, so the build, the tests and the application running in its window decide it, never the AI.
+* Release is its own step, taken by the person.
+
+What drops away, as it comes from the limits of people: estimates, stand ups, and handing work between roles.
+Writing code is now cheap and quick, so checking it is the bottleneck, and the process is weighted that way.
+
+What matters more, as an AI fails in its own ways:
+
+* It remembers nothing between conversations. The written requirements and each change's history file are its memory.
+* It says it is finished when it is not. Checks it cannot argue with matter more than with a careful person.
+* It varies from one run to the next. One commit for each prompt keeps every mistake small and easy to undo.
+
+The roles collapse.
+The person is the product owner and accepts the work.
+The AI is the developer, and writes the tests.
+The structure is the build server, the reviewer and the release manager.
+So one person who is not technical, with an AI, can run the whole lifecycle, as the structure fills the roles nobody is there to fill.
+
+This is also why the AI can be swapped, and why the mock AI can test the whole system without a model: correctness lives outside the AI.
+A better model gives better work inside the same checks, without being trusted more.
+
+The structure checks outcomes. It does not script how the AI thinks.
+Checks age well as models improve, and guidance on how to think can hold a better model back, so the questions' guidance is reviewed as models change.
+See [lifecycle](lifecycle.md) for the steps themselves.
+
 ## The whole system
 
 OfficeAssistant is built from ready made parts, so the AI assembles proven code for a small business rather than writing everything itself.
