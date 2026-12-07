@@ -390,7 +390,7 @@ public class Release {
 	public static final int SECURITY_VERSION = 1;
 
 	/**
-	 * File of what the security tools found below {@link #FOLLOW_UP_SEVERITY},
+	 * File of what the security tools found below the severity followed up,
 	 * kept for a later change, in the change's folder.
 	 */
 	public static final String SECURITY_FOUND_FILE = "security-found.json";
@@ -404,18 +404,6 @@ public class Release {
 	 * Severities of a finding, most severe first.
 	 */
 	public static final List<String> SEVERITIES = List.of("critical", "high", "medium", "low");
-
-	/**
-	 * Least severity of a finding not fixed that gets one follow up turn, and
-	 * fails the stage when still not fixed.
-	 */
-	public static final String FOLLOW_UP_SEVERITY = "high";
-
-	/**
-	 * Lines a prototype changes from which it is warned of as large, as releasing
-	 * it uses more of the person's AI allowance and gives more to check.
-	 */
-	public static final long WARN_LINES = 1000;
 
 	/**
 	 * Files left out of a change's size, as the tools write them.
@@ -594,7 +582,7 @@ public class Release {
 	 */
 	public static synchronized Release get() {
 		if (singleton == null) {
-			singleton = new Release(Person.of(), () -> {
+			singleton = new Release(Person.of(), ReleaseSettings.of(), () -> {
 				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
 				return status.available ? status.provider : null;
 			}, new ReleaseAi(AiClient.getAiUrl()), new Checker() {
@@ -708,6 +696,22 @@ public class Release {
 	 * @return Instruction.
 	 */
 	static String instruction(Stage stage, String id, String failed, boolean carryOn) {
+		return instruction(stage, id, failed, carryOn, ReleaseSettings.DEFAULT_FOLLOW_UP);
+	}
+
+	/**
+	 * Obtains the fixed instruction for a stage.
+	 *
+	 * @param stage    {@link Stage}.
+	 * @param id       Identifier of the change.
+	 * @param failed   Status the last try failed with, or <code>null</code> for
+	 *                 the first try.
+	 * @param carryOn  Whether the try stopped part way, as the run paused, so
+	 *                 the AI carries on from what is there.
+	 * @param followUp Least severity followed up.
+	 * @return Instruction.
+	 */
+	static String instruction(Stage stage, String id, String failed, boolean carryOn, String followUp) {
 		String folder = Change.CHANGES + "/" + id;
 		String instruction;
 		switch (stage) {
@@ -735,7 +739,7 @@ public class Release {
 			throw new IllegalArgumentException("No instruction for " + stage);
 		}
 		if (failed != null) {
-			instruction += " The last try failed: " + failed + ", " + why(failed) + ".";
+			instruction += " The last try failed: " + failed + ", " + why(failed, followUp) + ".";
 		}
 		return carryOn ? instruction + " " + CARRY_ON : instruction;
 	}
@@ -748,7 +752,7 @@ public class Release {
 	/**
 	 * Says what a status means, for the AI.
 	 */
-	private static String why(String status) {
+	private static String why(String status, String followUp) {
 		switch (status) {
 		case NO_TESTS:
 			return "no file in `" + TESTS + "` was added or changed, and `" + TESTS_FILE
@@ -768,7 +772,7 @@ public class Release {
 		case NO_REPORT:
 			return "`" + SECURITY_FILE + "` is missing or not valid";
 		case NOT_FIXED:
-			return "a finding at or above " + FOLLOW_UP_SEVERITY + " severity is not fixed";
+			return "a finding at or above " + followUp + " severity is not fixed";
 		case NOT_ATTACKED:
 			return "an endpoint in `officefloor/rest` was not attacked signed out and as a seed user of each role,"
 					+ " or an attack reported was not made on the application `run` started, as each request it"
@@ -784,6 +788,11 @@ public class Release {
 	 * {@link Person} releasing.
 	 */
 	private final Person person;
+
+	/**
+	 * {@link ReleaseSettings}.
+	 */
+	private final ReleaseSettings settings;
 
 	/**
 	 * Obtains the AI's provider, such as <code>claude</code>.
@@ -882,7 +891,24 @@ public class Release {
 	 */
 	public Release(Person person, Supplier<String> provider, Ai ai, Checker checker, Runnable after,
 			Executor executor) {
+		this(person, ReleaseSettings.DEFAULT, provider, ai, checker, after, executor);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param person   {@link Person} releasing.
+	 * @param settings {@link ReleaseSettings}.
+	 * @param provider Obtains the AI's provider, such as <code>claude</code>.
+	 * @param ai       {@link Ai}.
+	 * @param checker  {@link Checker}.
+	 * @param after    Run once each run ends.
+	 * @param executor Runs the run.
+	 */
+	public Release(Person person, ReleaseSettings settings, Supplier<String> provider, Ai ai, Checker checker,
+			Runnable after, Executor executor) {
 		this.person = person;
+		this.settings = settings;
 		this.provider = provider;
 		this.ai = ai;
 		this.checker = checker;
@@ -916,11 +942,11 @@ public class Release {
 	 * @return {@link Size}.
 	 * @throws Git.GitException If Git fails.
 	 */
-	public static Size size(Git git) throws Git.GitException {
+	public Size size(Git git) throws Git.GitException {
 		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER));
 		excluded.addAll(List.of(LOCK_FILES));
 		long lines = git.linesChanged(git.mergeBase(Git.MAIN, "HEAD"), excluded.toArray(String[]::new));
-		return new Size(lines, WARN_LINES);
+		return new Size(lines, this.settings.warnLines());
 	}
 
 	/**
@@ -1206,7 +1232,7 @@ public class Release {
 	 */
 	private Turn turn(String project, Stage stage, String id, String failed, int attempt, boolean carryOn)
 			throws InterruptedException {
-		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn));
+		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn, this.settings.followUp()));
 		this.said(turn.said());
 		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			// The progress shows it waits for the busy provider
@@ -1216,7 +1242,7 @@ public class Release {
 				return turn;
 			}
 			this.progress(stage, attempt, failed);
-			turn = this.ai.turn(project, instruction(stage, id, failed, true));
+			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()));
 			this.said(turn.said());
 		}
 		return turn;
@@ -1492,7 +1518,7 @@ public class Release {
 
 	/**
 	 * Judges the security stage: the attack covers every endpoint, each fix has
-	 * its test, and the findings at or above {@link #FOLLOW_UP_SEVERITY}, the
+	 * its test, and the findings at or above the severity followed up, the
 	 * AI's and the tools', are fixed. The tools' findings below it are kept.
 	 */
 	private String judgeSecurity(Git git, Path folder, Path changeFolder) throws Git.GitException {
@@ -1528,7 +1554,7 @@ public class Release {
 		List<String> toFix = new java.util.ArrayList<>();
 		for (JsonNode finding : report.path("findings")) {
 			if (!finding.path("fixed").booleanValue()
-					&& isAtLeast(finding.path("severity").asString(""), FOLLOW_UP_SEVERITY)) {
+					&& isAtLeast(finding.path("severity").asString(""), this.settings.followUp())) {
 				toFix.add(finding.path("severity").asString() + ": " + finding.path("issue").asString() + " ("
 						+ finding.path("where").asString() + ")");
 			}
@@ -1538,7 +1564,7 @@ public class Release {
 			if (each instanceof Map<?, ?> finding) {
 				String severity = String.valueOf(finding.get("severity"));
 				String where = finding.get("file") + ":" + finding.get("line");
-				if (isAtLeast(severity, FOLLOW_UP_SEVERITY)) {
+				if (isAtLeast(severity, this.settings.followUp())) {
 					toFix.add(severity + ": " + finding.get("message") + " (" + where + ")");
 				} else {
 					Map<String, Object> keep = new LinkedHashMap<>();

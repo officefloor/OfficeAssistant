@@ -62,6 +62,8 @@ if [[ "$TAG" == "local" && -f "$QUESTIONS" ]]; then
 else
 	RUN+=(--env "OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json")
 fi
+# How the release is tuned, as OfficeBootstrap's configuration gives
+RUN+=(--env "OFFICEASSISTANT_RELEASE_WARN_LINES=1000" --env "OFFICEASSISTANT_RELEASE_FOLLOW_UP=high")
 "$ENGINE" rm --force officeassistant > /dev/null 2>&1 || true
 
 # The user folder and the code of the person's applications

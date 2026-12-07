@@ -230,6 +230,13 @@ public class ReleaseTest {
 	 * Obtains a {@link Release}, as OfficeAssistant makes one each time it starts.
 	 */
 	private Release release() {
+		return this.release(ReleaseSettings.DEFAULT);
+	}
+
+	/**
+	 * Obtains a {@link Release} tuned as OfficeBootstrap's configuration gives.
+	 */
+	private Release release(ReleaseSettings settings) {
 		Release.Ai standIn = new Release.Ai() {
 
 			@Override
@@ -267,8 +274,8 @@ public class ReleaseTest {
 				return ReleaseTest.this.before;
 			}
 		};
-		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude", standIn, checker,
-				this.after::incrementAndGet, this.captured::add);
+		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), settings, () -> "claude",
+				standIn, checker, this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
 		return release;
 	}
@@ -387,7 +394,7 @@ public class ReleaseTest {
 	@Test
 	public void measuresTheChange() throws Exception {
 		// The prototype changed one line of the pom.xml, and the usage is not counted
-		assertEquals(new Release.Size(2, Release.WARN_LINES), Release.size(new Git(this.project)));
+		assertEquals(new Release.Size(2, ReleaseSettings.DEFAULT_WARN_LINES), this.release.size(new Git(this.project)));
 
 		// What is not yet committed counts, but not the tests, seed, history or lock files
 		this.write("Orders.java", "order\n".repeat(10));
@@ -398,21 +405,21 @@ public class ReleaseTest {
 		this.write("web/pnpm-lock.yaml", many);
 		this.write("package-lock.json", many);
 		this.write(".release/prototype.diff", many);
-		assertEquals(new Release.Size(12, Release.WARN_LINES), Release.size(new Git(this.project)));
-		assertFalse(Release.size(new Git(this.project)).isLarge());
+		assertEquals(new Release.Size(12, ReleaseSettings.DEFAULT_WARN_LINES), this.release.size(new Git(this.project)));
+		assertFalse(this.release.size(new Git(this.project)).isLarge());
 	}
 
 	@Test
 	public void warnsOfALargeChange() throws Exception {
-		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES));
+		this.write("Orders.java", "order\n".repeat((int) ReleaseSettings.DEFAULT_WARN_LINES));
 		this.ai = (instruction) -> {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
 
 		// Warned first, so nothing starts
-		Release.Size size = Release.size(new Git(this.project));
-		assertEquals(Release.WARN_LINES + 2, size.lines());
+		Release.Size size = this.release.size(new Git(this.project));
+		assertEquals(ReleaseSettings.DEFAULT_WARN_LINES + 2, size.lines());
 		assertTrue(size.isLarge());
 		assertEquals(Release.Status.LARGE_CHANGE, this.release.start(this.project, PROJECT, false));
 		assertTrue(this.captured.isEmpty(), "Not started");
@@ -426,15 +433,23 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void warnsAtTheSizeConfigured() throws Exception {
+		this.release = this.release(new ReleaseSettings(10, ReleaseSettings.DEFAULT_FOLLOW_UP));
+		this.write("Orders.java", "order\n".repeat(8));
+		assertEquals(new Release.Size(10, 10), this.release.size(new Git(this.project)));
+		assertEquals(Release.Status.LARGE_CHANGE, this.release.start(this.project, PROJECT, false));
+	}
+
+	@Test
 	public void startsASmallChangeWithoutWarning() throws Exception {
-		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES - 3));
-		assertFalse(Release.size(new Git(this.project)).isLarge());
+		this.write("Orders.java", "order\n".repeat((int) ReleaseSettings.DEFAULT_WARN_LINES - 3));
+		assertFalse(this.release.size(new Git(this.project)).isLarge());
 		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, false));
 	}
 
 	@Test
 	public void carriesOnALargeChangeWithoutWarningAgain() throws Exception {
-		this.write("Orders.java", "order\n".repeat((int) Release.WARN_LINES));
+		this.write("Orders.java", "order\n".repeat((int) ReleaseSettings.DEFAULT_WARN_LINES));
 		AtomicBoolean signedIn = new AtomicBoolean(false);
 		this.ai = (instruction) -> {
 			if (!signedIn.get()) {
@@ -575,6 +590,30 @@ public class ReleaseTest {
 		assertEquals("security", view.stage());
 		assertEquals(Release.NOT_FIXED, view.status());
 		this.assertAsItWas();
+	}
+
+	@Test
+	public void followsUpFromTheSeverityConfigured() throws Exception {
+		this.release = this.release(new ReleaseSettings(ReleaseSettings.DEFAULT_WARN_LINES, "low"));
+		this.ai = (instruction) -> {
+			if (instruction.contains("the security stage.")) {
+				this.write("changes/" + ID + "/security.json", NOT_FIXED_REPORT);
+			} else if (instruction.contains("the tests stage") || instruction.contains("the clean code stage")) {
+				this.passStage(instruction);
+			}
+			// The follow up fixes nothing
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// Both findings followed up, and the instruction names the severity
+		assertEquals(Release.followUpInstruction(ID, List.of("high: Orders were open to all. (GET /api/orders)",
+				"low: No limit on the page size. (GET /api/orders)")), this.instructions.get(3));
+		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, Release.NOT_FIXED, false, "low"),
+				this.instructions.get(4));
+		assertTrue(this.instructions.get(4).contains("a finding at or above low severity is not fixed"),
+				this.instructions.get(4));
 	}
 
 	@Test

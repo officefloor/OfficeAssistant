@@ -52,7 +52,7 @@ public class ReleaseLogic {
 		case LARGE_CHANGE:
 			Release.Size size;
 			try {
-				size = Release.size(new Git(folder));
+				size = Release.get().size(new Git(folder));
 			} catch (Git.GitException ex) {
 				reason(connection, 503, Release.Status.FAILED);
 				return;

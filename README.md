@@ -41,6 +41,8 @@ docker run --detach --name officeassistant \
 	--env OFFICEASSISTANT_PERSON_LOGIN="$(id -un)" \
 	--env OFFICEASSISTANT_PERSON_NAME="Your Name" \
 	--env OFFICEASSISTANT_QUESTIONS=https://bootstrap.officefloor.net/questions.json \
+	--env OFFICEASSISTANT_RELEASE_WARN_LINES=1000 \
+	--env OFFICEASSISTANT_RELEASE_FOLLOW_UP=high \
 	ghcr.io/officefloor/officeassistant:latest
 xpra attach tcp://127.0.0.1:14500
 ```
@@ -53,6 +55,8 @@ OfficeAssistant opens in your own browser at http://localhost:7878. The xpra cli
 | `127.0.0.1:14500` | The xpra connection for your application's window. Only your own computer can reach it |
 | `OFFICEASSISTANT_PERSON_LOGIN`, `OFFICEASSISTANT_PERSON_NAME` | Who you are, so each change to your applications is made under you. The AI making it is named in each commit's email, such as `jo-claude@officefloor`, which receives no mail |
 | `OFFICEASSISTANT_QUESTIONS` | The questions worked through before each change is built, downloaded so they improve without a new image |
+| `OFFICEASSISTANT_RELEASE_WARN_LINES` | The lines a change may have before you are warned, as you press Release, that it is large. 1000 when not given |
+| `OFFICEASSISTANT_RELEASE_FOLLOW_UP` | The least severity of a security finding that must be fixed before a release, `critical`, `high`, `medium` or `low`. `high` when not given |
 | `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |
