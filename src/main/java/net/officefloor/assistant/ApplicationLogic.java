@@ -2,6 +2,7 @@ package net.officefloor.assistant;
 
 import java.io.IOException;
 
+import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
 
 /**
@@ -24,6 +25,18 @@ public class ApplicationLogic {
 	 */
 	public void getApplication(ServerHttpConnection connection) throws IOException {
 		AiSessionLogic.writeJson(connection, 200, Application.get().view());
+	}
+
+	/**
+	 * Answers <code>POST /api/application/display</code>: the person's screen
+	 * connected to the display, so the window shows what it is to, placed on
+	 * their screen. The display's server calls it as each connects.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 */
+	public void displayConnected(ServerHttpConnection connection) {
+		Application.get().displayConnected();
+		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 
 }

@@ -10,6 +10,7 @@ import java.security.cert.CertificateFactory;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
@@ -409,9 +410,64 @@ public class ApplicationWindow implements Application.Window {
 		return command;
 	}
 
+	/**
+	 * Obtains the page of a notice.
+	 *
+	 * @param notice {@link Application.Notice}.
+	 * @return HTML of the page.
+	 */
+	static String noticePage(Application.Notice notice) {
+		String title, text;
+		switch (notice) {
+		case FAILED:
+			title = "Your application has a problem";
+			text = "Your application has technical issues, so it can not be shown. Please ask OfficeAssistant to fix it.";
+			break;
+		default:
+			title = "Your application will be shown here";
+			text = "Once your application is built, it will be shown in a window like this.";
+			break;
+		}
+		return """
+				<!doctype html>
+				<html lang="en">
+				<head>
+				<meta charset="UTF-8">
+				<title>%s</title>
+				<style>
+				:root { color-scheme: light dark; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height: 1.5; }
+				body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f7f7f5; color: #1d1d1b; }
+				main { text-align: center; padding: 2rem; max-width: 36rem; }
+				h1 { font-size: 1.5rem; margin: 0 0 0.75rem; }
+				p { margin: 0; color: #5f5f5a; font-size: 1.1rem; }
+				@media (prefers-color-scheme: dark) { body { background: #161615; color: #ededea; } p { color: #a3a39c; } }
+				</style>
+				</head>
+				<body><main><h1>%s</h1><p>%s</p></main></body>
+				</html>
+				""".formatted(title, title, text);
+	}
+
+	@Override
+	public synchronized void notice(Application.Notice notice) {
+		Path page = this.profile.resolveSibling("notice-" + notice.name().toLowerCase(Locale.ROOT) + ".html");
+		try {
+			Files.createDirectories(page.getParent());
+			Files.writeString(page, noticePage(notice), StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("The application's window could not show its notice");
+			return;
+		}
+		this.show(page.toUri().toString(), null);
+	}
+
+	@Override
+	public synchronized boolean isOpen() {
+		return (this.browser != null) && this.browser.isAlive();
+	}
+
 	@Override
 	public synchronized void open(String address, Path certificate) {
-		this.close();
 		String trusted = null;
 		if (certificate != null) {
 			try {
@@ -420,6 +476,17 @@ public class ApplicationWindow implements Application.Window {
 				System.err.println("The application's certificate could not be read");
 			}
 		}
+		this.show(address, trusted);
+	}
+
+	/**
+	 * Shows an address in the window, where it last was.
+	 *
+	 * @param address Address.
+	 * @param trusted Hash of the public key trusted, or <code>null</code>.
+	 */
+	private void show(String address, String trusted) {
+		this.close();
 		Geometry at = (this.was == null) ? null
 				: new Geometry(this.was.x() + this.offsetX, this.was.y() + this.offsetY, this.was.width(),
 						this.was.height());

@@ -12,6 +12,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -46,6 +47,11 @@ public class AiSessionLogic {
 	 * Most events kept for the browser.
 	 */
 	private static final int MAX_EVENTS = 1000;
+
+	/**
+	 * OfficeBuild's tools that build the application.
+	 */
+	static final Set<String> BUILDING_TOOLS = Set.of("build", "check", "run");
 
 	/**
 	 * Format of an AI session identifier.
@@ -634,6 +640,17 @@ public class AiSessionLogic {
 			}
 		}
 
+		/**
+		 * Tells the application a build has started.
+		 */
+		private static void building() {
+			try {
+				Application.get().building();
+			} catch (RuntimeException ex) {
+				// The window's notice stays until the application starts
+			}
+		}
+
 		private static void pause() throws InterruptedException {
 			Thread.sleep(1000);
 		}
@@ -652,6 +669,9 @@ public class AiSessionLogic {
 							if (json != null) {
 								if ("message".equals(name) && json.path("text").isString()) {
 									said(json.path("text").stringValue());
+								} else if ("tool".equals(name) && BUILDING_TOOLS.contains(json.path("name").asString(""))) {
+									// A notice in the application's window closes as a build starts
+									building();
 								} else if ("done".equals(name)) {
 									// Before the page sees the turn end, so it then sees
 									// the change move on once the requirements are written

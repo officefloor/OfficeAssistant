@@ -197,26 +197,26 @@ COPY --from=whisper /out/ggml-base.bin /out/LICENSE /usr/local/share/officeassis
 COPY target/lib/ /opt/officeassistant/lib/
 COPY target/officeassistant.jar /opt/officeassistant/officeassistant.jar
 
-# The server, the short testing window on the xpra display, the AI's browser,
+# The server, telling it the xpra display connected, the AI's browser,
 # and OfficeBuild's MCP server over standard input and output for development.
 # OfficeBuild provides the MCP, not OfficeAssistant.
 COPY docker/officeassistant-start /usr/local/bin/officeassistant-start
 COPY docker/officeassistant-browser /usr/local/bin/officeassistant-browser
-COPY docker/officeassistant-testing-window /usr/local/bin/officeassistant-testing-window
-COPY docker/testing-window.html /usr/local/share/officeassistant/testing-window.html
+COPY docker/officeassistant-display-connected /usr/local/bin/officeassistant-display-connected
 COPY docker/officebuild-mcp /usr/local/bin/officebuild-mcp
-RUN chmod 755 /usr/local/bin/officeassistant-start /usr/local/bin/officeassistant-browser /usr/local/bin/officeassistant-testing-window /usr/local/bin/officebuild-mcp
+RUN chmod 755 /usr/local/bin/officeassistant-start /usr/local/bin/officeassistant-browser /usr/local/bin/officeassistant-display-connected /usr/local/bin/officebuild-mcp
 
 USER assistant
 WORKDIR /home/assistant
 
-# 7878 is the web interface. 14500 is xpra, which shows the testing window.
+# 7878 is the web interface. 14500 is xpra, which shows the application's window.
 # OfficeBootstrap publishes both on the computer's own 127.0.0.1 only. 7879 is
 # OfficeBuild's MCP server, reached by the AI container over the Docker network
 # and never published. See README.md.
 EXPOSE 7878 7879 14500
 
-# The server starts first. Then a short testing window confirms xpra works when
-# the person's xpra client connects. OfficeAssistant opens in the person's own
-# browser.
+# The server starts first. When the person's xpra client connects, the
+# application's window shows, so they see windows appear: the application, or a
+# notice that it will be shown there once built. OfficeAssistant opens in the
+# person's own browser.
 ENTRYPOINT ["/usr/local/bin/officeassistant-start"]

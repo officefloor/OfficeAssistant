@@ -48,7 +48,8 @@ OfficeAssistant runs as two Docker containers on the person's computer.
            |            |                    |
       web interface   xpra client      xpra client
                       shows the         shows the AI's
-                      testing window    browser
+                      application's     browser
+                      window
 ```
 
 Only three ports are published, and only on the computer's own `127.0.0.1`.
@@ -62,7 +63,7 @@ The `officeassistant` container holds:
 * OfficeBuild's MCP server and command line tools. These build, try and deploy the applications.
 * Java, Maven, Node, AWS Emulator and the AWS command line, which OfficeBuild's tools use.
 * Whisper, from whisper.cpp, and its base model, which turn a spoken prompt into text.
-* Chromium and xpra, for a short testing window that confirms the display works.
+* Chromium and xpra, for the application's window, which shows from the start, so the person sees the display works.
 
 The `officeassistant-ai` container holds one AI provider's agent, and its own Chromium and xpra server for its browser.
 It implements the agent interface in [ai-interface.md](ai-interface.md).
@@ -103,7 +104,7 @@ Nothing else of the person's computer is mounted.
 5. It creates `~/.officefloor/user` and `~/.officefloor/dev` if they are missing.
 6. It starts the `officeassistant` container, and the `officeassistant-ai` container for the chosen AI.
    The images come from the local cache when they are there. Otherwise they are pulled.
-7. It starts the xpra clients, which show a short testing window and the AI's browser on the person's screen.
+7. It starts the xpra clients, which show the application's window and the AI's browser on the person's screen.
    The setup page is shown for at least 3 seconds from when it opens, then opens OfficeAssistant in the person's own browser.
    If the setup takes longer, OfficeAssistant opens as soon as it is ready.
    The 3 seconds let the person see the setup, and still press Set up again.
@@ -118,17 +119,18 @@ OfficeAssistant's web interface opens in the person's own browser at `http://loc
 The host browser gives the person voice, sound and their usual accessibility settings.
 
 Chromium and xpra are in both images.
-OfficeAssistant's container shows a short testing window, which confirms the xpra path works.
+OfficeAssistant's container shows the application's window from the start, so the person sees windows appear, which confirms the xpra path works.
+Until there is an application to try, it says the application will be shown in a window like it. If the application can not start, it says so, and asks the person to have OfficeAssistant fix it.
 The AI's container shows its own browser, where the person signs in to Claude and later to services the application needs.
 Its profile is in the AI's home folder, so sign ins survive a new image.
 
 OfficeAssistant's xpra server listens on port 14500.
 The AI's xpra server listens on port 14500 inside its container, published as `127.0.0.1:14501`.
-OfficeBootstrap runs an `xpra attach` for each, which shows the testing window and the AI's browser on the host's display.
+OfficeBootstrap runs an `xpra attach` for each, which shows the application's window and the AI's browser on the host's display.
 
 The person signs in to each service themselves in the AI's browser, and the AI never sees a password.
 
-The application being tried has a window of its own, Chromium in OfficeAssistant's container, shown on the same xpra display as the testing window.
+The application being tried has a window of its own, Chromium in OfficeAssistant's container, shown on its xpra display.
 The AI sees and works it a little through Playwright's MCP server, attached to that Chromium inside the container, whose chosen tools OfficeBuild's MCP server passes on. See The application's window in [lifecycle](lifecycle.md#the-applications-window).
 
 ## The interface
@@ -266,7 +268,7 @@ People get their Maven repository in `~/.officefloor/m2`, so components are down
 
 ## Status
 
-The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and a short testing window on xpra.
+The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and the xpra display for the application's window.
 OfficeBuild's MCP server listens on 7879 on the Docker network, where the AI container reaches it.
 While the AI is not signed in, the AI panel shows its name and picture and sign in state, with a Sign in button.
 The button asks the AI container to show its own sign in window.

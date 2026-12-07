@@ -94,6 +94,10 @@ public class OfficeAssistantTest {
 			}
 
 			@Override
+			public void notice(Application.Notice notice) {
+			}
+
+			@Override
 			public void close() {
 			}
 		});

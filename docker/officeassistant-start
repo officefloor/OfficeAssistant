@@ -1,6 +1,6 @@
 #!/bin/sh
 # Starts OfficeAssistant's server, OfficeBuild's MCP server for the AI, then the
-# testing window on the xpra display.
+# xpra display showing the application's window.
 #
 # The xpra server listens on 14500, which OfficeBootstrap publishes on the
 # computer's own 127.0.0.1 only. The xpra client on the computer attaches to it.
@@ -12,8 +12,10 @@
 # server starts it in the project the person works on, and starts it again
 # when that changes.
 #
-# The testing window shows xpra is working, then closes. The AI's own image
-# shows the AI's browsers.
+# The application's window shows on the display from the start: the application,
+# or a notice that it will be shown there once built, or that it needs fixing.
+# So the person sees the windows appear. The AI's own image shows the AI's
+# browsers.
 
 set -eu
 
@@ -35,7 +37,8 @@ server=$!
 # * Sound, printing and the webcam are not used.
 XVFB='Xvfb -screen 0 7680x4320x24 +extension GLX +extension RANDR +extension RENDER +extension Composite -extension DOUBLE-BUFFER -nolisten tcp -noreset -auth $XAUTHORITY'
 
-# Then the testing window, once the server answers and the xpra client connects
+# Then the display, once the server answers. Each time the xpra client connects,
+# the server is told, so the window shows on the person's screen
 (
 	while ! curl --fail --silent --output /dev/null "$STATUS"; do
 		sleep 1
@@ -45,7 +48,7 @@ XVFB='Xvfb -screen 0 7680x4320x24 +extension GLX +extension RANDR +extension REN
 			--mdns=no --notifications=no \
 			--video-encoders=none --pulseaudio=no --speaker=off --microphone=off \
 			--printing=no --webcam=no --xvfb="$XVFB" \
-			--start-child-on-connect=/usr/local/bin/officeassistant-testing-window || true
+			--start-child-on-connect=/usr/local/bin/officeassistant-display-connected || true
 		sleep 2
 	done
 ) &

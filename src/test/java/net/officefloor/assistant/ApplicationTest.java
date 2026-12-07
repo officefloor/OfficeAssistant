@@ -80,10 +80,25 @@ public class ApplicationTest {
 		}
 
 		@Override
+		public void notice(Application.Notice notice) {
+			ApplicationTest.this.happened.add("notice " + notice.name().toLowerCase());
+		}
+
+		@Override
 		public void close() {
 			ApplicationTest.this.happened.add("close");
 		}
+
+		@Override
+		public boolean isOpen() {
+			return ApplicationTest.this.isOpen;
+		}
 	});
+
+	/**
+	 * Whether the window is open, as the person may close it.
+	 */
+	private volatile boolean isOpen = true;
 
 	@Test
 	public void runsThenOpensItsWindow() throws Exception {
@@ -178,18 +193,55 @@ public class ApplicationTest {
 		this.application.start(TRYING);
 		this.await(() -> this.application.view().state(), "failed");
 		assertEquals(new Application.View("failed", "build_failed"), this.application.view());
-		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000"), this.happened, "No window");
+		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000", "notice failed"), this.happened,
+				"The window asks for it to be fixed");
+
+		// Closed as the AI builds it to fix it, so the application's window comes next
+		this.application.building();
+		this.application.building();
+		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000", "notice failed", "close"), this.happened);
 
 		// Not running, so only the window is closed
 		this.application.stop();
-		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000", "close"), this.happened);
+		assertEquals("close", this.happened.get(3));
 	}
 
 	@Test
-	public void nothingToTry() {
+	public void nothingToTry() throws Exception {
 		this.application.start(null);
 		assertEquals(new Application.View("stopped", null), this.application.view());
+		assertEquals(List.of("notice waiting"), this.happened, "The window says it will show the application");
+		this.application.start(null);
+		assertEquals(1, this.happened.size(), "Shown once");
+
+		// Once there is something to try, the notice closes as it is built
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		assertEquals(List.of("notice waiting", "close", "run 2026-12-05T10-15-00Z/0000",
+				"open https://localhost:8443 certificate.pem"), this.happened);
+	}
+
+	@Test
+	public void showsWhatIsDueOnceTheDisplayConnects() throws Exception {
+		// Nothing yet, such as while the first project is set up
+		this.application.displayConnected();
+		assertEquals(List.of("notice waiting"), this.happened);
+		this.application.displayConnected();
+		assertEquals(List.of("notice waiting", "notice waiting"), this.happened, "Placed again on the screen");
+
+		// Running, with its window open, so left as it is
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		this.happened.clear();
+		this.application.displayConnected();
 		assertEquals(List.of(), this.happened);
+
+		// The person closed it, so it opens again
+		this.isOpen = false;
+		this.application.displayConnected();
+		assertEquals(List.of("open https://localhost:8443 certificate.pem"), this.happened);
 	}
 
 	@Test

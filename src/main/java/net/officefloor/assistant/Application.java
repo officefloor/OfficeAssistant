@@ -23,10 +23,35 @@ import io.modelcontextprotocol.spec.McpSchema;
  * <p>
  * OfficeBuild's MCP server runs it, with its <code>run</code> and
  * <code>stop</code> tools, so it runs as the AI and a developer run it.
+ * <p>
+ * The window is there whenever there is something to show, so the person sees
+ * the windows appear on their screen from the start. Until there is an
+ * application to try, such as while a new project's questions are asked, it
+ * shows a {@link Notice} that the application will be shown in a window like
+ * it. When the application can not start, it shows one asking for it to be
+ * fixed. A notice closes as a build starts, as the application's window does,
+ * so the application's window comes next.
  *
  * @author Daniel Sagenschneider
  */
 public class Application {
+
+	/**
+	 * What the window says while there is no application to show.
+	 */
+	public enum Notice {
+
+		/**
+		 * The application is still to be built, and will be shown in a window
+		 * like this.
+		 */
+		WAITING,
+
+		/**
+		 * The application could not start, so needs fixing.
+		 */
+		FAILED
+	}
 
 	/**
 	 * State of the application.
@@ -111,9 +136,27 @@ public class Application {
 		void open(String address, Path certificate);
 
 		/**
+		 * Shows a notice in the window, where it last was, in place of the
+		 * application.
+		 *
+		 * @param notice {@link Notice}.
+		 */
+		void notice(Notice notice);
+
+		/**
 		 * Closes the window, keeping where it was.
 		 */
 		void close();
+
+		/**
+		 * Indicates whether the window is still open, as the person may close it,
+		 * and it can not open before the display is there.
+		 *
+		 * @return <code>true</code> if open.
+		 */
+		default boolean isOpen() {
+			return true;
+		}
 	}
 
 	/**
@@ -298,6 +341,21 @@ public class Application {
 	private Change.Trying startingFor = null;
 
 	/**
+	 * {@link Notice} the window shows, or <code>null</code>.
+	 */
+	private Notice notice = null;
+
+	/**
+	 * Address of the application running, or <code>null</code>.
+	 */
+	private String address = null;
+
+	/**
+	 * Certificate of the application running, or <code>null</code>.
+	 */
+	private Path certificate = null;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param runner {@link Runner}.
@@ -342,6 +400,13 @@ public class Application {
 	 */
 	public void start(Change.Trying trying, String version) {
 		if (trying == null) {
+			synchronized (this) {
+				if ((this.state != State.STARTING) && (this.state != State.RUNNING) && (this.notice != Notice.WAITING)) {
+					// Nothing to try yet, so the window says it will show it
+					this.notice = Notice.WAITING;
+					this.window.notice(Notice.WAITING);
+				}
+			}
 			return;
 		}
 		long number;
@@ -361,6 +426,7 @@ public class Application {
 			this.state = State.STARTING;
 			this.reason = null;
 			this.startingFor = trying;
+			this.closeNotice();
 		}
 		Thread thread = new Thread(() -> {
 			Started started;
@@ -375,6 +441,8 @@ public class Application {
 				}
 				if ("running".equals(started.status()) && (started.address() != null)) {
 					this.state = State.RUNNING;
+					this.address = started.address();
+					this.certificate = started.certificate();
 					this.window.open(started.address(), started.certificate());
 					this.watch(number, started.address());
 				} else if ("stopped".equals(started.status())) {
@@ -382,6 +450,8 @@ public class Application {
 				} else {
 					this.state = State.FAILED;
 					this.reason = started.status();
+					this.notice = Notice.FAILED;
+					this.window.notice(Notice.FAILED);
 				}
 			}
 		}, "Starting the application");
@@ -425,6 +495,45 @@ public class Application {
 	}
 
 	/**
+	 * A build has started, as the AI builds or checks the application. A notice
+	 * closes, as the application's window does once its application stops to be
+	 * built, so the person sees it is being built.
+	 */
+	public synchronized void building() {
+		this.closeNotice();
+	}
+
+	/**
+	 * The person's screen connected to the display, so what the window is to
+	 * show is shown, placed on their screen. It may have opened before the
+	 * display was there, or been closed by the person. While starting, the
+	 * application's window opens once it runs.
+	 */
+	public synchronized void displayConnected() {
+		if (this.notice != null) {
+			this.window.notice(this.notice);
+		} else if (this.state == State.RUNNING) {
+			if ((this.address != null) && !this.window.isOpen()) {
+				this.window.open(this.address, this.certificate);
+			}
+		} else if (this.state == State.STOPPED) {
+			// Nothing to try yet, such as while the first project is set up
+			this.notice = Notice.WAITING;
+			this.window.notice(Notice.WAITING);
+		}
+	}
+
+	/**
+	 * Closes the notice, if one is shown.
+	 */
+	private void closeNotice() {
+		if (this.notice != null) {
+			this.notice = null;
+			this.window.close();
+		}
+	}
+
+	/**
 	 * Closes the window and stops the application, including one still
 	 * starting. Returns once stopped, so a start after it is never stopped by
 	 * it.
@@ -436,6 +545,7 @@ public class Application {
 			isRunning = (this.state == State.STARTING) || (this.state == State.RUNNING);
 			this.state = State.STOPPED;
 			this.reason = null;
+			this.notice = null;
 			this.window.close();
 		}
 		if (isRunning) {

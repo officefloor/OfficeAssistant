@@ -12,6 +12,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.sun.net.httpserver.HttpServer;
@@ -22,6 +24,43 @@ import com.sun.net.httpserver.HttpServer;
  * @author Daniel Sagenschneider
  */
 public class AiSessionLogicTest {
+
+	/**
+	 * A turn's end starts the application, so a stand in is used, never opening
+	 * a window.
+	 */
+	@BeforeEach
+	public void standInApplication() {
+		Application.use(new Application(new Application.Runner() {
+
+			@Override
+			public Application.Started run(Change.Trying trying) {
+				return new Application.Started("stopped", null, null);
+			}
+
+			@Override
+			public void stop() {
+			}
+		}, new Application.Window() {
+
+			@Override
+			public void open(String address, java.nio.file.Path certificate) {
+			}
+
+			@Override
+			public void notice(Application.Notice notice) {
+			}
+
+			@Override
+			public void close() {
+			}
+		}));
+	}
+
+	@AfterEach
+	public void noApplication() {
+		Application.use(null);
+	}
 
 	@Test
 	public void readsTheEventsOfTheSession() throws Exception {

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Tells OfficeAssistant the person's xpra client connected to the display, so
+# the application's window shows what it is to, placed on their screen: the
+# application, or a notice that it will be shown there once built, or that it
+# needs fixing.
+
+curl --fail --silent --output /dev/null --request POST http://127.0.0.1:7878/api/application/display || true

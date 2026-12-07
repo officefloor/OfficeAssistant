@@ -45,12 +45,12 @@ docker run --detach --name officeassistant \
 xpra attach tcp://127.0.0.1:14500
 ```
 
-OfficeAssistant opens in your own browser at http://localhost:7878. The xpra window shows a short testing window, which confirms the display works. The xpra client comes from [xpra.org](https://xpra.org).
+OfficeAssistant opens in your own browser at http://localhost:7878. The xpra client shows your application's window, which confirms the display works. Until your application is built, it says the application will be shown in a window like it. The xpra client comes from [xpra.org](https://xpra.org).
 
 | Part | Why |
 | --- | --- |
 | `127.0.0.1:7878` | OfficeAssistant's web interface. Only your own computer can reach it |
-| `127.0.0.1:14500` | The xpra connection for the testing window. Only your own computer can reach it |
+| `127.0.0.1:14500` | The xpra connection for your application's window. Only your own computer can reach it |
 | `OFFICEASSISTANT_PERSON_LOGIN`, `OFFICEASSISTANT_PERSON_NAME` | Who you are, so each change to your applications is made under you. The AI making it is named in each commit's email, such as `jo-claude@officefloor`, which receives no mail |
 | `OFFICEASSISTANT_QUESTIONS` | The questions worked through before each change is built, downloaded so they improve without a new image |
 | `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
@@ -100,7 +100,8 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `src/main/resources/officefloor/rest` | Its API, one YAML file for each endpoint, such as `api/status.GET.yml` |
 | `web` | The front end: React with TanStack Router and TanStack Query, built by Vite |
 | `Dockerfile` | The image, with Node, pnpm, the front end's MCP server `officecloud-vite-mcp`, Whisper, Chromium and xpra in it. `build-image.sh` takes the Vite plugin, at the version OfficeBuild names, from the local registry |
-| `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the testing window |
+| `docker/officeassistant-start` | Starts the server, OfficeBuild's MCP server and the xpra display |
+| `docker/officeassistant-display-connected` | Tells the server the xpra client connected, so the application's window shows |
 | `docker/officeassistant-browser` | Starts Chromium at OfficeAssistant's page |
 | `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |
 | `docs/architecture.md` | The architecture of OfficeAssistant and the system around it |

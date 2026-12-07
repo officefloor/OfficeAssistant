@@ -1,0 +1,3 @@
+displayConnected:
+  class: net.officefloor.assistant.ApplicationLogic
+  method: displayConnected

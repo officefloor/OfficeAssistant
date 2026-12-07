@@ -39,11 +39,11 @@ The containers mount these folders from the person's computer:
 
 The `officeassistant` container holds this application, OfficeBuild's MCP server and command line tools, Node and pnpm with every component's MCP server, such as `officecloud-vite-mcp` for front ends, at fixed versions, Whisper for spoken prompts, Chromium and the xpra server.
 OfficeBuild's MCP server also listens on 7879, on the Docker network only, for the AI container.
-Only three ports are published, all on `127.0.0.1`: 7878 for the web interface, 14500 for the testing window and 14501 for the AI's browser.
+Only three ports are published, all on `127.0.0.1`: 7878 for the web interface, 14500 for the application's window and 14501 for the AI's browser.
 The `officeassistant-ai` container holds the chosen AI provider, with its own Chromium and xpra server.
 
 OfficeAssistant opens in the person's own browser at `http://localhost:7878`.
-A short testing window confirms the display works, and OfficeBootstrap starts its xpra client on the host.
+The application's window shows from the start, which confirms the display works, and OfficeBootstrap starts its xpra client on the host.
 The AI's own browser is where the person signs in to Claude and to services the applications need. OfficeBootstrap starts its xpra client too.
 
 ## What it is made of
@@ -107,7 +107,7 @@ The button calls `POST /api/ai/signin`, which asks the AI container to start the
 When the AI is signed in, the page is one panel: the AI's answers in a rolling window on the left, and the prompt on the right.
 While the AI is not signed in, the AI panel shows instead, with one Sign in button.
 The welcome page shows its check with a plain message and a progress bar, so the person knows it is working.
-The image starts the server, then a short testing window on the xpra display, while OfficeAssistant opens in the person's own browser.
+The image starts the server, then the xpra display, while OfficeAssistant opens in the person's own browser. The application's window shows from the start: a notice that the application will be shown in a window like it until there is one to try, the application once it runs, or a notice asking for it to be fixed when it can not start. A notice closes as the AI starts a build. Each time the xpra client connects, the display tells the server, through `POST /api/application/display`, so the window shows on the person's screen.
 OfficeBuild's MCP server and command line tools are contained in the image. The MCP server listens on 7879 on the Docker network for the AI container. OfficeAssistant's server starts it, through `OFFICEASSISTANT_MCP_COMMAND`, in the project worked on, and starts it again when that changes.
 Each application is a project, a folder of `/work`. When the page first opens, the first project is seeded from OfficeBuild's template as `my-application`, with a progress bar, through `GET /api/projects`. Once a project has its own name, the menu at the top right lists them, marks the one worked on, and offers Start new project, through `POST /api/projects` and `POST /api/projects/active`. Each conversation with the AI names the project worked on. `Projects.rename` renames one, as when requirements gathering names it. After a release, sending a prompt starts a change with `POST /api/changes`, and the prompt is carried into the change's new conversation. While prototyping, the release button shows once the application runs. Pressing it starts the release run, `Release`, through `POST /api/release`: tests on the change's branch, then the change made again cleanly on `release/<change>` from where it left `main`, then security, each judged by OfficeAssistant from Git, the files it knows and OfficeBuild's `check`, with three tries. Each stage passed is committed with a `Release-Stage` trailer, so `Change` reads the Releasing state from Git, and a restart carries on. `GET /api/release` gives the stage, the try and the outcome, which the page shows as one progress bar, with the prompt box greyed. A stage still failing goes back to prototyping, removing the release branch and the tests stage's commit, and the page shows why. See The release run in [docs/lifecycle.md](docs/lifecycle.md).
 

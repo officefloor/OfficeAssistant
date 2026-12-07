@@ -48,6 +48,15 @@ public class ApplicationWindowTest {
 	}
 
 	@Test
+	public void noticesInPlainWords() {
+		String waiting = ApplicationWindow.noticePage(Application.Notice.WAITING);
+		assertTrue(waiting.contains("Once your application is built, it will be shown in a window like this."), waiting);
+		String failed = ApplicationWindow.noticePage(Application.Notice.FAILED);
+		assertTrue(failed.contains("Please ask OfficeAssistant to fix it."), failed);
+		assertTrue(failed.contains("<title>Your application has a problem</title>"), failed);
+	}
+
+	@Test
 	public void findsTheLargestWindowOfItsClass() {
 		String tree = """
 				xwininfo: Window id: 0x3be (the root window) (has no name)
