@@ -17,7 +17,7 @@ OfficeAssistant is always in one of these states, known from the application's G
 | New | The first change of a new project, with its questions not yet answered | Questions about what to build |
 | Gathering | A change after a release, with its questions not yet answered | Questions about the new feature or the fix |
 | Prototyping | A change is under way, with its questions answered, not released | The application running, and the prompt |
-| Releasing | The person is happy, and the release run is going | A progress bar, and no prompt |
+| Releasing | The person is happy, and the release run is going | A progress bar, no prompt, and Cancel. When paused, what to do, Carry on and Cancel |
 | Final review | The release candidate is running for a last look | The application running, and a choice to release or ask for a fix |
 | Going live | The release is deploying to AWS | A progress bar |
 | Released | The last change is live, with nothing under way | Suggestions from how people use it, what it costs, and the prompt |
@@ -131,6 +131,8 @@ Prototyping is a loop, repeated until the person is happy:
 4. Once the AI's turn ends, the application is started again, with its seed data loaded, and its window opens again where it was. If the turn changed none of its files, it is left running as it was, and what the person does still belongs to the prompt it was started for.
 5. The person tries the change, and says what to change next.
 
+Prototyping is for the person's feedback, not for complete correctness, so each turn must be quick. The person trying the change is what checks it. The AI may write a small test to confirm something for itself, but it does not run every test, as that slows each turn. So while prototyping, OfficeBuild's MCP server builds without running the tests, and does not offer `check`. The release run tests the change, once the person is happy. Tests may join prototyping later, if they can be kept quick enough for the person to get feedback promptly.
+
 ### The application's window
 
 The application runs on AWS Emulator inside OfficeAssistant's container.
@@ -190,11 +192,13 @@ What follows the application's design: the database's tables; the key value stor
 When the person is happy, they press **Changes good, release them**.
 Further changes are locked, and the release run starts.
 The person sees one progress bar, saying the change is being made safe to release.
-The run always goes on to its end: final review, or back to prototyping if a stage can not succeed. There is no button to stop it for now. One may be added if people need it.
+The run goes on to its end, final review, or back to prototyping if a stage can not succeed, unless the person cancels it.
 
-1. **Tests.** The AI writes black box tests for the change, from what the person asked for and from the usage metrics recorded while they tried it. Playwright tests try the web pages. API tests check the back end. All run against AWS Emulator, so they give the same result every time. Existing tests are updated where the change alters what they test. The new tests must pass.
-2. **Clean code.** Prototyping leaves churn, so the code is made again cleanly. A release branch is made from the commit before prototyping, and the AI applies the change to it, tidying as it goes. The clean code must pass every test, old and new. Only the release branch reaches `main`, so the churn stays on the change's branch and never reaches `main`.
-3. **Security.** The AI assesses the code and the running application, as a penetration test would, and fixes every issue found. Tools that are not AI, for code quality and security, may join this stage later.
+A large change is warned of first, as releasing it uses more of the person's AI allowance, and gives more to check in final review. The person can still release it. A large change is expected at times, such as a second release taking in much once the first has shown the application works, so it is only ever a warning. The size is the lines the prototype changes, leaving out `tests`, `seed`, `changes` and lock files. The size warned at is set in OfficeBootstrap's configuration.
+
+1. **Tests.** The AI writes black box tests for the change, from what the person asked for and from the usage metrics recorded while they tried it. Playwright tests try the web pages. API tests check the back end. All run against AWS Emulator, so they give the same result every time. Existing tests are updated where the change alters what they test. The new tests must pass. They must also test the change: run against the code as it was before the change, at least one must fail. Tests that pass either way test nothing of the change. A change that only alters how the application looks, such as colours, wording or placement, or only its configuration, may need no new test. The AI then says so in `changes/<change>/tests.json`, with a fixed reason, `looks_only` or `configuration_only`, and every existing test must still pass. Final review shows the person that no test was added, and why.
+2. **Clean code.** Prototyping leaves churn, so the code is made again cleanly. A release branch is made from the commit before prototyping, and the AI applies the change to it, tidying as it goes. The clean code must pass every test, old and new, and fixed code quality checks: formatting, linting and static analysis, of the back end and the front end. Their rules are the template's, and the AI may not change them. How much of the change the tests run is measured too. Only the release branch reaches `main`, so the churn stays on the change's branch and never reaches `main`.
+3. **Security.** The AI assesses the code and the running application, as a penetration test would, and fixes what it finds, in one pass. Then tools that are not AI look for more. Only findings at or above a set severity get one more turn of the AI, so the run never loops looking for the next issue. See [Security in one pass](#security-in-one-pass).
 
 Each stage answers a fixed status, so OfficeAssistant knows the outcome without reading the AI's words.
 A stage that fails is tried again, up to three times in all.
@@ -202,6 +206,47 @@ If it still fails, the run stops and OfficeAssistant goes back to prototyping, w
 The person sees a plain reason, worded by OfficeAssistant from the stage's status, and the AI explains what it found.
 
 The code that results is the release candidate.
+
+### Quality from structure
+
+The person is rarely technical, so can not judge the code. So a release's quality depends as little as it can on the AI judging its own work.
+
+* **Components over the AI's own code.** The AI builds from OfficeCloud's components, made and tested by skilled people, rather than writing its own, such as sign in. So there is less for the AI to get wrong.
+* **OfficeAssistant judges each stage,** from Git, the files it knows and tools that are not AI, never from the AI's words. Each check answers a fixed status.
+* **Measures, not opinions.** Whether the tests test the change, the code quality checks and the coverage are measured by tools, the same every time.
+* **The AI is trusted only where no tool can judge,** such as a security finding it says it fixed, or that a change only alters how the application looks. Ideally it adds a test for each fix, though that is not always possible.
+
+Coverage is measured for the lines the change adds or changes, for the back end and the front end each. At first it is only recorded in the change's folder and shown, never failing a stage, until enough releases show what a reasonable figure is. A figure may then be set in OfficeBootstrap's configuration.
+
+Measures of clean code itself, beyond these checks, are being researched in `~/placement-choice-study`. Once there are tools, `check` runs them and gives what they find to the AI, as it does the other checks.
+
+### Security in one pass
+
+Security could loop without end: each fix, and each new look, may find another issue, each costing more of the AI. A small business's application does not need that. So:
+
+1. **One pass.** The AI assesses, fixes what it finds, and writes `security.json`, giving each finding a severity, `critical`, `high`, `medium` or `low`, and whether it is fixed. A finding the AI says it fixed is trusted.
+2. **Tools look for more.** `check` runs security tools that are not AI: secrets left in the code, and static security rules. Their findings are added to the AI's.
+3. **One follow up, only if needed.** The findings not fixed at or above the severity set in OfficeBootstrap's configuration, `high` at first, get one more turn of the AI, naming only them. It is not asked to look again.
+4. **The rest are kept.** Findings below that severity are kept in the change's folder, for a later change, and the stage still passes. A finding at or above it, still not fixed after the follow up, fails the stage as `not_fixed`.
+
+Known flaws in what the application depends on, CVEs, are not the person's to deal with. They are too much for a small business owner. The application is built from OfficeFloor's components and the platform's pinned versions, such as TanStack's, so OfficeFloor checks its own releases for known flaws, and fixes them in security releases. The person gets the fixes by upgrading, as `check_upgrades` offers.
+
+### Pausing
+
+Some failures are not the change's: the AI is signed out, `signed_out`, its account can not pay, `billing`, or its provider is too busy, `busy`. Trying again at once can not help, and going back would throw away the stages already done, so the person would pay for them again. So the run pauses.
+
+* The work so far is kept: the stages passed, and the stage under way as the AI left it. The try is not counted.
+* The page says plainly what to do: sign in again, check the account with the provider, or wait a moment. Then the person presses **Carry on**. While signed out, Carry on is greyed until they sign in.
+* Carry on asks for the same stage again, telling the AI to carry on from what is there.
+* A pause outlives OfficeAssistant, as the stage reached is read from Git. After a restart the page offers Carry on.
+
+When the provider is busy, the run first waits a minute and tries again by itself, the progress bar saying it is waiting. Only if it is still busy does the run pause, saying the AI is busy, and asking the person to press Carry on again in a moment, when it may be less busy.
+
+Any other reason a turn fails, such as `too_many_steps`, counts as a try.
+
+### Cancelling
+
+The person can cancel the run at any time, while it runs or is paused. The page first says the release will have to start again from the beginning, using the AI again for every stage. Once they confirm, the AI's turn is ended, and OfficeAssistant goes back to prototyping with the prototype as it was, as when a stage fails.
 
 ## Final review
 
@@ -280,6 +325,7 @@ When the AI asks with options, the box and the big button still take the person'
 While prototyping, the release button is always shown below the prompt box, so the person knows it is there.
 It can be pressed only when the last change has built, the application is running, and the AI is not working. At other times it is greyed.
 Once pressed, the prompt box, Speak and Send are greyed until the release ends, while its progress bars show each stage, so nothing is asked of the AI mid release.
+Cancel shows below the progress bar, and Carry on beside it while the run is paused, as in [The release run](#the-release-run).
 
 There is always something on the right prompting the person to act, or a progress bar saying what is happening.
 
@@ -370,7 +416,7 @@ Nothing is published until step 14. Every step builds and tests on this computer
        * **Clean code,** on the release branch. OfficeAssistant makes it from where the change left `main`, then copies in `tests`, `seed` and the change's folder as the tests stage left them, so the prompts and their usage are kept. It writes the prototype's whole change, as one diff from the code before it, to `.release/prototype.diff`, which Git ignores. The AI is asked to make the change again from it, and to write `changes/<change>/release.json` with its summary of the change. The stage passes when `tests` is as the tests stage left it, `release.json` is valid, and `check` passes. So a test is never weakened to pass. Its statuses are `passed`, `tests_changed`, `no_summary` and `check_failed`.
        * **Security,** on the release branch. The AI is asked to assess the code and the running application, fix what it finds, and write `changes/<change>/security.json`: the format's version, and each finding with what it was, where, and whether it is fixed. The stage passes when every finding is fixed, no test the earlier stages left is changed or removed, and `check` passes. The AI may add tests for what it fixed. Its statuses are `passed`, `no_report`, `not_fixed`, `tests_changed` and `check_failed`.
        * **Known from Git.** Each stage that passes is committed by itself, under the person with the AI in the email, as each prompt is, with a trailer naming the stage, such as `Release-Stage: tests`. The trailer is OfficeAssistant's own, never the AI's. So the Releasing state, and the stage reached, are read from Git: the change's branch ending in the tests stage's commit, or a release branch. A restart carries on at that stage, with its tries afresh.
-       * **Three tries.** A stage that fails is asked again, its instruction naming the status, up to three tries in all. A turn ending in `error` counts as a try, apart from `signed_out` and `billing`, which stop the run at once, as trying again can not help.
+       * **Three tries.** A stage that fails is asked again, its instruction naming the status, up to three tries in all. A turn ending in `error` counts as a try, apart from `signed_out` and `billing`, which stop the run at once, as trying again can not help. Step 7 changes this: they and `busy` pause the run instead.
        * **Going back.** When a stage still fails, OfficeAssistant removes the release branch and the tests stage's commit, so the prototype is as it was, starts the application again, and shows a plain reason, worded from the stage and its status. The AI's last message follows, saying what it found.
        * **The run outlives the page.** It runs in OfficeAssistant, in an AI session of its own, which a page closing or reloading never ends. `POST /api/release` starts it. `GET /api/release` gives the stage, the try, and the outcome with its status, which the page shows as one progress bar that keeps moving.
        * **Where it ends.** The release branch with both its stages committed is the release candidate. Going live, in step 11, merges it to `main`, and then removes the change's branch, as its prompts are kept in the change's folder. Until step 11, the page says the change is ready, and going live is still to come.
@@ -380,7 +426,17 @@ Nothing is published until step 14. Every step builds and tests on this computer
     4. **OfficeAssistant:** the release branch, the Releasing state, the three stages and their checks, the tries, going back, `POST` and `GET /api/release`, and the page: the release button, the greyed prompt box, Speak and Send, the progress bar, and the reason on going back. Its tests make a project with Git, with stand ins for the AI and for `check`.
        Done: `Release` runs the stages on a thread of its own, through `ReleaseAi`, an AI session of its own, and OfficeBuild's `check` through the MCP server. Before the tests stage, anything not committed, such as the usage of the last prompt, is committed by itself, so going back leaves what was tried as it was. The prototype's diff leaves out `changes`, `tests` and `seed`, as the release branch takes them from the change's branch. A later try of the clean code stage puts back only `tests`, so the AI's work is kept. `.release/` is also ignored in the project's own Git settings, for a project seeded before the template ignored it. A question the AI asks while releasing is answered for the person, telling it to decide, as the person is not asked. `signed_out` and `billing` go back at once, so the person signs in or checks their account, then presses Release again. No other project can be chosen or started while releasing, as OfficeBuild's MCP server stays in the one released. `ReleaseTest` proves each stage passing, failing each of its ways, an error counting as a try, and carrying on from the stage Git says was reached.
     5. **The mock AI:** its rules match each stage's instruction, so a test scripts a stage passing, failing its check, or ending in `error`. Checked first, as its rules may already do it.
-    6. **End to end.** After sign in is added, the build test presses release. The mock writes a test, makes the change again cleanly, and reports one finding fixed. The test checks the tests stage's commit on the change's branch, the release branch's two commits holding none of the prototype's, that `tests` stayed as written, `release.json` and `security.json`, and that the page reaches the end of the run. A second change fails its tests stage three times, and the test checks the page goes back to prototyping with its reason, the change's branch as it was, and no release branch.
+       Done, with no change to the mock: its rules already do it. Each instruction names its stage, `the tests stage`, `the clean code stage` or `the security stage`, so a rule matches one alone. The test knows the change, so it writes `changes/<change>/release.json` and `security.json` itself, as it already writes `requirements.json`. A try after one failed ends with `The last try failed: <status>`, so a `regex` rule answers it differently. The mock's tests prove each instruction, as `Release` words it, matches only its stage's rule, and its README says how to script a stage.
+    6. **This plan for quality from structure,** written here on 7 December 2026, in [The release run](#the-release-run): the size warning, tests that fail without the change, code quality checks, coverage, security in one pass, pausing and cancelling. Done.
+    7. **OfficeAssistant: pausing and cancelling.** `signed_out`, `billing` and `busy` pause the run, keeping its work and not counting the try, in place of going back at once. `busy` first waits a minute and tries once more by itself. Carry on asks for the stage again, telling the AI to carry on from what is there. Cancelling ends the AI's turn and goes back. `GET /api/release` gives the outcome `paused` with its status. The page shows the plain message, Carry on, greyed while signed out, and Cancel with its warning. `ReleaseTest` proves pausing in each stage, `busy` passing on its own try or pausing, carrying on from the work kept, a restart offering Carry on, and cancelling while running and while paused.
+    8. **Tests that test the change.** OfficeBuild's `check` is given the commit the change started from, and runs the change's tests and seed data against that commit's code, in a folder of its own, answering a fixed status. OfficeAssistant's tests stage fails with `not_testing_change` when they all pass there. OfficeBuild's tests prove a test of something new fails there, and a test of what was already there passes. A change with no new test passes when `changes/<change>/tests.json` gives a fixed reason, `looks_only` or `configuration_only`, and `check` passes. Without either, it fails as `no_tests`, as now. The template's `AGENTS.md` gives the format, and final review shows that no test was added.
+    9. **Code quality checks.** The template holds the rules for formatting, linting and static analysis of the back end and the front end, and OfficeBuild's `check` runs them, answering `check_failed` and saying what failed, so the AI can fix it. `build` does not run them, so prototyping stays quick. The tools are in OfficeAssistant's image at fixed versions, with Apache compatible licences. OfficeAssistant's clean code stage fails with `rules_changed` when a rule's file differs from `main`. The template's `AGENTS.md` says so.
+    10. **Coverage.** OfficeBuild's `check` measures how much of the lines changed since a commit the tests run, for the back end and the front end each, and answers the figures. OfficeAssistant records them in `changes/<change>/quality.json`, and final review shows them. No stage fails on them yet. The figure to require, if any, is decided once enough releases are seen.
+    11. **Security in one pass.** `security.json` gives each finding a severity, as its version 2. OfficeBuild's `check` runs the security tools, for secrets and static security rules, in OfficeAssistant's image at fixed versions, and answers their findings with the same severities. Known flaws in dependencies are OfficeFloor's, checked in its own releases, as in step 14. OfficeAssistant gives the AI one follow up turn naming only the findings not fixed at or above the severity set, keeps the rest in the change's folder, and fails the stage as `not_fixed` when one is still not fixed. The template's `AGENTS.md` gives the format and says the AI is not to look again in the follow up.
+    12. **The size warning.** OfficeAssistant measures the prototype's change as the release button is pressed, and warns of a large one in plain words before the run starts, letting the person go on.
+    13. **OfficeBootstrap's configuration** gives OfficeAssistant the size warned at and the severity followed up, so both are tuned for everyone without a release of either.
+    14. **Quick prototyping.** OfficeAssistant starts OfficeBuild's MCP server for prototyping, where `build` runs no tests and `check` is not offered, and for releasing, with both. The template's `AGENTS.md` says the person's trying checks each change. Tried first: how long the mock's and a real AI's turns take with and without, so the gain is measured.
+    15. **End to end.** After sign in is added, the build test presses release. The mock writes a test, makes the change again cleanly, and reports one finding fixed. The test checks the tests stage's commit on the change's branch, the release branch's two commits holding none of the prototype's, that `tests` stayed as written, `release.json`, `security.json` and `quality.json`, and that the page reaches the end of the run. The clean code stage first ends in `signed_out`: the test checks the page pauses with its message, signs the mock in, presses Carry on, and checks the tests stage was not asked again. A second change fails its tests stage three times, writing a test that passes without the change, and the test checks the page goes back to prototyping with its reason, the change's branch as it was, and no release branch. A third release is cancelled while paused, and the test checks the warning and the prototype as it was. A change that only alters wording releases with `tests.json` saying `looks_only`. A turn ending in `busy` is tried again by itself.
 11. **Final review and going live,** with the limit on lines changed set in OfficeBootstrap's configuration. The first release asks its choices as going live starts: AWS and the Region, which the AI suggests and the person confirms, written to the application's `pom.xml`, and where the code is kept. Its tests use a bare repository for where the code is kept, as in [Testing this flow](#testing-this-flow). Setting up a real account is tried by hand in step 13.
 12. **Running costs,** as in [Running costs](#running-costs), once going live puts an application on AWS. In this order:
     1. **This plan,** written in detail here, with the choices still open: how often costs are read and where they are kept, the Budget's amount, and how a trend is worked out from a few months.
@@ -398,4 +454,4 @@ Nothing is published until step 14. Every step builds and tests on this computer
     4. **The images:** OfficeAssistant and each AI, pinned in OfficeBootstrap's configuration.
     5. **OfficeBootstrap's configuration,** whose `site.yml` runs the tests again against what was published, before people get it.
 
-    Then the template's own CI is added, and every repository's CI builds against the published versions. Checks needing AWS itself, such as the usage lines in a real log group, are made by deploying to an AWS account, along the way or here.
+    Then the template's own CI is added, and every repository's CI builds against the published versions. Each release of OfficeCloud, OfficeBuild and the template checks what it depends on for known flaws, CVEs, so a flaw is fixed in a security release, which people get by upgrading. Checks needing AWS itself, such as the usage lines in a real log group, are made by deploying to an AWS account, along the way or here.
