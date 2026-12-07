@@ -309,6 +309,13 @@ export interface Release {
   status: string | null;
   // What OfficeAssistant last said while releasing
   message: string | null;
+  // While running: what is being done, a tool the AI started, 'checking' or
+  // 'starting', or null while the AI works otherwise
+  doing: string | null;
+  // While running: what the AI last said in this try
+  said: string | null;
+  // While running: the seconds this try has taken
+  seconds: number;
 }
 
 export async function fetchRelease(): Promise<Release> {

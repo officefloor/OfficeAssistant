@@ -97,6 +97,27 @@ const RELEASE_STAGES: Record<string, { step: number; doing: string }> = {
   security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' }
 };
 
+// What is being done in a try of the release, so each step shows it is moving
+// on: the tool the AI started, or OfficeAssistant's own checking
+const RELEASE_DOING: Record<string, string> = {
+  build: 'Building your application…',
+  check: 'Running the tests and checks on your application. This can take a few minutes…',
+  run: 'Starting your application…',
+  request: 'Trying to break in to your application…',
+  checking: 'Checking what was done. This can take a few minutes…',
+  starting: 'Starting your application, to check it is safe from attack…'
+};
+
+function releaseDoing(doing: unknown): string {
+  if (typeof doing === 'string' && Object.hasOwn(RELEASE_DOING, doing)) {
+    return RELEASE_DOING[doing];
+  }
+  if (typeof doing === 'string' && doing.startsWith('window.')) {
+    return 'Looking at your application in its window…';
+  }
+  return 'Your AI is working on it…';
+}
+
 function clock(seconds: number): string {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
@@ -779,6 +800,14 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
                 Getting your change ready to go live.
                 {releaseStage && ` Step ${releaseStage.step} of 3: ${releaseStage.doing}`}
               </p>
+              {release?.outcome === 'running' && release.status !== 'busy' && (
+                <p className="detail release-doing">
+                  {releaseDoing(release.doing)} {clock(release.seconds)}
+                </p>
+              )}
+              {release?.outcome === 'running' && release.said && (
+                <p className="detail release-said">Your AI says: “{release.said}”</p>
+              )}
               {release?.status === 'busy' ? (
                 <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
               ) : (

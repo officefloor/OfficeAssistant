@@ -77,6 +77,22 @@ public class ReleaseAi implements Release.Ai {
 
 	@Override
 	public Release.Turn turn(String project, String instruction) {
+		return this.turn(project, instruction, new Release.Activity() {
+
+			@Override
+			public void tool(String name) {
+				// Not followed
+			}
+
+			@Override
+			public void said(String text) {
+				// Not followed
+			}
+		});
+	}
+
+	@Override
+	public Release.Turn turn(String project, String instruction, Release.Activity activity) {
 		String id;
 		try {
 			HttpResponse<byte[]> started = AiClient.send(this.aiUrl, "POST", "/api/sessions",
@@ -97,7 +113,7 @@ public class ReleaseAi implements Release.Ai {
 			} else if (sent.statusCode() != 202) {
 				return new Release.Turn(FAILED, null);
 			}
-			return this.follow(id);
+			return this.follow(id, activity);
 		} catch (Exception ex) {
 			return new Release.Turn(FAILED, null);
 		} finally {
@@ -128,8 +144,8 @@ public class ReleaseAi implements Release.Ai {
 	/**
 	 * Follows the session's events until the turn ends.
 	 */
-	private Release.Turn follow(String id) throws InterruptedException {
-		Events events = new Events(id);
+	private Release.Turn follow(String id, Release.Activity activity) throws InterruptedException {
+		Events events = new Events(id, activity);
 		int missed = 0;
 		while (missed < MAX_MISSED) {
 			try {
@@ -182,8 +198,14 @@ public class ReleaseAi implements Release.Ai {
 		 */
 		private String said = null;
 
-		private Events(String id) {
+		/**
+		 * Told what the AI does along the way.
+		 */
+		private final Release.Activity activity;
+
+		private Events(String id, Release.Activity activity) {
 			this.id = id;
+			this.activity = activity;
 		}
 
 		/**
@@ -258,6 +280,12 @@ public class ReleaseAi implements Release.Ai {
 			case "message":
 				if (json.path("text").isString()) {
 					this.said = json.path("text").stringValue();
+					this.activity.said(this.said);
+				}
+				return null;
+			case "tool":
+				if (json.path("name").isString()) {
+					this.activity.tool(json.path("name").stringValue());
 				}
 				return null;
 			case "question":

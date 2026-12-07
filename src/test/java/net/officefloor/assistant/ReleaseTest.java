@@ -126,6 +126,22 @@ public class ReleaseTest {
 	private Function<String, Release.Turn> ai;
 
 	/**
+	 * Told what the AI does in the turn under way.
+	 */
+	private Release.Activity activity;
+
+	/**
+	 * What the page was shown each time OfficeAssistant checked.
+	 */
+	private final List<Release.View> shownWhileChecking = new ArrayList<>();
+
+	/**
+	 * What is being done, as the page was shown it, each time the application
+	 * was started to be attacked.
+	 */
+	private final List<String> shownWhileStarting = new ArrayList<>();
+
+	/**
 	 * Whether <code>check</code> passes.
 	 */
 	private boolean checks = true;
@@ -257,6 +273,12 @@ public class ReleaseTest {
 			}
 
 			@Override
+			public Release.Turn turn(String project, String instruction, Release.Activity activity) {
+				ReleaseTest.this.activity = activity;
+				return this.turn(project, instruction);
+			}
+
+			@Override
 			public void cancel() {
 				ReleaseTest.this.aiCancelled.incrementAndGet();
 			}
@@ -265,6 +287,7 @@ public class ReleaseTest {
 
 			@Override
 			public Release.Checked check(boolean isQuality, String since) {
+				ReleaseTest.this.shownWhileChecking.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
 				ReleaseTest.this.checked.incrementAndGet();
 				ReleaseTest.this.qualities.add(isQuality);
 				ReleaseTest.this.since.add(since);
@@ -296,11 +319,50 @@ public class ReleaseTest {
 					@Override
 					public void run(Path folder) {
 						assertEquals(ReleaseTest.this.project, folder);
+						ReleaseTest.this.shownWhileStarting
+								.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT).doing());
 						ReleaseTest.this.ran.incrementAndGet();
 					}
 				}, this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
 		return release;
+	}
+
+	@Test
+	public void showsWhatIsBeingDone() throws Exception {
+		List<Release.View> shown = new ArrayList<>();
+		this.ai = (instruction) -> {
+			assertTrue(instruction.contains(Release.NARRATE), "Asked to say what it does: " + instruction);
+			shown.add(this.release.view(this.project, PROJECT));
+			this.activity.said("I am writing a test of the orders.");
+			shown.add(this.release.view(this.project, PROJECT));
+			this.activity.tool("build");
+			shown.add(this.release.view(this.project, PROJECT));
+			this.write("tests/orders.spec.ts", "orders\n");
+			return new Release.Turn(null, "Done.");
+		};
+		this.checks = false; // so it stays in the tests stage, each try shown afresh
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// The AI working, what it said, then the tool it started, each while running
+		assertEquals(Arrays.asList(null, null, "build"), shown.subList(0, 3).stream().map(Release.View::doing).toList());
+		assertEquals(Arrays.asList(null, "I am writing a test of the orders.", "I am writing a test of the orders."),
+				shown.subList(0, 3).stream().map(Release.View::said).toList());
+		assertTrue(shown.stream().allMatch((view) -> view.seconds() >= 0));
+
+		// OfficeAssistant checking what the AI did
+		assertEquals(Release.CHECKING, this.shownWhileChecking.get(0).doing());
+		assertEquals("I am writing a test of the orders.", this.shownWhileChecking.get(0).said());
+
+		// Each try shown afresh, saying nothing yet
+		assertEquals(2, shown.get(3).attempt());
+		assertEquals(Arrays.asList(null, null), Arrays.asList(shown.get(3).doing(), shown.get(3).said()));
+
+		// Once ended, nothing is being done
+		Release.View ended = this.release.view(this.project, PROJECT);
+		assertEquals("went_back", ended.outcome());
+		assertEquals(Arrays.asList(null, null, 0L), Arrays.asList(ended.doing(), ended.said(), ended.seconds()));
 	}
 
 	@Test
@@ -348,6 +410,7 @@ public class ReleaseTest {
 		// Built with tests while releasing, and without once prototyping again
 		assertEquals(List.of(true, false), this.served);
 		assertEquals(1, this.ran.get(), "Started only for the attack");
+		assertEquals(List.of(Release.STARTING), this.shownWhileStarting, "Shown starting it");
 
 		// Each stage asked once, and checked once
 		assertEquals(3, this.instructions.size());

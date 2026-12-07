@@ -230,8 +230,64 @@ public class Release {
 	 * @param status  Fixed status of the stage's last try, or of the stage that
 	 *                went back, or <code>null</code>.
 	 * @param message What the AI last said, or <code>null</code>.
+	 * @param doing   While running, what is being done: the OfficeBuild tool
+	 *                the AI started, such as <code>build</code>,
+	 *                {@link #CHECKING} while OfficeAssistant checks what the AI
+	 *                did, {@link #STARTING} while it starts the application to
+	 *                be attacked, or <code>null</code> while the AI works
+	 *                otherwise.
+	 * @param said    While running, what the AI last said in this try, or
+	 *                <code>null</code>.
+	 * @param seconds While running, the seconds this try has taken, so the page
+	 *                shows it is moving on.
 	 */
-	public record View(long run, String stage, int attempt, String outcome, String status, String message) {
+	public record View(long run, String stage, int attempt, String outcome, String status, String message,
+			String doing, String said, long seconds) {
+
+		/**
+		 * Instantiate, when not running.
+		 *
+		 * @param run     Number of the run.
+		 * @param stage   {@link Stage} in lower case, or <code>null</code>.
+		 * @param attempt Try of the stage.
+		 * @param outcome {@link Outcome} in lower case.
+		 * @param status  Fixed status, or <code>null</code>.
+		 * @param message What the AI last said, or <code>null</code>.
+		 */
+		public View(long run, String stage, int attempt, String outcome, String status, String message) {
+			this(run, stage, attempt, outcome, status, message, null, null, 0);
+		}
+	}
+
+	/**
+	 * What is being done while OfficeAssistant checks what the AI did.
+	 */
+	public static final String CHECKING = "checking";
+
+	/**
+	 * What is being done while OfficeAssistant starts the application, so the AI
+	 * attacks it running.
+	 */
+	public static final String STARTING = "starting";
+
+	/**
+	 * Told what the AI does during its turn, so the person sees it working.
+	 */
+	public interface Activity {
+
+		/**
+		 * The AI started one of OfficeBuild's tools.
+		 *
+		 * @param name Name of the tool, such as <code>build</code>.
+		 */
+		void tool(String name);
+
+		/**
+		 * The AI said something.
+		 *
+		 * @param text What it said.
+		 */
+		void said(String text);
 	}
 
 	/**
@@ -248,6 +304,19 @@ public class Release {
 		 * @return {@link Turn}.
 		 */
 		Turn turn(String project, String instruction);
+
+		/**
+		 * Asks the AI, in a session of its own, returning once its turn ends, and
+		 * telling what it does along the way.
+		 *
+		 * @param project     Project worked on.
+		 * @param instruction Fixed instruction.
+		 * @param activity    {@link Activity}.
+		 * @return {@link Turn}.
+		 */
+		default Turn turn(String project, String instruction, Activity activity) {
+			return this.turn(project, instruction);
+		}
 
 		/**
 		 * Ends the turn under way, if any, as the person cancelled.
@@ -761,11 +830,17 @@ public class Release {
 		default:
 			throw new IllegalArgumentException("No instruction for " + stage);
 		}
+		instruction += " " + NARRATE;
 		if (failed != null) {
 			instruction += " The last try failed: " + failed + ", " + why(failed, followUp) + ".";
 		}
 		return carryOn ? instruction + " " + CARRY_ON : instruction;
 	}
+
+	/**
+	 * Told the AI with each stage, so the person watching sees it working.
+	 */
+	static final String NARRATE = "As you go, say in a sentence what you are doing, as the person is watching.";
 
 	/**
 	 * Told the AI when carrying on a try that stopped part way.
@@ -896,6 +971,37 @@ public class Release {
 	 * What the AI last said.
 	 */
 	private String message = null;
+
+	/**
+	 * What is being done in this try, or <code>null</code> while the AI works.
+	 */
+	private String doing = null;
+
+	/**
+	 * What the AI last said in this try, or <code>null</code>.
+	 */
+	private String saidThisTry = null;
+
+	/**
+	 * When this try started, in milliseconds.
+	 */
+	private long tryStarted = System.currentTimeMillis();
+
+	/**
+	 * Told what the AI does during its turn.
+	 */
+	private final Activity activity = new Activity() {
+
+		@Override
+		public void tool(String name) {
+			Release.this.doing((name == null) || name.isBlank() ? null : name);
+		}
+
+		@Override
+		public void said(String text) {
+			Release.this.saidThisTry(text);
+		}
+	};
 
 	/**
 	 * Whether the person cancelled the run under way.
@@ -1151,8 +1257,11 @@ public class Release {
 	 * Obtains the {@link View} of the latest run.
 	 */
 	private synchronized View current() {
+		boolean isRunning = this.outcome == Outcome.RUNNING;
 		return new View(this.run, (this.stage == null) ? null : this.stage.id(), this.attempt,
-				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message);
+				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message, isRunning ? this.doing : null,
+				isRunning ? this.saidThisTry : null,
+				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0);
 	}
 
 	/**
@@ -1274,7 +1383,7 @@ public class Release {
 	private Turn followUpTurn(String project, String id, int attempt) throws InterruptedException {
 		String instruction = followUpInstruction(id, this.followUp);
 		this.progress(Stage.SECURITY, attempt, NOT_FIXED);
-		Turn turn = this.ai.turn(project, instruction);
+		Turn turn = this.ai.turn(project, instruction, this.activity);
 		this.said(turn.said());
 		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			this.progress(Stage.SECURITY, attempt, BUSY);
@@ -1283,7 +1392,7 @@ public class Release {
 				return turn;
 			}
 			this.progress(Stage.SECURITY, attempt, NOT_FIXED);
-			turn = this.ai.turn(project, instruction + " " + CARRY_ON);
+			turn = this.ai.turn(project, instruction + " " + CARRY_ON, this.activity);
 			this.said(turn.said());
 		}
 		return turn;
@@ -1301,7 +1410,7 @@ public class Release {
 		return "Release the change " + id + ": the security stage's follow up. Fix only these findings, without"
 				+ " looking for more:\n" + String.join("\n", findings) + "\nThen mark each of your own fixed in `"
 				+ Change.CHANGES + "/" + id + "/" + SECURITY_FILE + "`, naming the test that repeats its attack,"
-				+ " and use check until it passes. Never change or remove a test already there.";
+				+ " and use check until it passes. Never change or remove a test already there. " + NARRATE;
 	}
 
 	/**
@@ -1309,7 +1418,8 @@ public class Release {
 	 */
 	private Turn turn(String project, Stage stage, String id, String failed, int attempt, boolean carryOn)
 			throws InterruptedException {
-		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn, this.settings.followUp()));
+		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn, this.settings.followUp()),
+				this.activity);
 		this.said(turn.said());
 		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			// The progress shows it waits for the busy provider
@@ -1319,7 +1429,7 @@ public class Release {
 				return turn;
 			}
 			this.progress(stage, attempt, failed);
-			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()));
+			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()), this.activity);
 			this.said(turn.said());
 		}
 		return turn;
@@ -1369,9 +1479,33 @@ public class Release {
 	 * Notes the try of a stage under way.
 	 */
 	private synchronized void progress(Stage stage, int attempt, String failed) {
+		if ((stage != this.stage) || (attempt != this.attempt)) {
+			// A new try, so shown afresh
+			this.tryStarted = System.currentTimeMillis();
+			this.saidThisTry = null;
+			this.doing = null;
+		}
 		this.stage = stage;
 		this.attempt = attempt;
 		this.status = failed;
+	}
+
+	/**
+	 * Notes what is being done in this try.
+	 */
+	private synchronized void doing(String doing) {
+		this.doing = doing;
+	}
+
+	/**
+	 * Notes what the AI said in this try. What it says follows what it did, so
+	 * it is no longer doing that.
+	 */
+	private synchronized void saidThisTry(String said) {
+		if ((said != null) && !said.isBlank()) {
+			this.saidThisTry = said.strip();
+			this.doing = null;
+		}
 	}
 
 	/**
@@ -1461,7 +1595,9 @@ public class Release {
 					}
 					if (stage == Stage.SECURITY) {
 						// Running, so it is attacked as it would be live
+						this.doing(STARTING);
 						this.run(folder);
+						this.doing(null);
 						if (this.isCancelled()) {
 							break;
 						}
@@ -1482,6 +1618,7 @@ public class Release {
 						status = turn.reason();
 						continue;
 					}
+					this.doing(CHECKING);
 					status = this.judge(stage, git, folder, id);
 					if ((stage == Stage.SECURITY) && NOT_FIXED.equals(status) && !this.followUp.isEmpty()) {
 						// One follow up, naming only what must be fixed, never looking again
@@ -1500,6 +1637,7 @@ public class Release {
 							status = followed.reason();
 							continue;
 						}
+						this.doing(CHECKING);
 						status = this.judge(stage, git, folder, id);
 					}
 					if (PASSED.equals(status)) {
