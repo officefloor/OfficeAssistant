@@ -76,6 +76,33 @@ public class ApplicationWindowTest {
 	}
 
 	@Test
+	public void offersTheSeedUsersWhenSigningIn() throws Exception {
+		Path project = this.folder.resolve("project");
+		ApplicationWindow window = new ApplicationWindow(this.folder.resolve("profile"), () -> project);
+		Path list = this.folder.resolve("signin-list");
+
+		// No seed users, so no list
+		window.offerSeedUsers("https://localhost:8443");
+		assertTrue(window.command("https://localhost:8443", HASH, null, null, null).stream()
+				.noneMatch((part) -> part.contains("extension")), "Nothing to offer");
+
+		// Its seed users, offered by the list alone
+		Files.createDirectories(project.resolve("seed/users"));
+		Files.writeString(project.resolve("seed/users/officecloud.json"), "{ \"alice\": { \"password\": \"p\" } }");
+		window.offerSeedUsers("https://localhost:8443");
+		List<String> command = window.command("https://localhost:8443", HASH, null, null, null);
+		assertTrue(command.contains("--load-extension=" + list), "The list: " + command);
+		assertTrue(command.contains("--disable-extensions-except=" + list), "Only the list: " + command);
+		assertTrue(Files.readString(list.resolve(SignInList.USERS_FILE)).contains("\"alice\""));
+
+		// Never for a notice
+		window.notice(Application.Notice.WAITING);
+		window.close();
+		assertTrue(window.command("https://localhost:8443", HASH, null, null, null).stream()
+				.noneMatch((part) -> part.contains("extension")), "Not for a notice");
+	}
+
+	@Test
 	public void opensWhereItWas() {
 		ApplicationWindow window = new ApplicationWindow(this.folder.resolve("profile"));
 		List<String> first = window.command("https://localhost:8443", HASH, null, null, null);

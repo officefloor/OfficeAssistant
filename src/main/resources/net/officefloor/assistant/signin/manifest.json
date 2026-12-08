@@ -1,0 +1,13 @@
+{
+	"manifest_version": 3,
+	"name": "OfficeAssistant sign in",
+	"description": "Offers the application's seed users when signing in, as a password manager does.",
+	"version": "1",
+	"content_scripts": [
+		{
+			"matches": [ "https://localhost/*", "https://127.0.0.1/*" ],
+			"js": [ "users.js", "signin.js" ],
+			"run_at": "document_idle"
+		}
+	]
+}

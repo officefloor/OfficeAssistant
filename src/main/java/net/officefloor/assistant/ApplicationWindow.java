@@ -14,6 +14,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -328,6 +329,18 @@ public class ApplicationWindow implements Application.Window {
 	private final Path profile;
 
 	/**
+	 * Obtains the folder of the project worked on, or <code>null</code>, for its
+	 * seed users.
+	 */
+	private final Supplier<Path> project;
+
+	/**
+	 * Folder of the {@link SignInList} the window loads, or <code>null</code>
+	 * when there is none, such as for a notice.
+	 */
+	private Path signInList = null;
+
+	/**
 	 * Browser while open, or <code>null</code>.
 	 */
 	private Process browser = null;
@@ -357,16 +370,29 @@ public class ApplicationWindow implements Application.Window {
 	 * Instantiate, with the profile in the person's settings.
 	 */
 	public ApplicationWindow() {
-		this(Path.of(System.getProperty("user.home"), ".config", "officeassistant", "application"));
+		this(Path.of(System.getProperty("user.home"), ".config", "officeassistant", "application"),
+				() -> Projects.get().activeFolder());
+	}
+
+	/**
+	 * Instantiate, with no project.
+	 *
+	 * @param profile Folder of the window's own profile.
+	 */
+	ApplicationWindow(Path profile) {
+		this(profile, () -> null);
 	}
 
 	/**
 	 * Instantiate.
 	 *
 	 * @param profile Folder of the window's own profile.
+	 * @param project Obtains the folder of the project worked on, or
+	 *                <code>null</code>, for its seed users.
 	 */
-	ApplicationWindow(Path profile) {
+	ApplicationWindow(Path profile, Supplier<Path> project) {
 		this.profile = profile;
+		this.project = project;
 	}
 
 	/**
@@ -387,6 +413,11 @@ public class ApplicationWindow implements Application.Window {
 				"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + DEBUGGING_PORT));
 		if (trusted != null) {
 			command.add("--ignore-certificate-errors-spki-list=" + trusted);
+		}
+		if (this.signInList != null) {
+			// Only the list of seed users, never another extension
+			command.add("--load-extension=" + this.signInList);
+			command.add("--disable-extensions-except=" + this.signInList);
 		}
 		if ((at == null) && (screen != null)) {
 			at = first(screen);
@@ -458,6 +489,7 @@ public class ApplicationWindow implements Application.Window {
 			System.err.println("The application's window could not show its notice");
 			return;
 		}
+		this.signInList = null;
 		this.show(page.toUri().toString(), null);
 	}
 
@@ -496,8 +528,31 @@ public class ApplicationWindow implements Application.Window {
 		return (this.browser != null) && this.browser.isAlive();
 	}
 
+	/**
+	 * Writes out the {@link SignInList} of the project's seed users, which the
+	 * window then loads, offering them as the person signs in.
+	 *
+	 * @param address Address of the application.
+	 */
+	synchronized void offerSeedUsers(String address) {
+		Path list = this.profile.resolveSibling("signin-list");
+		try {
+			Path project;
+			try {
+				project = this.project.get();
+			} catch (RuntimeException ex) {
+				project = null;
+			}
+			this.signInList = SignInList.write(list, address, SignInList.read(project));
+		} catch (IOException ex) {
+			this.signInList = null;
+			System.err.println("The application's seed users could not be offered in its window");
+		}
+	}
+
 	@Override
 	public synchronized void open(String address, Path certificate) {
+		this.offerSeedUsers(address);
 		String trusted = null;
 		if (certificate != null) {
 			try {

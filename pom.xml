@@ -150,6 +150,19 @@
 							</arguments>
 						</configuration>
 					</execution>
+					<execution>
+						<!-- Tests the page's own JavaScript, such as the window's sign in list -->
+						<id>web-test</id>
+						<phase>test</phase>
+						<goals>
+							<goal>exec</goal>
+						</goals>
+						<configuration>
+							<arguments>
+								<argument>test</argument>
+							</arguments>
+						</configuration>
+					</execution>
 				</executions>
 			</plugin>
 			<plugin>
