@@ -13,7 +13,7 @@ The AI's own browser is shown through xpra on `127.0.0.1:14501`. That is separat
 | Setting | Meaning |
 | --- | --- |
 | `OFFICEBUILD_MCP_URL` | Address of OfficeBuild's MCP server, which OfficeAssistant contains in its image, such as `http://officeassistant:7879/mcp` |
-| `OFFICEASSISTANT_MCP_URL` | Address of OfficeAssistant's own MCP server, with the web window's tools, such as `http://officeassistant:7880/mcp`. Not given when the configuration allows the web nowhere. Planned, in step 11 of Building it in `lifecycle.md` |
+| `OFFICEASSISTANT_MCP_URL` | Address of OfficeAssistant's own MCP server, with the web window's tools, such as `http://officeassistant:7880/mcp`. Not given when the configuration allows the web nowhere. Planned, in step 12 of Building it in `lifecycle.md` |
 | `OFFICEASSISTANT_WORK` | The work folder, `/work`, holding one folder for each application |
 | `HOME` | The AI's own home folder, `/home/assistant`, where it keeps its sign in, settings and browser profile |
 | `OFFICEASSISTANT_AI_NAME` | The provider name shown to the person, such as `Claude` |
