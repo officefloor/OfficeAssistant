@@ -55,6 +55,11 @@ public class WebWindow extends DisplayWindow {
 	public static synchronized WebWindow get() {
 		if (singleton == null) {
 			singleton = new WebWindow(Path.of(System.getProperty("user.home"), ".config", "officeassistant", "web"));
+
+			// Closed as OfficeAssistant stops, as a person closes it, so the browser
+			// writes what it holds, such as the person's sign ins, which it keeps
+			// only a while before writing
+			Runtime.getRuntime().addShutdownHook(new Thread(singleton::close, "Close the web window"));
 		}
 		return singleton;
 	}

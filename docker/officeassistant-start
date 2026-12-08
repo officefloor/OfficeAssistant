@@ -37,6 +37,11 @@ server=$!
 # * Sound, printing and the webcam are not used.
 XVFB='Xvfb -screen 0 7680x4320x24 +extension GLX +extension RANDR +extension RENDER +extension Composite -extension DOUBLE-BUFFER -nolisten tcp -noreset -auth $XAUTHORITY'
 
+# The container started again, such as after the computer restarts, keeps the
+# display's lock from before, which would stop the display ever starting. Only
+# this script starts a display, and it has not yet, so the lock is stale.
+rm -f /tmp/.X100-lock /tmp/.X11-unix/X100
+
 # Then the display, once the server answers. Each time the xpra client connects,
 # the server is told, so the window shows on the person's screen
 (
@@ -54,8 +59,12 @@ XVFB='Xvfb -screen 0 7680x4320x24 +extension GLX +extension RANDR +extension REN
 ) &
 display=$!
 
+# The server first, while the display still runs, so it closes the web window
+# as a person does, and the person's sign ins in it are kept
 stop() {
-	kill "$display" "$server" 2> /dev/null || true
+	kill "$server" 2> /dev/null || true
+	wait "$server" 2> /dev/null || true
+	kill "$display" 2> /dev/null || true
 }
 trap stop TERM INT
 
