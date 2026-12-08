@@ -97,7 +97,8 @@ export function releaseFailure(stage: unknown, status: unknown): string {
 const PAUSED: Record<string, string> = {
   signed_out: 'Your AI needs you to sign in again. Sign in, then press Carry on.',
   billing: "Your AI's account could not pay for this. Check your account with the AI's provider, then press Carry on.",
-  busy: 'Your AI is busy. Press Carry on again in a moment, when it may be less busy.'
+  busy: 'Your AI is busy. Press Carry on again in a moment, when it may be less busy.',
+  silent: 'Your AI stopped answering, twice. Press Carry on to ask it again.'
 };
 
 // The words for a paused release

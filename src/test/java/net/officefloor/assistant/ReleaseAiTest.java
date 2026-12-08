@@ -1,6 +1,8 @@
 package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -34,6 +36,17 @@ public class ReleaseAiTest {
 	 */
 	private String events = "";
 
+	/**
+	 * Whether the events are kept open after they are sent, as the AI working
+	 * on its turn, saying nothing.
+	 */
+	private volatile boolean hold = false;
+
+	/**
+	 * Whether the session was ended.
+	 */
+	private volatile boolean ended = false;
+
 	@BeforeEach
 	public void setUp() throws Exception {
 		this.server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
@@ -44,18 +57,40 @@ public class ReleaseAiTest {
 				send(exchange, 201, "application/json", "{\"id\":\"" + SESSION + "\"}");
 			} else if ("POST".equals(exchange.getRequestMethod()) && path.endsWith("/messages")) {
 				send(exchange, 202, "application/json", "");
+			} else if (path.endsWith("/events") && this.hold) {
+				exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+				exchange.sendResponseHeaders(200, 0);
+				exchange.getResponseBody().write(this.events.getBytes(StandardCharsets.UTF_8));
+				exchange.getResponseBody().flush();
+				try {
+					// Only keep alives, until the session ends
+					while (!this.ended) {
+						exchange.getResponseBody().write(": keep alive\n\n".getBytes(StandardCharsets.UTF_8));
+						exchange.getResponseBody().flush();
+						Thread.sleep(50);
+					}
+				} catch (Exception ex) {
+					// Closed by the release
+				}
+				exchange.close();
 			} else if (path.endsWith("/events")) {
 				send(exchange, 200, "text/event-stream", this.events);
 			} else {
+				if ("DELETE".equals(exchange.getRequestMethod())) {
+					this.ended = true;
+				}
 				send(exchange, 204, "application/json", "");
 			}
 		});
+		this.server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
 		this.server.start();
 		this.url = "http://127.0.0.1:" + this.server.getAddress().getPort();
 	}
 
 	@AfterEach
 	public void tearDown() {
+		ReleaseAi.silence = ReleaseAi.SILENCE;
+		this.ended = true;
 		this.server.stop(0);
 	}
 
@@ -96,6 +131,33 @@ public class ReleaseAiTest {
 		assertEquals(List.of("said I am reading what you asked for.", "tool build", "said I wrote a test of the greeting.",
 				"tool check"), told);
 		assertEquals(new Release.Turn(null, "I wrote a test of the greeting."), turn);
+	}
+
+
+	@Test
+	public void endsTheTurnOfAnAiThatGoesSilent() {
+		ReleaseAi.silence = java.time.Duration.ofMillis(500);
+		this.hold = true;
+		this.events = event(1, "message", "{\"text\":\"Next, the public endpoints.\"}");
+		long start = System.nanoTime();
+		Release.Turn turn = new ReleaseAi(this.url, () -> false).turn("cake-orders", "Release the change");
+		assertEquals(new Release.Turn(ReleaseAi.SILENT, "Next, the public endpoints."), turn);
+		assertTrue(this.ended, "Its session ended");
+		assertTrue(System.nanoTime() - start < java.time.Duration.ofSeconds(5).toNanos(), "Ended once silent");
+	}
+
+	@Test
+	public void testsRunningAreNotSilence() throws Exception {
+		ReleaseAi.silence = java.time.Duration.ofMillis(300);
+		this.hold = true;
+		this.events = event(1, "tool", "{\"name\":\"check\",\"state\":\"started\"}");
+		java.util.concurrent.atomic.AtomicBoolean testing = new java.util.concurrent.atomic.AtomicBoolean(true);
+		java.util.concurrent.CompletableFuture<Release.Turn> turn = java.util.concurrent.CompletableFuture
+				.supplyAsync(() -> new ReleaseAi(this.url, testing::get).turn("cake-orders", "Release the change"));
+		Thread.sleep(1500);
+		assertFalse(turn.isDone(), "Waits while the tests run");
+		testing.set(false);
+		assertEquals(ReleaseAi.SILENT, turn.get(5, java.util.concurrent.TimeUnit.SECONDS).reason());
 	}
 
 }

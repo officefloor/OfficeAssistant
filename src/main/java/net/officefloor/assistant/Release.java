@@ -265,6 +265,12 @@ public class Release {
 	public static final String CHECKING = "checking";
 
 	/**
+	 * What is being done while OfficeAssistant checks again, as its check
+	 * failed, in case a test only hiccupped.
+	 */
+	public static final String CHECKING_AGAIN = "checking_again";
+
+	/**
 	 * What is being done while OfficeAssistant starts the application, so the AI
 	 * attacks it running.
 	 */
@@ -622,7 +628,7 @@ public class Release {
 	 * The AI's reasons that pause the run, as they are not the change's, and
 	 * trying again at once can not help.
 	 */
-	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY);
+	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -840,7 +846,9 @@ public class Release {
 	/**
 	 * Told the AI with each stage, so the person watching sees it working.
 	 */
-	static final String NARRATE = "As you go, say in a sentence what you are doing, as the person is watching.";
+	static final String NARRATE = "As you go, say in a sentence what you are doing, as the person is watching."
+			+ " Say something at least every few minutes, even while you are thinking, as a turn that says and does"
+			+ " nothing for " + ReleaseAi.SILENCE.toMinutes() + " minutes, while no tests run, is stopped.";
 
 	/**
 	 * Told the AI when carrying on a try that stopped part way.
@@ -1396,7 +1404,11 @@ public class Release {
 		this.progress(Stage.SECURITY, attempt, NOT_FIXED);
 		Turn turn = this.ai.turn(project, instruction, this.activity);
 		this.said(turn.said());
-		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
+		if (ReleaseAi.SILENT.equals(turn.reason()) && !this.isCancelled()) {
+			this.progress(Stage.SECURITY, attempt, ReleaseAi.SILENT);
+			turn = this.ai.turn(project, instruction + " " + CARRY_ON, this.activity);
+			this.said(turn.said());
+		} else if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			this.progress(Stage.SECURITY, attempt, BUSY);
 			this.waitWhileBusy();
 			if (this.isCancelled()) {
@@ -1432,7 +1444,12 @@ public class Release {
 		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn, this.settings.followUp()),
 				this.activity);
 		this.said(turn.said());
-		if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
+		if (ReleaseAi.SILENT.equals(turn.reason()) && !this.isCancelled()) {
+			// The progress shows it is asked again, having gone quiet
+			this.progress(stage, attempt, ReleaseAi.SILENT);
+			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()), this.activity);
+			this.said(turn.said());
+		} else if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			// The progress shows it waits for the busy provider
 			this.progress(stage, attempt, BUSY);
 			this.waitWhileBusy();
@@ -2084,8 +2101,17 @@ public class Release {
 	 */
 	private String checked(boolean isQuality, String since, Path changeFolder) {
 		Checked checked = this.checker.check(isQuality, since);
-		this.lastChecked = checked;
 		String status = (checked == null) ? CHECK_FAILED : checked.status();
+		if (CHECK_FAILED.equals(status)) {
+			// Once more, as a test may hiccup, such as a page timing out, and a try
+			// is never lost to it. A real failure fails again. Quality is always
+			// the same, so is not checked again.
+			this.doing(CHECKING_AGAIN);
+			checked = this.checker.check(isQuality, since);
+			status = (checked == null) ? CHECK_FAILED : checked.status();
+			this.doing(CHECKING);
+		}
+		this.lastChecked = checked;
 		if (CHECKED.equals(status)) {
 			if ((since != null) && (changeFolder != null)) {
 				recordQuality(changeFolder, checked.coverage());

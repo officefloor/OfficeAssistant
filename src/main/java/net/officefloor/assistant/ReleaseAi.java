@@ -7,6 +7,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
@@ -19,6 +22,12 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * The person is not asked while the change is released, so a question the AI
  * asks is answered for them, telling it to decide.
+ * <p>
+ * An AI that says and does nothing for {@link #SILENCE}, while no tests run,
+ * has its turn ended as {@link #SILENT}, so the release never waits on it
+ * for ever, such as on a request to its provider that never answers. Tests
+ * running count as working, as the AI can say nothing while its tool runs
+ * them.
  *
  * @author Daniel Sagenschneider
  */
@@ -34,6 +43,22 @@ public class ReleaseAi implements Release.Ai {
 	 * not be followed.
 	 */
 	static final String FAILED = "failed";
+
+	/**
+	 * Reason given when the AI said and did nothing for {@link #silence}.
+	 */
+	public static final String SILENT = "silent";
+
+	/**
+	 * Longest the AI may say and do nothing, while no tests run, before its
+	 * turn is ended. The AI is told of it, so it says what it is doing.
+	 */
+	static final Duration SILENCE = Duration.ofMinutes(5);
+
+	/**
+	 * Longest waited in silence, shortened for testing.
+	 */
+	static Duration silence = SILENCE;
 
 	/**
 	 * Longest to wait for the AI container to answer a request.
@@ -67,12 +92,30 @@ public class ReleaseAi implements Release.Ai {
 	private volatile String current = null;
 
 	/**
-	 * Instantiate.
+	 * Indicates whether the application's tools are working, such as running
+	 * its tests, so the AI is not silent while it waits on them.
+	 */
+	private final BooleanSupplier working;
+
+	/**
+	 * Instantiate, taking tests running, as OfficeBuild writes them, as the
+	 * tools working.
 	 *
 	 * @param aiUrl Address of the AI container.
 	 */
 	public ReleaseAi(String aiUrl) {
+		this(aiUrl, () -> "running".equals(TestsLogic.read(TestsLogic.FOLDER).state()));
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param aiUrl   Address of the AI container.
+	 * @param working Indicates whether the application's tools are working.
+	 */
+	ReleaseAi(String aiUrl, BooleanSupplier working) {
 		this.aiUrl = aiUrl;
+		this.working = working;
 	}
 
 	@Override
@@ -146,8 +189,26 @@ public class ReleaseAi implements Release.Ai {
 	 */
 	private Release.Turn follow(String id, Release.Activity activity) throws InterruptedException {
 		Events events = new Events(id, activity);
+		AtomicBoolean silent = new AtomicBoolean(false);
+		AtomicReference<InputStream> reading = new AtomicReference<>();
+		Thread watching = new Thread(() -> this.watch(id, events, silent, reading), "Watching the AI's turn");
+		watching.setDaemon(true);
+		watching.start();
+		try {
+			Release.Turn turn = this.follow(id, events, silent, reading);
+			return silent.get() ? new Release.Turn(SILENT, events.said) : turn;
+		} finally {
+			watching.interrupt();
+		}
+	}
+
+	/**
+	 * Follows the session's events until the turn ends.
+	 */
+	private Release.Turn follow(String id, Events events, AtomicBoolean silent,
+			AtomicReference<InputStream> reading) throws InterruptedException {
 		int missed = 0;
-		while (missed < MAX_MISSED) {
+		while ((missed < MAX_MISSED) && !silent.get()) {
 			try {
 				HttpResponse<InputStream> answer = AiClient.open(this.aiUrl, "/api/sessions/" + id + "/events",
 						events.last);
@@ -156,10 +217,13 @@ public class ReleaseAi implements Release.Ai {
 				} else if (answer.statusCode() == 200) {
 					missed = 0;
 					try (InputStream input = answer.body()) {
+						reading.set(input);
 						Release.Turn ended = events.read(input);
 						if (ended != null) {
 							return ended;
 						}
+					} finally {
+						reading.set(null);
 					}
 				} else {
 					missed++;
@@ -169,9 +233,47 @@ public class ReleaseAi implements Release.Ai {
 			} catch (Exception ex) {
 				missed++;
 			}
-			Thread.sleep(1000);
+			if (!silent.get()) {
+				Thread.sleep(1000);
+			}
 		}
 		return new Release.Turn(FAILED, events.said);
+	}
+
+	/**
+	 * Ends the turn once the AI has said and done nothing for
+	 * {@link #silence}, while the tools are not working, by ending its session
+	 * and the events being read.
+	 */
+	private void watch(String id, Events events, AtomicBoolean silent, AtomicReference<InputStream> reading) {
+		try {
+			while (true) {
+				if (this.working.getAsBoolean()) {
+					events.heard = System.nanoTime();
+				}
+				long quiet = System.nanoTime() - events.heard;
+				if (quiet >= silence.toNanos()) {
+					silent.set(true);
+					try {
+						AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+					} catch (Exception ex) {
+						// The events being read are closed anyway
+					}
+					InputStream input = reading.get();
+					if (input != null) {
+						try {
+							input.close();
+						} catch (Exception ex) {
+							// Ends as it can
+						}
+					}
+					return;
+				}
+				Thread.sleep(Math.max(1, Math.min(1000, (silence.toNanos() - quiet) / 1_000_000)));
+			}
+		} catch (InterruptedException ex) {
+			// The turn ended
+		}
 	}
 
 	private static byte[] json(Object value) {
@@ -199,6 +301,12 @@ public class ReleaseAi implements Release.Ai {
 		private String said = null;
 
 		/**
+		 * When the AI was last heard from, as {@link System#nanoTime()}: an
+		 * event, never a keep alive.
+		 */
+		private volatile long heard = System.nanoTime();
+
+		/**
 		 * Told what the AI does along the way.
 		 */
 		private final Release.Activity activity;
@@ -224,6 +332,9 @@ public class ReleaseAi implements Release.Ai {
 				if (line.isEmpty()) {
 					if (eventId >= 0) {
 						this.last = eventId;
+					}
+					if (name != null) {
+						this.heard = System.nanoTime();
 					}
 					Release.Turn ended = (name == null) ? null : this.handle(name, data.toString());
 					if (ended != null) {

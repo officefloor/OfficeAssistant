@@ -140,6 +140,7 @@ const RELEASE_DOING: Record<string, string> = {
   run: 'Starting your application…',
   request: 'Trying to break in to your application…',
   checking: 'Checking what was done. This can take a few minutes…',
+  checking_again: 'A test did not pass, so checking once more, in case it was only a hiccup…',
   starting: 'Starting your application, to check it is safe from attack…'
 };
 
@@ -983,6 +984,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               )}
               {release?.status === 'busy' ? (
                 <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
+              ) : release?.status === 'silent' ? (
+                <p className="detail">Your AI stopped answering for 5 minutes, so it was asked to carry on.</p>
               ) : (
                 release && release.attempt > 1 && (
                   <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>

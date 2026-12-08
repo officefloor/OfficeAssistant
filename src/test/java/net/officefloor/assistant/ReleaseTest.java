@@ -180,6 +180,11 @@ public class ReleaseTest {
 	private String before = Release.CHECK_FAILED;
 
 	/**
+	 * Checks still to fail, as a test hiccupping, before checking as it is.
+	 */
+	private int hiccups = 0;
+
+	/**
 	 * Commits the tests were checked against.
 	 */
 	private final List<String> checkedBefore = new ArrayList<>();
@@ -291,6 +296,10 @@ public class ReleaseTest {
 				ReleaseTest.this.checked.incrementAndGet();
 				ReleaseTest.this.qualities.add(isQuality);
 				ReleaseTest.this.since.add(since);
+				if (ReleaseTest.this.hiccups > 0) {
+					ReleaseTest.this.hiccups--;
+					return Release.Checked.of(Release.CHECK_FAILED);
+				}
 				if (!ReleaseTest.this.checks) {
 					return Release.Checked.of(Release.CHECK_FAILED);
 				}
@@ -934,9 +943,26 @@ public class ReleaseTest {
 		};
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(Release.TRIES, this.checked.get());
+		// Each try checked once more, in case it only hiccupped
+		assertEquals(Release.TRIES * 2, this.checked.get());
 		assertEquals(Release.CHECK_FAILED, this.release.view(this.project, PROJECT).status());
 		this.assertAsItWas();
+	}
+
+	@Test
+	public void checksAgainSoAHiccupLosesNoTry() throws Exception {
+		this.hiccups = 1;
+		this.ai = (instruction) -> {
+			this.write("tests/orders.spec.ts", "orders " + this.instructions.size() + "\n");
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// The tests stage passed on its first try, checked again once it hiccupped
+		assertTrue(this.instructions.get(1).contains("the clean code stage"), this.instructions.get(1));
+		assertEquals(Release.CHECKING_AGAIN, this.shownWhileChecking.get(1).doing());
+		assertEquals(1, this.shownWhileChecking.get(1).attempt());
 	}
 
 	@Test
@@ -1060,6 +1086,34 @@ public class ReleaseTest {
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null, true), this.instructions.get(1),
 				"Not a failed try, so carries on");
 		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void asksASilentAiAgainToCarryOn() throws Exception {
+		AtomicInteger turns = new AtomicInteger();
+		this.ai = (instruction) -> {
+			if (turns.incrementAndGet() == 1) {
+				return new Release.Turn(ReleaseAi.SILENT, null);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(4, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null, true), this.instructions.get(1),
+				"Not a failed try, so carries on");
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void pausesWhenStillSilent() throws Exception {
+		this.ai = (instruction) -> new Release.Turn(ReleaseAi.SILENT, null);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(2, this.instructions.size(), "Asked once more");
+		assertEquals(new Release.View(1, "tests", 1, "paused", ReleaseAi.SILENT, null),
+				this.release.view(this.project, PROJECT));
 	}
 
 	@Test
