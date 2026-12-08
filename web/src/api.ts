@@ -362,7 +362,7 @@ export async function retryProjects(): Promise<void> {
 export interface Release {
   // Number of the run, so each is seen once
   run: number;
-  stage: 'tests' | 'clean_code' | 'security' | 'ready' | null;
+  stage: 'tests' | 'clean_code' | 'security' | 'ready' | 'review' | null;
   // Try of the stage, from 1, while running
   attempt: number;
   outcome: 'none' | 'running' | 'ready' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
@@ -395,6 +395,47 @@ export class ReleaseRefused extends Error {
 
 // Cancels releasing the change, going back to prototyping. One not releasing
 // is taken as cancelled.
+// What final review shows of a release ready to go live
+export interface Review {
+  // What the change does, as the release summed it up
+  summary: string | null;
+  // Test files the release added or changed
+  testsAdded: number;
+  // Why no test was needed, when none was, such as 'looks_only'
+  noTests: string | null;
+  // How much of the change the tests ran, when measured
+  coverage: {
+    status?: string;
+    backEnd?: { lines: number; covered: number };
+    frontEnd?: { lines: number; covered: number };
+  } | null;
+  // Lines final review's fixes change in all, and the most they may
+  fixLines: number;
+  fixLimit: number;
+}
+
+export async function fetchReview(): Promise<Review> {
+  const response = await fetch('/api/release/review');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+// Goes live with the release, as the person says it looks good
+export async function goLive(): Promise<void> {
+  const response = await fetch('/api/release/live', { method: 'POST' });
+  if (!response.ok) {
+    let reason = 'failed';
+    try {
+      reason = (await response.json()).reason ?? 'failed';
+    } catch {
+      // No reason given
+    }
+    throw new ReleaseRefused(reason);
+  }
+}
+
 export async function cancelRelease(): Promise<void> {
   const response = await fetch('/api/release', { method: 'DELETE' });
   if (!response.ok && response.status !== 409) {

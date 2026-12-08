@@ -8,6 +8,8 @@ import {
   fetchAiEvents,
   fetchApplication,
   fetchRelease,
+  fetchReview,
+  goLive,
   cancelRelease,
   fetchVoiceText,
   fetchWeb,
@@ -22,6 +24,7 @@ import {
   AiRefused,
   ReleaseRefused,
   type LargeChange,
+  type Review,
   VoiceProblem,
   type AiEvent,
   type Change
@@ -34,6 +37,8 @@ import {
   releasePaused,
   RELEASE_CANCELLED,
   releaseRefused,
+  goLiveRefused,
+  noTestsReason,
   turnFailure
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
@@ -131,6 +136,19 @@ const RELEASE_STAGES: Record<string, { step: number; doing: string }> = {
   clean_code: { step: 2, doing: 'Making your change again, cleanly…' },
   security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' }
 };
+
+// How much of the change's code its tests ran, in words, when measured
+function coverageWords(coverage: Review['coverage']): string {
+  if (coverage?.status !== 'measured') {
+    return '';
+  }
+  const lines = (coverage.backEnd?.lines ?? 0) + (coverage.frontEnd?.lines ?? 0);
+  const covered = (coverage.backEnd?.covered ?? 0) + (coverage.frontEnd?.covered ?? 0);
+  return lines > 0 ? ` The tests run ${Math.round((100 * covered) / lines)}% of the changed code.` : '';
+}
+
+// Checking a fix in final review, which is not a step of the release
+const REVIEW_DOING = 'Checking your fix before it can go live…';
 
 // What is being done in a try of the release, so each step shows it is moving
 // on: the tool the AI started, or OfficeAssistant's own checking
@@ -373,6 +391,14 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   // Under way: running, paused for the person, or going back as cancelled
   const releaseUnderWay = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'cancelling';
   const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
+  // Ready to go live: the person tries it a last time, asks for fixes, or goes live
+  const finalReview = stage === 'releasing' && release?.outcome === 'ready' && !pressingRelease;
+  const review = useQuery({
+    queryKey: ['review', release?.run],
+    queryFn: fetchReview,
+    enabled: finalReview
+  }).data;
+  const [goingLive, setGoingLive] = useState(false);
   // Cancelling asks first, as the release then starts again from the beginning
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // A large change is warned of before its release starts
@@ -510,6 +536,23 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     }
   };
 
+  const pressGoLive = async () => {
+    hush();
+    setProblem(null);
+    setGoingLive(true);
+    try {
+      await goLive();
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: ['release'] });
+    } catch (failure) {
+      setProblem(goLiveRefused(failure instanceof ReleaseRefused ? failure.reason : 'failed'));
+    } finally {
+      if (mounted.current) {
+        setGoingLive(false);
+      }
+    }
+  };
+
   const pressCancel = async () => {
     hush();
     setProblem(null);
@@ -620,7 +663,13 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
       }
     };
 
+    // One request at a time, as two at once would both take the same events
+    let asking = false;
     const poll = async () => {
+      if (asking) {
+        return;
+      }
+      asking = true;
       try {
         const answer = await fetchAiEvents(sessionId, lastEventId.current);
         if (stopped) {
@@ -637,6 +686,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
         if (!stopped) {
           setProblem('OfficeAssistant is not answering. Trying again.');
         }
+      } finally {
+        asking = false;
       }
     };
 
@@ -909,7 +960,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const holdingSpeech = useHoldingSpeech();
   // Nothing can be sent: no conversation yet, the AI is working and asks
   // nothing, carried words are being sent, or the change is being released
-  const blocked = !sessionId || (turn && !question) || carried !== null || releasing;
+  // A prompt in final review is a fix, so it is allowed
+  const blocked = !sessionId || (turn && !question) || carried !== null || (releasing && !finalReview) || goingLive;
   // Released only once the change has built and runs, with nothing under way
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
   const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
@@ -983,7 +1035,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           {releasing && release?.outcome !== 'ready' && release?.outcome !== 'paused' && release?.outcome !== 'cancelling' && (
             <div className="release-state">
               <p className="detail">
-                Getting your change ready to go live.
+                {release?.stage === 'review' ? REVIEW_DOING : 'Getting your change ready to go live.'}
                 {releaseStage && ` Step ${releaseStage.step} of 3: ${releaseStage.doing}`}
               </p>
               {release?.outcome === 'running' && release.status !== 'busy' && (
@@ -1005,10 +1057,23 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               </div>
             </div>
           )}
-          {stage === 'releasing' && release?.outcome === 'ready' && (
-            <p className="detail release-state">Your change is ready to go live. Going live is still to come.</p>
+          {finalReview && (
+            <div className="release-state final-review">
+              <p className="detail">
+                Your change is ready to go live. Try it a last time, ask for a fix, or press Looks good, go live.
+              </p>
+              {review?.summary && <p className="detail review-summary">{review.summary}</p>}
+              {review && (
+                <p className="detail review-figures">
+                  {review.testsAdded > 0
+                    ? `${review.testsAdded} ${review.testsAdded === 1 ? 'test was' : 'tests were'} added.`
+                    : noTestsReason(review.noTests)}
+                  {coverageWords(review.coverage)}
+                </p>
+              )}
+            </div>
           )}
-          {!turn && !releasing && application?.state === 'starting' && (
+          {!turn && (!releasing || finalReview) && application?.state === 'starting' && (
             <div className="application-state">
               <p className="detail">Starting your application, so you can try it…</p>
               <div className="progress-track" role="progressbar" aria-label="Starting your application">
@@ -1016,12 +1081,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               </div>
             </div>
           )}
-          {!turn && !releasing && application?.state === 'running' && (
+          {!turn && (!releasing || finalReview) && application?.state === 'running' && (
             <p className="detail application-state">
               Your application is open in its own window. Try it, then say what to change.
             </p>
           )}
-          {!turn && !releasing && application?.state === 'failed' && (
+          {!turn && (!releasing || finalReview) && application?.state === 'failed' && (
             <p className="ai-error application-state">{applicationFailure(application.reason)}</p>
           )}
           {question && (
@@ -1190,6 +1255,18 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             >
               <CancelMark />
               <span>Cancel release</span>
+            </button>
+          )}
+          {finalReview && !turn && (
+            <button
+              type="button"
+              className="foot-button release-button"
+              onClick={() => void pressGoLive()}
+              disabled={goingLive}
+              title="Your change looks good, so it goes live."
+            >
+              <ReleaseMark />
+              <span>Looks good, go live</span>
             </button>
           )}
           {showReleaseButton && (

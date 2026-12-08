@@ -72,7 +72,14 @@ public class Release {
 		/**
 		 * Every stage passed, so the release branch is ready to go live.
 		 */
-		READY;
+		READY,
+
+		/**
+		 * Checking the person's fixes in final review, on the release branch. It
+		 * comes after {@link #READY}, as the release is ready again once it
+		 * passes.
+		 */
+		REVIEW;
 
 		/**
 		 * Obtains the name, as in the trailer and to the page.
@@ -163,9 +170,42 @@ public class Release {
 		LARGE_CHANGE,
 
 		/**
+		 * Final review has nothing to check, as no code changed since it was last
+		 * checked.
+		 */
+		UNCHANGED,
+
+		/**
+		 * A fix of final review is not yet checked, so it can not go live.
+		 */
+		NOT_REVIEWED,
+
+		/**
+		 * The release branch was merged into {@link Git#MAIN}.
+		 */
+		LIVE,
+
+		/**
 		 * Git could not read the project.
 		 */
 		FAILED
+	}
+
+	/**
+	 * What final review shows of the release.
+	 *
+	 * @param summary    What the change does, from {@link #RELEASE_FILE}, or
+	 *                   <code>null</code>.
+	 * @param testsAdded Files in <code>tests</code> the release added or changed.
+	 * @param noTests    Why no test was needed, from {@link #TESTS_FILE}, or
+	 *                   <code>null</code>.
+	 * @param coverage   How much of the change the tests ran, from
+	 *                   {@link #QUALITY_FILE}, or <code>null</code>.
+	 * @param fixLines   Lines final review's fixes change in all.
+	 * @param fixLimit   Most lines the fixes may change.
+	 */
+	public record Review(String summary, int testsAdded, String noTests, Map<String, Object> coverage, long fixLines,
+			long fixLimit) {
 	}
 
 	/**
@@ -620,6 +660,18 @@ public class Release {
 	public static final String FAILED = "failed";
 
 	/**
+	 * Status: final review's fixes changed more lines than the limit, so the
+	 * change went back to prototyping.
+	 */
+	public static final String TOO_MANY_FIXES = "too_many_fixes";
+
+	/**
+	 * Folder of the front end. A fix changing anything else changes the back
+	 * end, so the application is attacked again.
+	 */
+	static final String FRONT_END = "web";
+
+	/**
 	 * The AI's reason when its provider is too busy.
 	 */
 	static final String BUSY = "busy";
@@ -832,6 +884,11 @@ public class Release {
 					+ " window, and read the code. Fix every issue found, each with a test repeating its attack, and"
 					+ " write `" + folder + "/" + SECURITY_FILE + "`, as At the release in AGENTS.md says. Never"
 					+ " change or remove a test already there. Then use check until it passes.";
+			break;
+		case REVIEW:
+			instruction = "Release the change " + id + ": final review. The person's fix is made, but did not pass"
+					+ " its checks. Make it pass, keeping what the person asked for, and add or change a test in `"
+					+ TESTS + "` when the fix changes what the application does. Then use check until it passes.";
 			break;
 		default:
 			throw new IllegalArgumentException("No instruction for " + stage);
@@ -1186,7 +1243,10 @@ public class Release {
 				}
 				Reached reached = reached(git);
 				Paused paused = (reached == null) ? null : paused(folder);
-				if ((paused != null) && (paused.stage() == reached.stage())) {
+				if ((paused != null) && (reached.stage() == Stage.READY)) {
+					// Carries on checking final review's fixes from where it paused
+					run = this.beginReview(folder, project, reached.id(), paused, true);
+				} else if ((paused != null) && (paused.stage() == reached.stage())) {
 					// Carries on from where it paused
 					run = this.begin(folder, project, reached.id(), paused);
 				} else if (reached != null) {
@@ -1214,6 +1274,134 @@ public class Release {
 	}
 
 	/**
+	 * Checks a fix of final review, once the AI's turn making it is done and the
+	 * prompt kept with it.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param project Project.
+	 * @return {@link Status#STARTED} when its check started, which starts the
+	 *         application for the person again once done, else why not, such
+	 *         as {@link Status#UNCHANGED} when no code changed.
+	 */
+	public Status review(Path folder, String project) {
+		Runnable run;
+		synchronized (this) {
+			if (this.running) {
+				return Status.ALREADY_RELEASING;
+			}
+			Git git = new Git(folder);
+			try {
+				Reached reached = git.isRepository() ? reached(git) : null;
+				if ((reached == null) || (reached.stage() != Stage.READY)) {
+					return Status.NOT_RELEASING;
+				}
+				if (!isUnreviewed(git)) {
+					return Status.UNCHANGED;
+				}
+				run = this.beginReview(folder, project, reached.id(), new Paused(Stage.REVIEW, 1, null, null), false);
+			} catch (Git.GitException ex) {
+				return Status.FAILED;
+			}
+		}
+		this.executor.execute(run);
+		return Status.STARTED;
+	}
+
+	/**
+	 * <p>
+	 * Goes live with the release, as the person says it looks good: the release
+	 * branch is merged into {@link Git#MAIN}.
+	 * <p>
+	 * This is the first step of going live. Pushing to where the code is kept,
+	 * and deploying, come after.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param project Project.
+	 * @return {@link Status#LIVE}, else why not.
+	 */
+	public Status goLive(Path folder, String project) {
+		synchronized (this) {
+			if (this.running) {
+				return Status.ALREADY_RELEASING;
+			}
+			Git git = new Git(folder);
+			try {
+				Reached reached = git.isRepository() ? reached(git) : null;
+				if ((reached == null) || (reached.stage() != Stage.READY)) {
+					return Status.NOT_RELEASING;
+				}
+				if ((paused(folder) != null) || isUnreviewed(git)) {
+					return Status.NOT_REVIEWED;
+				}
+				String id = reached.id();
+				List<String> uncommitted = git.changed("HEAD", ".", true);
+				if (uncommitted.stream().anyMatch((path) -> !path.startsWith(Change.CHANGES + "/"))) {
+					// A fix is being made
+					return Status.NOT_REVIEWED;
+				} else if (!uncommitted.isEmpty()) {
+					// What the person did while trying it a last time
+					git.commitAll("Keep what was tried of the change " + id + " in final review",
+							this.author(Person.OFFICEASSISTANT));
+				}
+				String releaseBranch = git.branch();
+				git.switchTo(Git.MAIN);
+				try {
+					git.merge(releaseBranch, "Go live with the change " + id, this.author(Person.OFFICEASSISTANT));
+				} catch (Git.GitException ex) {
+					git.switchTo(releaseBranch);
+					throw ex;
+				}
+				this.project = project;
+				this.outcome = Outcome.NONE;
+				this.stage = null;
+				this.status = null;
+				this.message = null;
+			} catch (Git.GitException ex) {
+				return Status.FAILED;
+			}
+		}
+		// Started again for the person, as released
+		this.started();
+		return Status.LIVE;
+	}
+
+	/**
+	 * Obtains what final review shows of the release.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link Review}, or <code>null</code> when the release is not
+	 *         ready.
+	 */
+	public Review reviewOf(Path folder) {
+		Git git = new Git(folder);
+		try {
+			Reached reached = git.isRepository() ? reached(git) : null;
+			if ((reached == null) || (reached.stage() != Stage.READY)) {
+				return null;
+			}
+			Path changeFolder = folder.resolve(Change.CHANGES).resolve(reached.id());
+			int testsAdded = (int) git.changedBetween(git.mergeBase(Git.MAIN, "HEAD"), "HEAD").stream()
+					.filter((path) -> path.startsWith(TESTS + "/")).count();
+			JsonNode noTests = read(changeFolder.resolve(TESTS_FILE));
+			String reason = isNoTests(noTests) ? noTests.path("reason").asString() : null;
+			JsonNode quality = read(changeFolder.resolve(QUALITY_FILE));
+			Map<String, Object> coverage = null;
+			if ((quality != null) && quality.path("coverage").isObject()) {
+				coverage = mapper.convertValue(quality.path("coverage"), Map.class);
+			}
+			String candidate = candidate(git);
+			long fixLines = (candidate == null) ? 0 : git.linesBetween(candidate, "HEAD", notCounted());
+			JsonNode release = read(changeFolder.resolve(RELEASE_FILE));
+			String summary = ((release != null) && release.path("summary").isString())
+					? release.path("summary").asString()
+					: null;
+			return new Review(summary, testsAdded, reason, coverage, fixLines, this.settings.reviewFixLines());
+		} catch (Git.GitException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
 	 * <p>
 	 * Obtains what the page is told of the run of a project.
 	 * <p>
@@ -1237,7 +1425,30 @@ public class Release {
 				} catch (Git.GitException ex) {
 					// Not known
 				}
-				if ((reached != null) && (reached.stage() == Stage.READY)) {
+				Paused reviewPaused = ((reached != null) && (reached.stage() == Stage.READY)) ? paused(folder) : null;
+				boolean unreviewed = false;
+				try {
+					unreviewed = (reached != null) && (reached.stage() == Stage.READY) && (reviewPaused == null)
+							&& isUnreviewed(new Git(folder));
+				} catch (Git.GitException ex) {
+					// Checked when next asked
+				}
+				if (reviewPaused != null) {
+					// Waits for the person to carry on, even after a restart
+					if (!project.equals(this.project) || (this.outcome != Outcome.PAUSED)) {
+						this.project = project;
+						this.message = null;
+					}
+					this.outcome = Outcome.PAUSED;
+					this.stage = reviewPaused.stage();
+					this.attempt = reviewPaused.attempt();
+					this.status = reviewPaused.reason();
+					return this.current();
+				} else if (unreviewed) {
+					// A fix committed but not checked, as OfficeAssistant stopped
+					run = this.beginReview(folder, project, reached.id(), new Paused(Stage.REVIEW, 1, null, null),
+							false);
+				} else if ((reached != null) && (reached.stage() == Stage.READY)) {
 					boolean same = project.equals(this.project) && (this.outcome == Outcome.READY);
 					return new View(same ? this.run : 0, Stage.READY.id(), 0, Outcome.READY.name().toLowerCase(Locale.ROOT),
 							null, same ? this.message : null);
@@ -1300,6 +1511,23 @@ public class Release {
 	 * Begins a run, returning what runs it.
 	 */
 	private Runnable begin(Path folder, String project, String id, Paused from, boolean carryOn) {
+		this.prepare(project, from, carryOn);
+		return () -> this.release(folder, project, id, from, carryOn);
+	}
+
+	/**
+	 * Begins checking final review's fixes, from where it starts or carries on,
+	 * returning what runs it.
+	 */
+	private Runnable beginReview(Path folder, String project, String id, Paused from, boolean carryOn) {
+		this.prepare(project, from, carryOn);
+		return () -> this.review(folder, project, id, from, carryOn);
+	}
+
+	/**
+	 * Notes a run under way, from where it starts.
+	 */
+	private void prepare(String project, Paused from, boolean carryOn) {
 		this.running = true;
 		this.cancelled = false;
 		++this.run;
@@ -1312,7 +1540,6 @@ public class Release {
 		this.attempt = from.attempt();
 		this.outcome = Outcome.RUNNING;
 		this.status = from.failed();
-		return () -> this.release(folder, project, id, from, carryOn);
 	}
 
 	/**
@@ -1344,7 +1571,8 @@ public class Release {
 				} catch (Git.GitException ex) {
 					return Status.FAILED;
 				}
-				if ((reached == null) || (reached.stage() == Stage.READY)) {
+				boolean reviewing = (reached != null) && (reached.stage() == Stage.READY);
+				if ((reached == null) || (reviewing && (paused(folder) == null))) {
 					return Status.NOT_RELEASING;
 				}
 				this.running = true;
@@ -1360,7 +1588,11 @@ public class Release {
 				run = () -> {
 					Git git = new Git(folder);
 					try {
-						this.goBack(git, folder, id);
+						if (reviewing) {
+							this.takeBack(git, folder, id);
+						} else {
+							this.goBack(git, folder, id);
+						}
 						this.finish(folder, Outcome.CANCELLED, stage, null);
 					} catch (Git.GitException | IOException | RuntimeException ex) {
 						System.err.println("The release could not go back: " + ex.getMessage());
@@ -1441,13 +1673,12 @@ public class Release {
 	 */
 	private Turn turn(String project, Stage stage, String id, String failed, int attempt, boolean carryOn)
 			throws InterruptedException {
-		Turn turn = this.ai.turn(project, instruction(stage, id, failed, carryOn, this.settings.followUp()),
-				this.activity);
+		Turn turn = this.ai.turn(project, this.instructionOf(stage, id, failed, carryOn), this.activity);
 		this.said(turn.said());
 		if (ReleaseAi.SILENT.equals(turn.reason()) && !this.isCancelled()) {
 			// The progress shows it is asked again, having gone quiet
 			this.progress(stage, attempt, ReleaseAi.SILENT);
-			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()), this.activity);
+			turn = this.ai.turn(project, this.instructionOf(stage, id, failed, true), this.activity);
 			this.said(turn.said());
 		} else if (BUSY.equals(turn.reason()) && !this.isCancelled()) {
 			// The progress shows it waits for the busy provider
@@ -1457,10 +1688,22 @@ public class Release {
 				return turn;
 			}
 			this.progress(stage, attempt, failed);
-			turn = this.ai.turn(project, instruction(stage, id, failed, true, this.settings.followUp()), this.activity);
+			turn = this.ai.turn(project, this.instructionOf(stage, id, failed, true), this.activity);
 			this.said(turn.said());
 		}
 		return turn;
+	}
+
+	/**
+	 * Obtains the instruction of a turn. In final review, what the security
+	 * tools found to fix is named, as there is no follow up of its own.
+	 */
+	private String instructionOf(Stage stage, String id, String failed, boolean carryOn) {
+		String instruction = instruction(stage, id, failed, carryOn, this.settings.followUp());
+		if ((stage == Stage.REVIEW) && NOT_FIXED.equals(failed) && !this.followUp.isEmpty()) {
+			instruction += " Fix only these:\n" + String.join("\n", this.followUp);
+		}
+		return instruction;
 	}
 
 	/**
@@ -1623,83 +1866,20 @@ public class Release {
 			}
 			for (; stage != Stage.READY; stage = Stage.values()[stage.ordinal() + 1]) {
 				boolean first = (stage == from.stage());
-				String status = first ? from.failed() : null;
-				boolean passed = false;
-				for (int attempt = first ? from.attempt() : 1; attempt <= TRIES; attempt++) {
-					boolean carrying = carryOn && first && (attempt == from.attempt());
-					if (this.isCancelled()) {
-						break;
-					}
-					this.progress(stage, attempt, status);
-					if (stage == Stage.CLEAN_CODE) {
-						this.prepareCleanCode(git, folder, id, (attempt == 1) && !carrying);
-					}
-					if ((stage == Stage.SECURITY) && (attempt == 1) && !carrying) {
-						// Only the attack of this stage proves it made
-						Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
-					}
-					if (stage == Stage.SECURITY) {
-						// Running, so it is attacked as it would be live
-						this.doing(STARTING);
-						this.run(folder);
-						this.doing(null);
-						if (this.isCancelled()) {
-							break;
-						}
-					}
-					Turn turn = this.turn(project, stage, id, status, attempt, carrying);
-					if (this.isCancelled()) {
-						break;
-					}
-					if (turn.reason() != null) {
-						if (PAUSING.contains(turn.reason())) {
-							// Not the change's, so kept for the person to carry on
-							if (this.pause(folder, new Paused(stage, attempt, status, turn.reason()))) {
-								paused = true;
-								return;
-							}
-							break;
-						}
-						status = turn.reason();
-						continue;
-					}
-					this.doing(CHECKING);
-					status = this.judge(stage, git, folder, id);
-					if ((stage == Stage.SECURITY) && NOT_FIXED.equals(status) && !this.followUp.isEmpty()) {
-						// One follow up, naming only what must be fixed, never looking again
-						Turn followed = this.followUpTurn(project, id, attempt);
-						if (this.isCancelled()) {
-							break;
-						}
-						if (followed.reason() != null) {
-							if (PAUSING.contains(followed.reason())) {
-								if (this.pause(folder, new Paused(stage, attempt, status, followed.reason()))) {
-									paused = true;
-									return;
-								}
-								break;
-							}
-							status = followed.reason();
-							continue;
-						}
-						this.doing(CHECKING);
-						status = this.judge(stage, git, folder, id);
-					}
-					if (PASSED.equals(status)) {
-						git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
-								this.author(this.provider.get()));
-						passed = true;
-						break;
-					}
+				Tried tried = this.tryStage(folder, git, project, id, stage, first ? from.attempt() : 1,
+						first ? from.failed() : null, carryOn && first);
+				if (tried.paused()) {
+					paused = true;
+					return;
 				}
 				if (this.isCancelled()) {
 					this.goBack(git, folder, id);
 					this.finish(folder, Outcome.CANCELLED, stage, null);
 					return;
 				}
-				if (!passed) {
+				if (!tried.passed()) {
 					this.goBack(git, folder, id);
-					this.finish(folder, Outcome.WENT_BACK, stage, status);
+					this.finish(folder, Outcome.WENT_BACK, stage, tried.status());
 					return;
 				}
 			}
@@ -1726,6 +1906,320 @@ public class Release {
 	}
 
 	/**
+	 * <p>
+	 * Checks final review's fixes. Too many lines changed since the release
+	 * candidate goes back to prototyping at once. Otherwise every test runs
+	 * again, with the quality and the security tools, and the application is
+	 * attacked again when the back end changed. Passing, the release is ready
+	 * again. Failing, or cancelled, it goes back to prototyping, with the
+	 * release candidate and its fixes, so nothing is lost.
+	 * <p>
+	 * It starts from {@link Stage#REVIEW}, or carries on from where it paused,
+	 * which may be the security stage.
+	 */
+	private void review(Path folder, String project, String id, Paused from, boolean carryOn) {
+		Git git = new Git(folder);
+		Stage stage = from.stage();
+		boolean paused = false;
+		this.serve(folder, true);
+		try {
+			git.ignore(WORK_FOLDER + "/");
+			Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(PAUSE_FILE));
+			if ((stage == Stage.REVIEW) && !carryOn && (this.fixLines(git) > this.settings.reviewFixLines())) {
+				// Too much is not right, so it is got right before releasing again
+				this.takeBack(git, folder, id);
+				this.finish(folder, Outcome.WENT_BACK, Stage.REVIEW, TOO_MANY_FIXES);
+				return;
+			}
+			Paused next = from;
+			boolean carrying = carryOn;
+			if (stage == Stage.REVIEW) {
+				Tried tried = this.tryStage(folder, git, project, id, Stage.REVIEW, next.attempt(), next.failed(),
+						carrying);
+				if (tried.paused()) {
+					paused = true;
+					return;
+				}
+				if (!this.isReviewEnded(git, folder, id, Stage.REVIEW, tried)) {
+					return;
+				}
+				if (!this.isBackEndFixed(git)) {
+					this.passedReview(git, folder, id);
+					return;
+				}
+				// The back end changed, so it is attacked again
+				stage = Stage.SECURITY;
+				next = new Paused(Stage.SECURITY, 1, null, null);
+				carrying = false;
+			}
+			Tried tried = this.tryStage(folder, git, project, id, Stage.SECURITY, next.attempt(), next.failed(),
+					carrying);
+			if (tried.paused()) {
+				paused = true;
+				return;
+			}
+			if (this.isReviewEnded(git, folder, id, Stage.SECURITY, tried)) {
+				this.passedReview(git, folder, id);
+			}
+		} catch (Git.GitException | IOException | RuntimeException | InterruptedException ex) {
+			System.err.println("The fixes could not be checked: " + ex.getMessage());
+			try {
+				this.takeBack(git, folder, id);
+			} catch (Git.GitException | IOException | RuntimeException goingBack) {
+				System.err.println("The release could not go back: " + goingBack.getMessage());
+			}
+			this.finish(folder, Outcome.WENT_BACK, stage, FAILED);
+		} finally {
+			if (!paused) {
+				try {
+					Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
+				} catch (IOException ex) {
+					System.err.println("The requests recorded could not be removed: " + ex.getMessage());
+				}
+				this.started();
+			}
+		}
+	}
+
+	/**
+	 * Goes back to prototyping should a stage of final review not pass, or be
+	 * cancelled.
+	 *
+	 * @return <code>true</code> when the stage passed, so the review goes on.
+	 */
+	private boolean isReviewEnded(Git git, Path folder, String id, Stage stage, Tried tried)
+			throws Git.GitException, IOException {
+		if (this.isCancelled()) {
+			this.takeBack(git, folder, id);
+			this.finish(folder, Outcome.CANCELLED, stage, null);
+			return false;
+		}
+		if (!tried.passed()) {
+			this.takeBack(git, folder, id);
+			this.finish(folder, Outcome.WENT_BACK, stage, tried.status());
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Final review's fixes passed, so the release is ready again, with the
+	 * commit marking them checked.
+	 */
+	private void passedReview(Git git, Path folder, String id) throws Git.GitException {
+		git.commitAll(commitMessage(Stage.REVIEW, id) + "\n\n" + TRAILER + ": " + Stage.REVIEW.id(),
+				this.author(this.provider.get()));
+		this.finish(folder, Outcome.READY, Stage.READY, null);
+	}
+
+	/**
+	 * Paths left out of counting a change: what is never deployed, and lock
+	 * files.
+	 */
+	private static String[] notCounted() {
+		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER));
+		excluded.addAll(List.of(LOCK_FILES));
+		return excluded.toArray(String[]::new);
+	}
+
+	/**
+	 * Obtains the release candidate: the first commit passing the security
+	 * stage.
+	 */
+	private static String candidate(Git git) throws Git.GitException {
+		return git.commitWith(TRAILER, Set.of(Stage.SECURITY.id()), false, Git.MAIN + "..HEAD");
+	}
+
+	/**
+	 * Obtains the commit last checked: the release candidate, or the last
+	 * fixes of final review that passed.
+	 */
+	private static String lastChecked(Git git) throws Git.GitException {
+		return git.commitWith(TRAILER, Set.of(Stage.SECURITY.id(), Stage.REVIEW.id()), true, Git.MAIN + "..HEAD");
+	}
+
+	/**
+	 * Counts the lines final review's fixes change in all, from the release
+	 * candidate, counting what is not yet committed, as the size warning counts.
+	 */
+	private long fixLines(Git git) throws Git.GitException {
+		String candidate = candidate(git);
+		return (candidate == null) ? 0 : git.linesChanged(candidate, notCounted());
+	}
+
+	/**
+	 * Determines whether the fixes since last checked change the back end:
+	 * anything but the front end, the tests, the seed data and the history.
+	 */
+	private boolean isBackEndFixed(Git git) throws Git.GitException {
+		String checked = lastChecked(git);
+		if (checked == null) {
+			return true;
+		}
+		for (String path : git.changed(checked, ".", true)) {
+			if (!isNotBackEnd(path)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Determines whether a path is not the back end's.
+	 */
+	private static boolean isNotBackEnd(String path) {
+		for (String folder : List.of(FRONT_END, TESTS, SEED, Change.CHANGES)) {
+			if (path.startsWith(folder + "/")) {
+				return true;
+			}
+		}
+		return Change.AGENTS_FILE.equals(path);
+	}
+
+	/**
+	 * Determines whether a fix is committed but not yet checked, as when
+	 * OfficeAssistant stopped while checking it. Only what is committed counts,
+	 * as the AI may be making a fix.
+	 */
+	private static boolean isUnreviewed(Git git) throws Git.GitException {
+		String checked = lastChecked(git);
+		if (checked == null) {
+			return false;
+		}
+		return git.changedBetween(checked, "HEAD").stream()
+				.anyMatch((path) -> !path.startsWith(Change.CHANGES + "/"));
+	}
+
+	/**
+	 * <p>
+	 * Goes back to prototyping from final review: the release candidate and the
+	 * fixes made to it become the prototype's starting point, committed on the
+	 * change's branch, so nothing is lost. The release branch is removed.
+	 * <p>
+	 * The change's guidance in <code>AGENTS.md</code> is prototyping's again.
+	 */
+	private void takeBack(Git git, Path folder, String id) throws Git.GitException, IOException {
+		String changeBranch = Change.BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH + id;
+		if (releaseBranch.equals(git.branch())) {
+			if (!git.isClean()) {
+				git.commitAll("Keep what was fixed of the change " + id + " in final review",
+						this.author(Person.OFFICEASSISTANT));
+			}
+			git.switchTo(changeBranch);
+		}
+		if (git.hasBranch(releaseBranch)) {
+			String prototype = git.commit("HEAD");
+			git.takeAllFrom(releaseBranch);
+			git.takeFrom(prototype, Change.AGENTS_FILE);
+			git.commitAll("Take the release candidate of the change " + id + " back to prototyping",
+					this.author(Person.OFFICEASSISTANT));
+			git.deleteBranch(releaseBranch);
+		}
+		Path work = folder.resolve(WORK_FOLDER);
+		if (Files.isDirectory(work)) {
+			try (Stream<Path> paths = Files.walk(work)) {
+				for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+					Files.delete(path);
+				}
+			}
+		}
+	}
+
+	/**
+	 * What came of trying a stage.
+	 *
+	 * @param passed Whether it passed.
+	 * @param paused Whether the run paused, for the person to carry on.
+	 * @param status Status the last try failed with, or <code>null</code>.
+	 */
+	private record Tried(boolean passed, boolean paused, String status) {
+	}
+
+	/**
+	 * Tries a stage, up to {@link #TRIES} times in all, committing it once it
+	 * passes. Final review's first try is the person's own fix, so it is checked
+	 * without asking the AI, and its commit waits for the whole review to pass.
+	 *
+	 * @param from    Try to start from.
+	 * @param failed  Status the try before failed with, or <code>null</code>.
+	 * @param carryOn Whether the first try carries on from where it paused.
+	 */
+	private Tried tryStage(Path folder, Git git, String project, String id, Stage stage, int from, String failed,
+			boolean carryOn) throws Git.GitException, IOException, InterruptedException {
+		String status = failed;
+		for (int attempt = from; attempt <= TRIES; attempt++) {
+			boolean carrying = carryOn && (attempt == from);
+			if (this.isCancelled()) {
+				break;
+			}
+			this.progress(stage, attempt, status);
+			if (stage == Stage.CLEAN_CODE) {
+				this.prepareCleanCode(git, folder, id, (attempt == 1) && !carrying);
+			}
+			if ((stage == Stage.SECURITY) && (attempt == 1) && !carrying) {
+				// Only the attack of this stage proves it made
+				Files.deleteIfExists(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE));
+			}
+			if (stage == Stage.SECURITY) {
+				// Running, so it is attacked as it would be live
+				this.doing(STARTING);
+				this.run(folder);
+				this.doing(null);
+				if (this.isCancelled()) {
+					break;
+				}
+			}
+			if ((stage != Stage.REVIEW) || (attempt > 1) || carrying) {
+				Turn turn = this.turn(project, stage, id, status, attempt, carrying);
+				if (this.isCancelled()) {
+					break;
+				}
+				if (turn.reason() != null) {
+					if (PAUSING.contains(turn.reason())) {
+						// Not the change's, so kept for the person to carry on
+						if (this.pause(folder, new Paused(stage, attempt, status, turn.reason()))) {
+							return new Tried(false, true, status);
+						}
+						break;
+					}
+					status = turn.reason();
+					continue;
+				}
+			}
+			this.doing(CHECKING);
+			status = this.judge(stage, git, folder, id);
+			if ((stage == Stage.SECURITY) && NOT_FIXED.equals(status) && !this.followUp.isEmpty()) {
+				// One follow up, naming only what must be fixed, never looking again
+				Turn followed = this.followUpTurn(project, id, attempt);
+				if (this.isCancelled()) {
+					break;
+				}
+				if (followed.reason() != null) {
+					if (PAUSING.contains(followed.reason())) {
+						if (this.pause(folder, new Paused(stage, attempt, status, followed.reason()))) {
+							return new Tried(false, true, status);
+						}
+						break;
+					}
+					status = followed.reason();
+					continue;
+				}
+				this.doing(CHECKING);
+				status = this.judge(stage, git, folder, id);
+			}
+			if (PASSED.equals(status)) {
+				if (stage != Stage.REVIEW) {
+					git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
+							this.author(this.provider.get()));
+				}
+				return new Tried(true, false, status);
+			}
+		}
+		return new Tried(false, false, status);
+	}
+
+	/**
 	 * Message of the commit of a stage.
 	 */
 	private static String commitMessage(Stage stage, String id) {
@@ -1734,6 +2228,8 @@ public class Release {
 			return "Write the tests of the change " + id;
 		case CLEAN_CODE:
 			return "Make the change " + id + " again cleanly";
+		case REVIEW:
+			return "Check the fixes of the change " + id + " in final review";
 		default:
 			return "Fix what the security check of the change " + id + " found";
 		}
@@ -1809,6 +2305,9 @@ public class Release {
 			break;
 		case SECURITY:
 			return this.judgeSecurity(git, folder, changeFolder);
+		case REVIEW:
+			String fixed = this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+			return PASSED.equals(fixed) ? this.judgeTools() : fixed;
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
@@ -1887,6 +2386,33 @@ public class Release {
 					mapper.writerWithDefaultPrettyPrinter().writeValueAsString(recorded) + "\n", StandardCharsets.UTF_8);
 		} catch (IOException ex) {
 			System.err.println("What the security tools found could not be kept: " + ex.getMessage());
+		}
+		return PASSED;
+	}
+
+	/**
+	 * Judges what the security tools found in the last check: those at or above
+	 * the severity followed up must be fixed. Used for final review's fixes,
+	 * whose own attack, when the back end changed, is the security stage's.
+	 */
+	private String judgeTools() {
+		this.followUp = List.of();
+		Map<String, Object> security = (this.lastChecked == null) ? null : this.lastChecked.security();
+		if ((security == null) || !(security.get("findings") instanceof List<?> found)) {
+			// Secrets not looked for, so not released
+			return CHECK_FAILED;
+		}
+		List<String> toFix = new ArrayList<>();
+		for (Object each : found) {
+			if ((each instanceof Map<?, ?> finding)
+					&& isAtLeast(String.valueOf(finding.get("severity")), this.settings.followUp())) {
+				toFix.add(finding.get("severity") + ": " + finding.get("message") + " (" + finding.get("file") + ":"
+						+ finding.get("line") + ")");
+			}
+		}
+		if (!toFix.isEmpty()) {
+			this.followUp = toFix;
+			return NOT_FIXED;
 		}
 		return PASSED;
 	}

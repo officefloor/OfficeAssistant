@@ -411,9 +411,12 @@ public class Change {
 			if (!git.isRepository()) {
 				return null;
 			}
-			String id = changeId(git.branch());
+			Release.Reached reached = Release.reached(git);
+			boolean reviewing = (reached != null) && (reached.stage() == Release.Stage.READY);
+			// A fix in final review is kept as a prompt, on the release branch
+			String id = reviewing ? reached.id() : changeId(git.branch());
 			if ((id == null) || !git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)
-					|| (Release.reached(git) != null)) {
+					|| ((reached != null) && !reviewing)) {
 				// Not prototyping, as the questions are being answered, or the
 				// change is being released
 				return null;

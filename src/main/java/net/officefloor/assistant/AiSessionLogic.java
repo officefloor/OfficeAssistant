@@ -637,7 +637,14 @@ public class AiSessionLogic {
 			if (prompt != null) {
 				try {
 					// First, so a turn writing the requirements is never kept as a prompt
-					Projects.get().keepPrompt(prompt);
+					String kept = Projects.get().keepPrompt(prompt);
+					java.nio.file.Path folder = Projects.get().activeFolder();
+					String project = Projects.get().getActive();
+					if ((kept != null) && (folder != null) && (project != null)
+							&& (Release.get().review(folder, project) == Release.Status.STARTED)) {
+						// A fix in final review, checked first, which then starts the application
+						return;
+					}
 				} catch (RuntimeException ex) {
 					System.err.println("The prompt could not be kept");
 				}

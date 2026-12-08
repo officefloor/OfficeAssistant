@@ -81,8 +81,15 @@ const RELEASE: Record<string, string> = {
   'security/no_test': 'A security problem was fixed without a test to keep it fixed.',
   'security/tests_changed': 'Fixing what the security check found changed the tests.',
   'security/check_failed': 'Your change did not pass its tests once made safe.',
-  'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.'
+  'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.',
+  'review/too_many_fixes': 'Your fixes changed too much to go live safely.',
+  'review/check_failed': 'Your fix did not pass its tests.',
+  'review/quality_failed': 'Your fix did not meet the rules for good code.',
+  'review/not_fixed': 'Your fix has a security problem that could not be fixed.'
 };
+
+// Back from final review, the change keeps the release and its fixes
+const REVIEW_BACK = 'Your change, with its fixes, is back to being tried, so you can keep trying it, then press Release again.';
 
 const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, then press Release again.';
 
@@ -90,7 +97,7 @@ const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, 
 export function releaseFailure(stage: unknown, status: unknown): string {
   const key = `${String(stage)}/${String(status)}`;
   const why = Object.hasOwn(RELEASE, key) ? RELEASE[key] : 'Your change could not be made ready to go live.';
-  return `${why} ${RELEASE_BACK}`;
+  return `${why} ${stage === 'review' ? REVIEW_BACK : RELEASE_BACK}`;
 }
 
 // What to do about a paused release, by the AI's fixed reason. All done so far is kept.
@@ -111,6 +118,23 @@ export function releasePaused(status: unknown): string {
 
 // The words for a release the person cancelled
 export const RELEASE_CANCELLED = 'The release was cancelled. ' + RELEASE_BACK;
+
+// Why no test was needed, by the fixed reason in tests.json
+const NO_TESTS: Record<string, string> = {
+  looks_only: 'No test was needed, as only how it looks changed.'
+};
+
+export function noTestsReason(reason: unknown): string {
+  return typeof reason === 'string' && Object.hasOwn(NO_TESTS, reason) ? NO_TESTS[reason] : 'No test was needed.';
+}
+
+// The words for going live that was refused
+export function goLiveRefused(reason: unknown): string {
+  if (reason === 'not_reviewed') {
+    return 'Your fix is still being made or checked. Press Looks good, go live once it is ready.';
+  }
+  return 'Your change could not go live. Try again.';
+}
 
 // The words for a release that could not be started
 export function releaseRefused(reason: unknown): string {

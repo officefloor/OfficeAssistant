@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -392,8 +393,53 @@ public class Git {
 		for (String path : excluded) {
 			command.add(path.startsWith(":(") ? ":(exclude," + path.substring(2) : ":(exclude)" + path);
 		}
+		return lines(this.run("count the lines changed", command.toArray(String[]::new)));
+	}
+
+	/**
+	 * Counts the lines added and removed between two commits, as committed, so
+	 * nothing being worked on is touched.
+	 *
+	 * @param from     Revision before.
+	 * @param to       Revision after.
+	 * @param excluded Paths left out, as for {@link #linesChanged(String, String...)}.
+	 * @return Lines added and removed.
+	 * @throws GitException If fails.
+	 */
+	public long linesBetween(String from, String to, String... excluded) throws GitException {
+		List<String> command = new ArrayList<>(List.of("diff", "--numstat", "--no-renames", from, to, "--", "."));
+		for (String path : excluded) {
+			command.add(path.startsWith(":(") ? ":(exclude," + path.substring(2) : ":(exclude)" + path);
+		}
+		return lines(this.run("count the lines changed", command.toArray(String[]::new)));
+	}
+
+	/**
+	 * Lists the files changed between two commits, as committed, so nothing
+	 * being worked on is touched.
+	 *
+	 * @param from Revision before.
+	 * @param to   Revision after.
+	 * @return Paths of the files.
+	 * @throws GitException If fails.
+	 */
+	public List<String> changedBetween(String from, String to) throws GitException {
+		List<String> files = new ArrayList<>();
+		for (String line : this.run("compare", "diff", "--name-only", "--no-renames", from, to).split("\\R")) {
+			if (!line.isBlank()) {
+				files.add(line.strip());
+			}
+		}
+		return files;
+	}
+
+	/**
+	 * Adds up Git's counts of the lines each file adds and removes. A file Git
+	 * sees as binary has no lines.
+	 */
+	private static long lines(String numstat) {
 		long lines = 0;
-		for (String line : this.run("count the lines changed", command.toArray(String[]::new)).split("\\R")) {
+		for (String line : numstat.split("\\R")) {
 			String[] counts = line.split("\t", 3);
 			if ((counts.length == 3) && counts[0].matches("\\d+") && counts[1].matches("\\d+")) {
 				lines += Long.parseLong(counts[0]) + Long.parseLong(counts[1]);
@@ -450,6 +496,19 @@ public class Git {
 	}
 
 	/**
+	 * Makes every file as it is at a revision, removing what it does not have,
+	 * apart from what Git ignores. The branch worked on stays the same.
+	 *
+	 * @param revision Revision, such as a branch.
+	 * @throws GitException If fails.
+	 */
+	public void takeAllFrom(String revision) throws GitException {
+		this.run("remove what is taken", "rm", "-r", "-q", "--force", "--ignore-unmatch", "--", ".");
+		this.run("clean what is taken", "clean", "-d", "--force", "--quiet", "--", ".");
+		this.run("take from " + revision, "checkout", revision, "--", ".");
+	}
+
+	/**
 	 * Lists the values of a trailer in the messages of commits.
 	 *
 	 * @param trailer Trailer, such as <code>Release-Stage</code>.
@@ -471,6 +530,39 @@ public class Git {
 			}
 		}
 		return values;
+	}
+
+	/**
+	 * Finds the newest, or oldest, commit with a trailer holding one of the
+	 * values.
+	 *
+	 * @param trailer  Trailer, such as <code>Release-Stage</code>.
+	 * @param values   Values, any of which is found.
+	 * @param isNewest Whether the newest is found, else the oldest.
+	 * @param range    Commits, such as <code>main..HEAD</code>.
+	 * @return Commit, or <code>null</code> when none has it.
+	 * @throws GitException If fails.
+	 */
+	public String commitWith(String trailer, Collection<String> values, boolean isNewest, String range)
+			throws GitException {
+		List<String> command = new ArrayList<>(
+				List.of("log", "--format=%H%x09%(trailers:key=" + trailer + ",valueonly,separator=%x2C)"));
+		if (!isNewest) {
+			command.add("--reverse");
+		}
+		command.add(range);
+		String log = this.run("find the trailers", command.toArray(String[]::new));
+		for (String line : log.split("\\R")) {
+			String[] parts = line.split("\t", 2);
+			if (parts.length == 2) {
+				for (String value : parts[1].split(",")) {
+					if (values.contains(value.strip())) {
+						return parts[0].strip();
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	/**
