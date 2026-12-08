@@ -1,5 +1,7 @@
 package net.officefloor.assistant;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -523,6 +525,103 @@ public class Application {
 		}, "Starting the application");
 		thread.setDaemon(true);
 		thread.start();
+	}
+
+	/**
+	 * <p>
+	 * The AI started the application itself, with OfficeBuild's
+	 * <code>run</code>, during its turn. Its window opens on it once it answers,
+	 * so the AI sees and works it, and the person sees it too.
+	 * <p>
+	 * OfficeBuild describes it in <code>run.json</code> once it runs, with its
+	 * certificate beside it. Its version is not known, so it is started again
+	 * once the turn ends, as what is tried.
+	 *
+	 * @param runFolder Folder where OfficeBuild describes the run.
+	 */
+	public void runByAi(Path runFolder) {
+		long since = System.currentTimeMillis() - 1000; // file times are coarse
+		long number;
+		synchronized (this) {
+			if (this.state == State.STARTING) {
+				return; // OfficeAssistant is starting it, so opens its window
+			}
+			// Takes over from the run before, which the run stops, even if not yet
+			// seen to stop as it was built
+			number = ++this.latest;
+			if (this.state == State.RUNNING) {
+				this.state = State.STOPPED;
+				this.window.close();
+			}
+			System.err.println("The AI runs the application, so its window opens once it answers");
+		}
+		Thread thread = new Thread(() -> {
+			long until = System.nanoTime() + RUN_TIMEOUT.toNanos();
+			while (System.nanoTime() < until) {
+				try {
+					Thread.sleep(watchInterval.toMillis());
+				} catch (InterruptedException ex) {
+					return;
+				}
+				synchronized (this) {
+					if (number != this.latest) {
+						System.err.println("The application the AI ran is left to OfficeAssistant, which "
+								+ ((this.state == State.STOPPED) ? "stopped" : "started") + " it");
+						return; // started or stopped by OfficeAssistant meanwhile
+					}
+				}
+				String address = ranAddress(runFolder.resolve(RUN_FILE), since);
+				if ((address == null) || !this.runner.isAnswering(address)) {
+					continue;
+				}
+				synchronized (this) {
+					if (number != this.latest) {
+						return;
+					}
+					long running = ++this.latest;
+					this.state = State.RUNNING;
+					this.reason = null;
+					this.version = null;
+					this.notice = null;
+					this.address = address;
+					this.certificate = runFolder.resolve(CERTIFICATE_FILE);
+					this.window.open(address, this.certificate);
+					this.watch(running, address);
+				}
+				return;
+			}
+			System.err.println("The application the AI ran did not answer, so its window is not opened");
+		}, "Showing the application the AI ran");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	/**
+	 * Name of the file where OfficeBuild describes the running application.
+	 */
+	static final String RUN_FILE = "run.json";
+
+	/**
+	 * Name of the application's certificate, beside {@link #RUN_FILE}.
+	 */
+	static final String CERTIFICATE_FILE = "certificate.pem";
+
+	/**
+	 * Reads the address of an application described as running since a time.
+	 *
+	 * @return Address, or <code>null</code> when not yet described since.
+	 */
+	static String ranAddress(Path runFile, long since) {
+		try {
+			if (!Files.isRegularFile(runFile) || (Files.getLastModifiedTime(runFile).toMillis() < since)) {
+				return null;
+			}
+			String address = new tools.jackson.databind.ObjectMapper().readTree(Files.readString(runFile))
+					.path("address").asString("");
+			return address.startsWith("https://localhost:") ? address : null;
+		} catch (IOException | RuntimeException ex) {
+			return null; // still being written
+		}
 	}
 
 	/**

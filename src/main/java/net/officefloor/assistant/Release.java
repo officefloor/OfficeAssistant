@@ -236,13 +236,13 @@ public class Release {
 	 *                did, {@link #STARTING} while it starts the application to
 	 *                be attacked, or <code>null</code> while the AI works
 	 *                otherwise.
-	 * @param said    While running, what the AI last said in this try, or
-	 *                <code>null</code>.
+	 * @param said    All the AI said in the latest run, in order, so the page
+	 *                shows each in the conversation as it is said.
 	 * @param seconds While running, the seconds this try has taken, so the page
 	 *                shows it is moving on.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
-			String doing, String said, long seconds) {
+			String doing, List<String> said, long seconds) {
 
 		/**
 		 * Instantiate, when not running.
@@ -255,7 +255,7 @@ public class Release {
 		 * @param message What the AI last said, or <code>null</code>.
 		 */
 		public View(long run, String stage, int attempt, String outcome, String status, String message) {
-			this(run, stage, attempt, outcome, status, message, null, null, 0);
+			this(run, stage, attempt, outcome, status, message, null, List.of(), 0);
 		}
 	}
 
@@ -978,9 +978,19 @@ public class Release {
 	private String doing = null;
 
 	/**
-	 * What the AI last said in this try, or <code>null</code>.
+	 * All the AI said in the latest run, in order.
 	 */
-	private String saidThisTry = null;
+	private final List<String> saidInRun = new java.util.ArrayList<>();
+
+	/**
+	 * Whether the AI said something during the turn under way.
+	 */
+	private boolean saidInTurn = false;
+
+	/**
+	 * Most kept of what the AI said in a run.
+	 */
+	static final int MAX_SAID = 200;
 
 	/**
 	 * When this try started, in milliseconds.
@@ -999,7 +1009,7 @@ public class Release {
 
 		@Override
 		public void said(String text) {
-			Release.this.saidThisTry(text);
+			Release.this.saying(text);
 		}
 	};
 
@@ -1260,7 +1270,7 @@ public class Release {
 		boolean isRunning = this.outcome == Outcome.RUNNING;
 		return new View(this.run, (this.stage == null) ? null : this.stage.id(), this.attempt,
 				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message, isRunning ? this.doing : null,
-				isRunning ? this.saidThisTry : null,
+				List.copyOf(this.saidInRun),
 				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0);
 	}
 
@@ -1285,6 +1295,7 @@ public class Release {
 		this.running = true;
 		this.cancelled = false;
 		++this.run;
+		this.saidInRun.clear();
 		if (!project.equals(this.project) || !carryOn) {
 			this.message = null;
 		}
@@ -1482,7 +1493,6 @@ public class Release {
 		if ((stage != this.stage) || (attempt != this.attempt)) {
 			// A new try, so shown afresh
 			this.tryStarted = System.currentTimeMillis();
-			this.saidThisTry = null;
 			this.doing = null;
 		}
 		this.stage = stage;
@@ -1498,22 +1508,40 @@ public class Release {
 	}
 
 	/**
-	 * Notes what the AI said in this try. What it says follows what it did, so
-	 * it is no longer doing that.
+	 * Notes what the AI says during its turn. What it says follows what it did,
+	 * so it is no longer doing that.
 	 */
-	private synchronized void saidThisTry(String said) {
+	private synchronized void saying(String said) {
 		if ((said != null) && !said.isBlank()) {
-			this.saidThisTry = said.strip();
+			this.saidInTurn = true;
 			this.doing = null;
+			this.record(said);
 		}
 	}
 
 	/**
-	 * Notes what the AI last said.
+	 * Notes what the AI last said as its turn ended, shown only if it said
+	 * nothing along the way, as it is then what it said last.
 	 */
 	private synchronized void said(String said) {
+		boolean isShown = this.saidInTurn;
+		this.saidInTurn = false; // the turn ended
 		if ((said != null) && !said.isBlank()) {
-			this.message = said;
+			if (isShown) {
+				this.message = said;
+			} else {
+				this.record(said);
+			}
+		}
+	}
+
+	/**
+	 * Records what the AI said, in order.
+	 */
+	private void record(String said) {
+		this.message = said;
+		if (this.saidInRun.size() < MAX_SAID) {
+			this.saidInRun.add(said.strip());
 		}
 	}
 

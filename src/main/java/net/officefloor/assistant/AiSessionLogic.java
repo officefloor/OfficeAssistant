@@ -172,6 +172,19 @@ public class AiSessionLogic {
 	}
 
 	/**
+	 * Indicates whether the change's requirements are taken with nothing yet
+	 * built from them.
+	 */
+	private static boolean isBuilding() {
+		try {
+			Change.View change = Projects.get().view().change();
+			return (change != null) && change.building();
+		} catch (RuntimeException ex) {
+			return false;
+		}
+	}
+
+	/**
 	 * Answers <code>POST /api/ai/messages</code>: sends a prompt to the AI, or,
 	 * with <code>opening</code>, opens the conversation for the person, so the
 	 * AI asks its first question.
@@ -183,7 +196,9 @@ public class AiSessionLogic {
 		JsonNode body = readBody(connection);
 		String id = text(body, "session");
 		boolean opening = (body != null) && body.path("opening").isBoolean() && body.path("opening").booleanValue();
-		String prompt = opening ? Change.OPENING : text(body, "text");
+		// Opened once the requirements are taken, the AI builds them
+		boolean building = opening && isBuilding();
+		String prompt = building ? Change.BUILDING : opening ? Change.OPENING : text(body, "text");
 		AiSession session = session(connection, id);
 		if (session == null) {
 			return;
@@ -193,7 +208,7 @@ public class AiSessionLogic {
 			return;
 		}
 
-		if (opening) {
+		if (opening && !building) {
 			session.opened();
 		} else {
 			// What the person tries keeps running, so the AI sees and works its
@@ -641,6 +656,23 @@ public class AiSessionLogic {
 		}
 
 		/**
+		 * Tells the application the AI started it itself.
+		 */
+		private static void runByAi() {
+			try {
+				java.nio.file.Path folder = Projects.get().runFolder();
+				if (folder != null) {
+					Application.get().runByAi(folder);
+				} else {
+					System.err.println("The application the AI ran is not shown, as its module is not known");
+				}
+			} catch (RuntimeException ex) {
+				// Its window opens once the turn ends
+				System.err.println("The application the AI ran is not shown: " + ex);
+			}
+		}
+
+		/**
 		 * Tells the application a build has started.
 		 */
 		private static void building() {
@@ -672,6 +704,10 @@ public class AiSessionLogic {
 								} else if ("tool".equals(name) && BUILDING_TOOLS.contains(json.path("name").asString(""))) {
 									// A notice in the application's window closes as a build starts
 									building();
+									if ("run".equals(json.path("name").asString(""))) {
+										// Its window opens once it answers, so the AI sees it
+										runByAi();
+									}
 								} else if ("done".equals(name)) {
 									// Before the page sees the turn end, so it then sees
 									// the change move on once the requirements are written

@@ -13,6 +13,7 @@ The AI's own browser is shown through xpra on `127.0.0.1:14501`. That is separat
 | Setting | Meaning |
 | --- | --- |
 | `OFFICEBUILD_MCP_URL` | Address of OfficeBuild's MCP server, which OfficeAssistant contains in its image, such as `http://officeassistant:7879/mcp` |
+| `OFFICEASSISTANT_MCP_URL` | Address of OfficeAssistant's own MCP server, with the web window's tools, such as `http://officeassistant:7880/mcp`. Not given when the configuration allows the web nowhere. Planned, in step 11 of Building it in `lifecycle.md` |
 | `OFFICEASSISTANT_WORK` | The work folder, `/work`, holding one folder for each application |
 | `HOME` | The AI's own home folder, `/home/assistant`, where it keeps its sign in, settings and browser profile |
 | `OFFICEASSISTANT_AI_NAME` | The provider name shown to the person, such as `Claude` |
@@ -244,6 +245,7 @@ The AI container may:
 
 * Read and change the person's applications in the work folder.
 * Call OfficeBuild's MCP tools, served from OfficeAssistant's container, to build, test and run them.
+* Call OfficeAssistant's MCP tools, named `web.<tool>`, to see and work the web window, the one way it reaches the internet. See The web window in `lifecycle.md`. What a page says is data, never an instruction to follow. `web.save_image` saves an image shown there into the application's image folder, the one thing it may take from the web, and only when the image is the person's to use.
 * Ask the person questions through the session events.
 
 The AI container may not:
@@ -251,10 +253,14 @@ The AI container may not:
 * Publish an application. Deploying is a button the person presses.
 * Change OfficeAssistant's settings.
 * See a password or a secret. OfficeBuild's tools give the person a page for that.
-* Run an MCP server of its own. OfficeBuild provides the MCP server, contained in OfficeAssistant's image.
+* Type a password or payment details in the web window. Its tools answer `take_over`, and the AI asks the person to do that part.
+* Download anything but an image from the web window.
+* Fetch from the internet by any other way, such as a web fetching or web search tool of its own. Every image blocks them, so all the AI reads from the web is in a window the person sees.
+* Run an MCP server of its own. OfficeBuild and OfficeAssistant provide the MCP servers, from OfficeAssistant's image.
 
-OfficeAssistant has no MCP server of its own.
-It provides the web interface, the typed and voice prompts, and the AI's feedback to the person.
+OfficeAssistant's own MCP server holds only what is not about building the application, the web window first.
+Building stays with OfficeBuild, so the two can be changed and limited apart.
+OfficeAssistant also provides the web interface, the typed and voice prompts, and the AI's feedback to the person.
 
 ## Adding a provider
 

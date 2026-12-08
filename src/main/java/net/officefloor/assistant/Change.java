@@ -102,10 +102,23 @@ public class Change {
 	 * What the page is told of the change.
 	 *
 	 * @param stage {@link Stage}, in lower case.
-	 * @param id    Identifier of the change under way, or <code>null</code> when
-	 *              none is.
+	 * @param id       Identifier of the change under way, or <code>null</code>
+	 *                 when none is.
+	 * @param building Whether its requirements are taken with nothing yet
+	 *                 built from them, so OfficeAssistant starts the first
+	 *                 build.
 	 */
-	public record View(String stage, String id) {
+	public record View(String stage, String id, boolean building) {
+
+		/**
+		 * Instantiate, while nothing waits to be built.
+		 *
+		 * @param stage {@link Stage}, in lower case.
+		 * @param id    Identifier of the change under way, or <code>null</code>.
+		 */
+		public View(String stage, String id) {
+			this(stage, id, false);
+		}
 	}
 
 	/**
@@ -192,6 +205,13 @@ public class Change {
 	 * the person having to say anything.
 	 */
 	public static final String OPENING = "Ask me your first question.";
+
+	/**
+	 * Opens the conversation once the requirements are taken, so the AI builds
+	 * them without the person having to say anything. It is kept as the
+	 * change's first prompt, as it changes the application.
+	 */
+	public static final String BUILDING = "Build what the requirements ask for.";
 
 	/**
 	 * File guiding the AI, holding the section OfficeAssistant writes.
@@ -314,8 +334,9 @@ public class Change {
 			} else {
 				stage = released(git) ? Stage.GATHERING : Stage.NEW;
 			}
-			return new View(stage.name().toLowerCase(Locale.ROOT), id);
-		} catch (Git.GitException ex) {
+			boolean building = (stage == Stage.PROTOTYPING) && FIRST_PROMPT.equals(lastPrompt(folder, id));
+			return new View(stage.name().toLowerCase(Locale.ROOT), id, building);
+		} catch (Git.GitException | IOException ex) {
 			return null;
 		}
 	}
@@ -681,7 +702,8 @@ public class Change {
 			section.append("* ").append(line).append('\n');
 		}
 		section.append("\nThen write `").append(CHANGES).append('/').append(id).append('/').append(REQUIREMENTS_FILE)
-				.append("`, and stop. OfficeAssistant then starts the building, in a new conversation.\n");
+				.append("`, and stop. OfficeAssistant then starts the building, in a new conversation, with `")
+				.append(BUILDING).append("`\n");
 		section.append("It holds `version` ").append(REQUIREMENTS_VERSION).append(", `set` `").append(set.id())
 				.append("`, your short `summary` of what is to be built, and `answers`: for each question its `id`, ")
 				.append("the `question` as you asked it, and the person's `answer`, in their own words.\n");
@@ -704,7 +726,8 @@ public class Change {
 	 */
 	static String buildingSection(String id) {
 		return "## This change\n\nThis change is `" + id + "`. Its requirements are in `" + CHANGES + "/" + id + "/"
-				+ REQUIREMENTS_FILE + "`. Build what they ask for, and ask the person when something is unclear.\n";
+				+ REQUIREMENTS_FILE + "`. Build what they ask for, and ask the person when something is unclear.\n\n"
+				+ "The person watches each turn, so they know it is working. " + Release.NARRATE + "\n";
 	}
 
 	/**

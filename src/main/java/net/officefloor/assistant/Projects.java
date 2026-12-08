@@ -557,6 +557,22 @@ public class Projects {
 	}
 
 	/**
+	 * Obtains the folder where OfficeBuild's <code>run</code> describes the
+	 * application of the project worked on, once running.
+	 *
+	 * @return Folder, or <code>null</code> when not known.
+	 */
+	public Path runFolder() {
+		Path folder = this.activeFolder();
+		String pom = (folder == null) ? null : deployingPom(folder);
+		if (pom == null) {
+			return null;
+		}
+		Path module = folder.resolve(pom).getParent();
+		return module.resolve("target").resolve("officebuild").resolve("run");
+	}
+
+	/**
 	 * Obtains the <code>pom.xml</code> naming the application, relative to the
 	 * project.
 	 *

@@ -3,6 +3,8 @@ package net.officefloor.assistant;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -14,6 +16,8 @@ import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -115,6 +119,39 @@ public class VoiceLogicTest {
 		assertEquals(16, buffer.getShort(34), "Bits in a sample");
 		assertEquals(4, buffer.getInt(40), "Size of the samples");
 		assertEquals(4, wav[47]);
+	}
+
+	@Test
+	public void busyOnlyWithRecordingsStillUnderWay() throws Exception {
+		Path whisper = this.whisper();
+		Path model = this.folder.resolve("model");
+		// Answering question after question, each turned into text and read
+		for (int i = 0; i < VoiceLogic.maxRecordings() * 3; i++) {
+			String id = VoiceLogic.startRecording();
+			assertNotNull(id, "Not busy with recording " + (i + 1));
+			VoiceLogic.transcribe(id, whisper, model, new byte[32000], "en");
+			assertEquals("done", VoiceLogic.text(id).get("state"));
+			assertNull(VoiceLogic.text(id), "Once read, it is not kept");
+		}
+
+		// Busy only once as many as allowed are still under way
+		List<String> underWay = new ArrayList<>();
+		for (int i = 0; i < VoiceLogic.maxRecordings(); i++) {
+			underWay.add(VoiceLogic.startRecording());
+		}
+		assertFalse(underWay.contains(null));
+		assertNull(VoiceLogic.startRecording(), "Busy");
+
+		// One turned into text frees its place
+		VoiceLogic.transcribe(underWay.get(0), whisper, model, new byte[32000], "en");
+		String next = VoiceLogic.startRecording();
+		assertNotNull(next);
+		underWay.add(next);
+		for (String id : underWay.subList(1, underWay.size())) {
+			VoiceLogic.transcribe(id, whisper, model, new byte[32000], "en");
+			VoiceLogic.text(id);
+		}
+		VoiceLogic.text(underWay.get(0));
 	}
 
 	private Path whisper() throws Exception {

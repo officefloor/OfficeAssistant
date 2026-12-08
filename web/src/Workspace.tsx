@@ -146,6 +146,8 @@ interface Question {
 interface WorkspaceProps {
   // The stage of the change, from Git, or null when not known
   stage: Change['stage'] | null;
+  // The requirements are taken with nothing yet built, so the AI is asked to build them
+  firstBuild?: boolean;
   // What the person asked for after a release, to send once this conversation starts
   carried: string | null;
   onCarried: () => void;
@@ -158,7 +160,7 @@ interface WorkspaceProps {
   onStartChange: (text: string) => Promise<void>;
 }
 
-export function Workspace({ stage, carried, onCarried, earlier, onEntries, onStartChange }: WorkspaceProps) {
+export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEntries, onStartChange }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>(earlier);
@@ -242,6 +244,34 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
   }, [turn]);
 
+  // What the AI says while releasing, shown in the conversation as it is said,
+  // and read aloud as any answer is
+  const releaseSaid = useRef<{ run: number; shown: number } | null>(null);
+  useEffect(() => {
+    if (!release || release.run === 0) {
+      return;
+    }
+    const said = release.said ?? [];
+    const known = releaseSaid.current;
+    const underWay = release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'cancelling';
+    // As the page opens, a run under way shows what was said without reading
+    // it again, while an ended run's words were shown before
+    const isOpening = known === null;
+    const from = isOpening ? (underWay ? 0 : said.length) : known.run === release.run ? known.shown : 0;
+    releaseSaid.current = { run: release.run, shown: Math.max(from, said.length) };
+    const shown: Entry[] = said.slice(from).map((text) => ({ key: String(nextKey.current++), kind: 'answer', text }));
+    if (shown.length === 0) {
+      return;
+    }
+    setEntries((current) => [...current, ...shown]);
+    if (!isOpening && isReadingAloud()) {
+      following.current = true;
+      for (const entry of shown) {
+        say(entry.text, followReading(() => shownEntries.current.get(entry.key)));
+      }
+    }
+  }, [release?.run, release?.said?.length]);
+
   useEffect(() => {
     if (!release) {
       return;
@@ -265,7 +295,8 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
     }
     if (release.outcome === 'went_back') {
       const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
-      if (release.message) {
+      // What the AI said is already in the conversation
+      if (release.message && !(release.said ?? []).includes(release.message.trim())) {
         shown.push({ key: String(nextKey.current++), kind: 'answer', text: release.message });
       }
       setEntries((current) => [...current, ...shown]);
@@ -468,13 +499,14 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
 
   // What the person asked for after a release, now its change has started.
   // Otherwise, while the questions are worked through, the AI asks the first
-  // one, so the person never has to start them.
+  // one, so the person never has to start them, and once they are, the AI
+  // builds what they ask for.
   useEffect(() => {
     if (sessionId && carried) {
       // Already shown as said, in the conversation before the change started
       onCarried();
       void submit(carried, true);
-    } else if (sessionId && (stage === 'new' || stage === 'gathering')) {
+    } else if (sessionId && (stage === 'new' || stage === 'gathering' || firstBuild)) {
       void openConversation();
     }
   }, [sessionId]);
@@ -804,9 +836,6 @@ export function Workspace({ stage, carried, onCarried, earlier, onEntries, onSta
                 <p className="detail release-doing">
                   {releaseDoing(release.doing)} {clock(release.seconds)}
                 </p>
-              )}
-              {release?.outcome === 'running' && release.said && (
-                <p className="detail release-said">Your AI says: “{release.said}”</p>
               )}
               {release?.status === 'busy' ? (
                 <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>

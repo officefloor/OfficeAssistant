@@ -241,7 +241,7 @@ public class ProjectsTest {
 		// Renamed, with the MCP server working in it, and building starts
 		Projects.View view = projects.view();
 		assertEquals("cake-orders-2", view.active());
-		assertEquals(new Change.View("prototyping", id), view.change());
+		assertEquals(new Change.View("prototyping", id, true), view.change());
 		assertEquals(this.work.resolve("cake-orders-2"), this.mcp.get(this.mcp.size() - 1));
 
 		// The application's new name committed, so the first prompt holds only its own

@@ -166,15 +166,12 @@ public class VoiceLogic {
 		String id = AiSessionLogic.query(connection, "recording");
 		Recording recording;
 		if (id == null) {
-			long now = System.nanoTime();
-			recordings.values().removeIf((old) -> (now - old.created) > KEPT);
-			if (recordings.size() >= MAX_RECORDINGS) {
+			id = startRecording();
+			if (id == null) {
 				AiSessionLogic.error(connection, 503, "Voice is busy. Wait a moment, then try again.");
 				return;
 			}
-			id = UUID.randomUUID().toString().replace("-", "");
-			recording = new Recording();
-			recordings.put(id, recording);
+			recording = recordings.get(id);
 		} else {
 			recording = recordings.get(id);
 			if (recording == null) {
@@ -217,19 +214,91 @@ public class VoiceLogic {
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void getText(ServerHttpConnection connection) throws IOException {
-		String id = AiSessionLogic.query(connection, "recording");
-		Recording recording = (id != null) ? recordings.get(id) : null;
-		if (recording == null) {
+		Map<String, Object> answer = text(AiSessionLogic.query(connection, "recording"));
+		if (answer == null) {
 			AiSessionLogic.error(connection, 404, "There is no such recording.");
 			return;
+		}
+		AiSessionLogic.writeJson(connection, 200, answer);
+	}
+
+	/**
+	 * Starts a recording, unless too many are still being sent or turned into
+	 * text. Those done are not counted, so a person answering question after
+	 * question by voice is never told voice is busy.
+	 *
+	 * @return Identifier of the recording, or <code>null</code> when busy.
+	 */
+	static String startRecording() {
+		synchronized (recordings) {
+			long now = System.nanoTime();
+			recordings.values().removeIf((old) -> (now - old.created) > KEPT);
+			if (recordings.values().stream().filter(VoiceLogic::isBusy).count() >= MAX_RECORDINGS) {
+				return null;
+			}
+			String id = UUID.randomUUID().toString().replace("-", "");
+			recordings.put(id, new Recording());
+			return id;
+		}
+	}
+
+	/**
+	 * Obtains the state of a recording, with its text once ready. Once done,
+	 * it is given only this once, so is no longer kept.
+	 *
+	 * @param id Identifier of the recording.
+	 * @return State, text and message, or <code>null</code> when there is no
+	 *         such recording.
+	 */
+	static Map<String, Object> text(String id) {
+		Recording recording = (id != null) ? recordings.get(id) : null;
+		if (recording == null) {
+			return null;
 		}
 		Map<String, Object> answer = new LinkedHashMap<>();
 		synchronized (recording) {
 			answer.put("state", recording.state);
 			answer.put("text", recording.text);
 			answer.put("message", recording.message);
+			if (!isBusy(recording)) {
+				recordings.remove(id);
+			}
 		}
-		AiSessionLogic.writeJson(connection, 200, answer);
+		return answer;
+	}
+
+	/**
+	 * Turns a recording into text, as once its last part is sent.
+	 *
+	 * @param id       Identifier of the recording.
+	 * @param program  Whisper program.
+	 * @param model    Whisper model.
+	 * @param audio    Sound of the recording.
+	 * @param language Language the person likely speaks.
+	 */
+	static void transcribe(String id, Path program, Path model, byte[] audio, String language) {
+		Recording recording = recordings.get(id);
+		synchronized (recording) {
+			recording.audio = null;
+			recording.state = WORKING;
+		}
+		finish(recording, program, model, audio, language);
+	}
+
+	/**
+	 * Most recordings still being sent or turned into text at once.
+	 */
+	static int maxRecordings() {
+		return MAX_RECORDINGS;
+	}
+
+	/**
+	 * Indicates whether a recording is still being sent or turned into text.
+	 */
+	private static boolean isBusy(Recording recording) {
+		synchronized (recording) {
+			return RECEIVING.equals(recording.state) || WORKING.equals(recording.state);
+		}
 	}
 
 	/**

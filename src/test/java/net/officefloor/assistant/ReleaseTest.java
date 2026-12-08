@@ -347,22 +347,31 @@ public class ReleaseTest {
 
 		// The AI working, what it said, then the tool it started, each while running
 		assertEquals(Arrays.asList(null, null, "build"), shown.subList(0, 3).stream().map(Release.View::doing).toList());
-		assertEquals(Arrays.asList(null, "I am writing a test of the orders.", "I am writing a test of the orders."),
-				shown.subList(0, 3).stream().map(Release.View::said).toList());
+		assertEquals(List.of(List.of(), List.of("I am writing a test of the orders."),
+				List.of("I am writing a test of the orders.")), shown.subList(0, 3).stream().map(Release.View::said).toList());
 		assertTrue(shown.stream().allMatch((view) -> view.seconds() >= 0));
 
 		// OfficeAssistant checking what the AI did
 		assertEquals(Release.CHECKING, this.shownWhileChecking.get(0).doing());
-		assertEquals("I am writing a test of the orders.", this.shownWhileChecking.get(0).said());
+		// Said once, as the turn's end only repeats what it last said
+		assertEquals(List.of("I am writing a test of the orders."), this.shownWhileChecking.get(0).said());
 
-		// Each try shown afresh, saying nothing yet
+		// Each try shown afresh, with all said in the run kept, in order
 		assertEquals(2, shown.get(3).attempt());
-		assertEquals(Arrays.asList(null, null), Arrays.asList(shown.get(3).doing(), shown.get(3).said()));
+		assertNull(shown.get(3).doing());
+		assertEquals(List.of("I am writing a test of the orders."), shown.get(3).said());
 
-		// Once ended, nothing is being done
+		// Once ended, nothing is being done, and all that was said is still there to show
 		Release.View ended = this.release.view(this.project, PROJECT);
 		assertEquals("went_back", ended.outcome());
-		assertEquals(Arrays.asList(null, null, 0L), Arrays.asList(ended.doing(), ended.said(), ended.seconds()));
+		assertEquals(Arrays.asList(null, 0L), Arrays.asList(ended.doing(), ended.seconds()));
+		assertEquals(List.of("I am writing a test of the orders.", "I am writing a test of the orders.",
+				"I am writing a test of the orders."), ended.said());
+
+		// A new run says only its own
+		this.checks = true;
+		this.release.start(this.project, PROJECT);
+		assertEquals(List.of(), this.release.view(this.project, PROJECT).said());
 	}
 
 	@Test
@@ -573,7 +582,8 @@ public class ReleaseTest {
 				+ " changed, and `tests.json` gives no reason none is needed."), this.instructions.get(2));
 		assertEquals(0, this.checked.get(), "Never checked without tests");
 		assertEquals(List.of(true, false), this.served, "Prototyping again once gone back");
-		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any."),
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any.", null,
+				List.of("I could not write any.", "I could not write any.", "I could not write any."), 0),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
 	}
@@ -590,7 +600,7 @@ public class ReleaseTest {
 		assertEquals(Release.TRIES, this.checkedBefore.size());
 		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_testing_change, every test passed"
 				+ " against the code before the change, so none tests it."), this.instructions.get(1));
-		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_TESTING_CHANGE, "Done."),
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_TESTING_CHANGE, "Done.", null, List.of("Done.", "Done.", "Done."), 0),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
 	}
@@ -626,7 +636,7 @@ public class ReleaseTest {
 		assertEquals(Release.TRIES, this.checkedBefore.size(), "Each a try");
 		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_checked, the tests could not be run"
 				+ " against the code before the change."), this.instructions.get(1));
-		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_CHECKED, "Done."),
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_CHECKED, "Done.", null, List.of("Done.", "Done.", "Done."), 0),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
 	}
@@ -949,7 +959,7 @@ public class ReleaseTest {
 
 		// Paused, keeping the tests stage and the work under way
 		assertEquals(2, this.instructions.size());
-		assertEquals(new Release.View(1, "clean_code", 1, "paused", "signed_out", "Done."),
+		assertEquals(new Release.View(1, "clean_code", 1, "paused", "signed_out", "Done.", null, List.of("Done."), 0),
 				this.release.view(this.project, PROJECT));
 		assertTrue(this.release.isRunning(), "Paused, so no other project");
 		assertTrue(this.captured.isEmpty(), "Nothing runs while paused");
@@ -1023,7 +1033,7 @@ public class ReleaseTest {
 		this.checks = false;
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(new Release.View(1, "tests", 2, "paused", "signed_out", "Done."),
+		assertEquals(new Release.View(1, "tests", 2, "paused", "signed_out", "Done.", null, List.of("Done."), 0),
 				this.release.view(this.project, PROJECT));
 
 		// The second try again, still naming why the first failed
@@ -1095,7 +1105,7 @@ public class ReleaseTest {
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(2, this.instructions.size(), "Not tried again");
-		assertEquals(new Release.View(1, "clean_code", 0, "cancelled", null, "Done."),
+		assertEquals(new Release.View(1, "clean_code", 0, "cancelled", null, "Done.", null, List.of("Done."), 0),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
 	}

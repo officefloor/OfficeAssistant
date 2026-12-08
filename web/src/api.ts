@@ -220,6 +220,8 @@ export interface Projects {
 export interface Change {
   stage: 'new' | 'gathering' | 'prototyping' | 'releasing' | 'released';
   id: string | null;
+  // Its requirements are taken with nothing yet built from them
+  building?: boolean;
 }
 
 // The person's application, run for them to try after each turn
@@ -312,8 +314,8 @@ export interface Release {
   // While running: what is being done, a tool the AI started, 'checking' or
   // 'starting', or null while the AI works otherwise
   doing: string | null;
-  // While running: what the AI last said in this try
-  said: string | null;
+  // All the AI said in the latest run, in order, each shown in the conversation as it is said
+  said: string[];
   // While running: the seconds this try has taken
   seconds: number;
 }

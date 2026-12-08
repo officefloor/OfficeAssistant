@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -14,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests {@link Application}: run for the person to try after each turn, and
@@ -156,6 +159,71 @@ public class ApplicationTest {
 		thread.start();
 		assertTrue(this.application.awaitStarted(java.time.Duration.ofSeconds(10)));
 		assertTrue(System.nanoTime() - started >= java.time.Duration.ofMillis(400).toNanos(), "Waited for the window");
+	}
+
+	@TempDir
+	public Path runFolder;
+
+	@Test
+	public void opensItsWindowOnceTheAiRunsIt() throws Exception {
+		// Stopped as the AI built it
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		this.isAnswering = false;
+		this.await(() -> this.application.view().state(), "stopped");
+		this.happened.clear();
+
+		// A run from before is not the one the AI started
+		Path runFile = this.runFolder.resolve(Application.RUN_FILE);
+		Files.writeString(runFile, "{\"address\":\"https://localhost:8443\"}");
+		Files.setLastModifiedTime(runFile, FileTime.fromMillis(System.currentTimeMillis() - 60_000));
+		this.isAnswering = true;
+		this.application.runByAi(this.runFolder);
+		Thread.sleep(300);
+		assertEquals(List.of(), this.happened, "Not yet run by the AI");
+
+		// Once it runs, its window opens on it, for the AI and the person
+		Files.writeString(runFile, "{\"address\":\"https://localhost:8443\",\"signIns\":[]}");
+		this.await(() -> this.application.view().state(), "running");
+		assertEquals(List.of("open https://localhost:8443 " + this.runFolder.resolve(Application.CERTIFICATE_FILE)),
+				this.happened);
+
+		// Started again once the turn ends, as its version is not known
+		this.application.start(TRYING, "abc");
+		this.await(() -> this.happened.size(), 3);
+		assertEquals("run 2026-12-05T10-15-00Z/0000", this.happened.get(1));
+	}
+
+	@Test
+	public void opensItsWindowWhenTheAiRunsItBeforeItIsSeenToStop() throws Exception {
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		this.happened.clear();
+
+		// Run by the AI, as built, before seen to stop
+		this.application.runByAi(this.runFolder);
+		this.isAnswering = false;
+		Thread.sleep(300); // long enough to be seen to stop
+		Files.writeString(this.runFolder.resolve(Application.RUN_FILE), "{\"address\":\"https://localhost:8443\"}");
+		this.isAnswering = true;
+		this.await(() -> this.happened.size(), 2);
+		assertEquals(List.of("close", "open https://localhost:8443 " + this.runFolder.resolve(Application.CERTIFICATE_FILE)),
+				this.happened);
+		assertEquals(new Application.View("running", null), this.application.view());
+	}
+
+	@Test
+	public void leftToOfficeAssistantWhileItStartsIt() throws Exception {
+		this.application.start(TRYING);
+		Files.writeString(this.runFolder.resolve(Application.RUN_FILE), "{\"address\":\"https://localhost:8443\"}");
+		this.application.runByAi(this.runFolder);
+		this.letGo.countDown();
+		this.await(() -> this.application.view().state(), "running");
+		Thread.sleep(300);
+		assertEquals(List.of("run 2026-12-05T10-15-00Z/0000", "open https://localhost:8443 certificate.pem"),
+				this.happened, "Opened once");
 	}
 
 	@Test

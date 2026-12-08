@@ -148,7 +148,8 @@ public class ChangeTest {
 		this.writeRequirements("project", answer("business", "We bake cakes."), answer("name", "Cake Orders"));
 		Change.Requirements requirements = this.change.takeRequirements(this.project);
 		assertEquals(new Change.Requirements("2026-12-05T10-15-00Z", "Cake Orders"), requirements);
-		assertEquals(new Change.View("prototyping", "2026-12-05T10-15-00Z"), this.change.view(this.project));
+		assertEquals(new Change.View("prototyping", "2026-12-05T10-15-00Z", true), this.change.view(this.project),
+				"Waits for its first build");
 
 		// Committed under the person, made by the AI, with who gave the answers
 		assertEquals("Write the requirements of the change 2026-12-05T10-15-00Z", this.git("log", "-1", "--format=%s").get(0));
@@ -157,6 +158,8 @@ public class ChangeTest {
 		assertTrue(written.contains("\"login\" : \"jsmith\""), written);
 		assertTrue(written.contains("\"name\" : \"Jo Smith\""), written);
 		assertTrue(Files.readString(this.project.resolve("AGENTS.md")).contains("Build what they ask for"));
+		assertTrue(Files.readString(this.project.resolve("AGENTS.md")).contains(Release.NARRATE),
+				"Says what it is doing as it builds, as the person watches");
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
 
 		// Taken once only
@@ -189,6 +192,8 @@ public class ChangeTest {
 		String questions = Files.readString(this.changeFile("questions.json"));
 		assertTrue(questions.contains("\"set\" : \"change\""), questions);
 		assertTrue(Files.readString(this.project.resolve("AGENTS.md")).contains("`skipped` set to `true`"));
+		assertTrue(Files.readString(this.project.resolve("AGENTS.md")).contains(Change.BUILDING),
+				"The AI is told how building starts");
 		assertEquals(Change.Status.ALREADY_STARTED, this.change.start(this.project, true));
 		assertEquals(released, this.change.trying(this.project), "What is done before its first prompt is the release's");
 
@@ -213,8 +218,10 @@ public class ChangeTest {
 		// The AI changes the application, as the person tried the template
 		Files.writeString(this.project.resolve("pom.xml"), "<project><!-- orders --></project>");
 		Files.writeString(this.changeFile("0000.usage.jsonl"), "{\"usage\":\"page\"}\n");
+		assertTrue(this.change.view(this.project).building());
 		assertEquals("0001", this.change.keepPrompt(this.project, new Change.Prompt(
 				Instant.parse("2026-12-05T10:20:00Z"), "Add an order page.", "I added the order page.")));
+		assertFalse(this.change.view(this.project).building(), "Built, so the first build is not started again");
 
 		// Committed under the person, made by the AI, with the change and the usage before it
 		assertEquals("Prompt 0001 of the change " + id, this.git("log", "-1", "--format=%s").get(0));
