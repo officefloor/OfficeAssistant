@@ -182,12 +182,15 @@ const ENTRY_CLASS: Record<Entry['kind'], string> = {
 function TestRunLine({ tests }: { tests: TestRun }) {
   const before = tests.kind === 'before';
   const running = tests.state === 'running';
+  // Against the app as it was, tests failing is good: it shows they check the change
   const title = before
-    ? (running ? 'Checking the tests against your app as it was before this change' : 'Checked the tests against your app as it was before this change')
+    ? (running ? 'Making sure the tests notice your change'
+      : tests.state === 'passed' ? 'The tests did not notice your change, so they need writing again'
+        : 'The tests notice your change')
     : running ? 'Running the tests of your change'
       : tests.state === 'passed' ? 'The tests of your change passed' : 'The tests of your change did not all pass';
-  // Against the app as it was, a test failing is what shows it tests the change
   const failing = before ? 'test-count' : 'test-count test-failing';
+  const failingWords = before ? 'failing, as they should' : 'failing';
   const known = tests.known;
   const knownDone = known ? known.passed + known.failed + known.skipped : 0;
   const counted = tests.counted ?? { passed: 0, failed: 0 };
@@ -195,6 +198,12 @@ function TestRunLine({ tests }: { tests: TestRun }) {
   return (
     <>
       <span className="test-title">{title}</span>
+      {before && (
+        <span className="test-part">
+          The tests are run on your app as it was before this change. Here tests should fail, as that shows they check
+          what you asked for.
+        </span>
+      )}
       {known && (
         <span className="test-part">
           <span
@@ -208,13 +217,13 @@ function TestRunLine({ tests }: { tests: TestRun }) {
             <span className="test-bar-fill" style={{ width: `${known.total > 0 ? (100 * knownDone) / known.total : 0}%` }} />
           </span>
           {knownDone} of {known.total} tests
-          {known.failed > 0 && <>, <span className={failing}>{known.failed} failing</span></>}
+          {known.failed > 0 && <>, <span className={failing}>{known.failed} {failingWords}</span></>}
         </span>
       )}
       {hasCounted && (
         <span className="test-part">
           {known ? 'Other tests' : 'Tests'}: {counted.passed} passed
-          {counted.failed > 0 && <>, <span className={failing}>{counted.failed} failing</span></>}
+          {counted.failed > 0 && <>, <span className={failing}>{counted.failed} {failingWords}</span></>}
         </span>
       )}
       {running && !known && !hasCounted && (
