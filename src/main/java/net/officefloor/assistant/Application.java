@@ -151,6 +151,12 @@ public class Application {
 		void close();
 
 		/**
+		 * Brings the window, if open, in front of the person's other windows.
+		 */
+		default void raise() {
+		}
+
+		/**
 		 * Indicates whether the window is still open, as the person may close it,
 		 * and it can not open before the display is there.
 		 *
@@ -722,6 +728,19 @@ public class Application {
 			// Nothing to try yet, such as while the first project is set up
 			this.notice = Notice.WAITING;
 			this.window.notice(Notice.WAITING);
+		}
+	}
+
+	/**
+	 * The person asked to see the window, so it is brought in front if open, or
+	 * opens on what it is to show. While starting, it opens once the
+	 * application runs.
+	 */
+	public synchronized void showWindow() {
+		if (this.window.isOpen()) {
+			this.window.raise();
+		} else {
+			this.displayConnected();
 		}
 	}
 

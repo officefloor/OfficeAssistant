@@ -238,6 +238,64 @@ export async function fetchApplication(): Promise<Application> {
   return response.json();
 }
 
+// How far the application's tests have got, as OfficeBuild runs them
+export interface TestRun {
+  // Each run of the tests, or null before the first
+  run: string | null;
+  // 'before' while the tests run against the app as it was before the change
+  kind: 'change' | 'before' | null;
+  state: 'running' | 'passed' | 'failed' | null;
+  // Tests whose total is known from the start, once they start
+  known: { total: number; passed: number; failed: number; skipped: number } | null;
+  // Tests counted as they run, as their total is not known
+  counted: { passed: number; failed: number } | null;
+}
+
+export async function fetchTests(): Promise<TestRun> {
+  const response = await fetch('/api/tests');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+// Opens the application's window, or brings it in front if open
+export async function showApplication(): Promise<void> {
+  const response = await fetch('/api/application/window', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`The application's window could not be opened (${response.status})`);
+  }
+}
+
+// The web window, where the AI goes on the internet and the person sees it go
+export interface WebWindow {
+  open: boolean;
+  // The AI asked the person to do a part there, such as signing in, until they press Done
+  takeOver: boolean;
+}
+
+export async function fetchWeb(): Promise<WebWindow> {
+  const response = await fetch('/api/web');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+export async function openWeb(): Promise<void> {
+  const response = await fetch('/api/web', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`The web window could not be opened (${response.status})`);
+  }
+}
+
+export async function doneWeb(): Promise<void> {
+  const response = await fetch('/api/web/done', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+}
+
 export async function fetchProjects(): Promise<Projects> {
   const response = await fetch('/api/projects');
   if (!response.ok) {

@@ -1,0 +1,3 @@
+getWeb:
+  class: net.officefloor.assistant.WebLogic
+  method: getWeb

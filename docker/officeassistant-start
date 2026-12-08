@@ -7,10 +7,10 @@
 # OfficeAssistant itself opens in the person's own browser.
 #
 # OfficeBuild's MCP server listens on 7879, on the Docker network only. The AI
-# container reaches it at http://officeassistant:7879/mcp. OfficeAssistant has
-# no MCP server of its own. OfficeBuild provides this one. OfficeAssistant's
+# container reaches it at http://officeassistant:7879/mcp. OfficeAssistant's
 # server starts it in the project the person works on, and starts it again
-# when that changes.
+# when that changes. OfficeAssistant's own MCP server, with the web window's
+# tools, listens on 7880 the same way, started by OfficeAssistant's server.
 #
 # The application's window shows on the display from the start: the application,
 # or a notice that it will be shown there once built, or that it needs fixing.

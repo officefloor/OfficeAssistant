@@ -4,12 +4,18 @@ import {
   answerAiQuestion,
   createAiSession,
   deleteAiSession,
+  doneWeb,
   fetchAiEvents,
   fetchApplication,
   fetchRelease,
   cancelRelease,
   fetchVoiceText,
+  fetchWeb,
   openAiConversation,
+  openWeb,
+  fetchTests,
+  TestRun,
+  showApplication,
   sendAiMessage,
   sendVoice,
   startRelease,
@@ -35,6 +41,9 @@ import { canRecord, startRecording, type Recording } from './voice';
 
 // Longest the person can speak in one go, matching what the back end accepts
 const MAX_SPEAKING_SECONDS = 115;
+
+// What the AI is told as the person presses Done in the web window
+const WEB_DONE = 'I have done my part in the web window.';
 
 const VOICE_FAILED = 'Your words could not be turned into text. Try again, or type what you need.';
 
@@ -78,6 +87,32 @@ function SendMark() {
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
       <path d="M3 11.5 21 3l-8.5 18-2-7.5z" />
       <path d="M10.5 13.5 21 3" />
+    </svg>
+  );
+}
+
+function ApplicationMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M3 9h18" />
+    </svg>
+  );
+}
+
+function WebMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z" />
+    </svg>
+  );
+}
+
+function ReleaseMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M4 12.5 9.5 18 20 6" />
     </svg>
   );
 }
@@ -126,8 +161,10 @@ function clock(seconds: number): string {
 // the questions it asked are on the left, and what the person said on the right.
 export interface Entry {
   key: string;
-  kind: 'answer' | 'error' | 'asked' | 'person';
+  kind: 'answer' | 'error' | 'asked' | 'person' | 'tests';
   text: string;
+  // A run of the tests, kept as it last was, so it stays where it ran
+  tests?: TestRun;
 }
 
 const ENTRY_CLASS: Record<Entry['kind'], string> = {
@@ -135,7 +172,56 @@ const ENTRY_CLASS: Record<Entry['kind'], string> = {
   error: 'bubble ai-error',
   asked: 'bubble ai-asked',
   person: 'bubble person-said',
+  tests: 'test-run',
 };
+
+// One line in the conversation for a run of the tests: a bar for the tests
+// whose total is known, and a count going up for those whose total is not.
+// What part of the app each tests is never said, as the person need not know.
+function TestRunLine({ tests }: { tests: TestRun }) {
+  const before = tests.kind === 'before';
+  const running = tests.state === 'running';
+  const title = before
+    ? (running ? 'Checking the tests against your app as it was before this change' : 'Checked the tests against your app as it was before this change')
+    : running ? 'Running the tests of your change'
+      : tests.state === 'passed' ? 'The tests of your change passed' : 'The tests of your change did not all pass';
+  // Against the app as it was, a test failing is what shows it tests the change
+  const failing = before ? 'test-count' : 'test-count test-failing';
+  const known = tests.known;
+  const knownDone = known ? known.passed + known.failed + known.skipped : 0;
+  const counted = tests.counted ?? { passed: 0, failed: 0 };
+  const hasCounted = counted.passed + counted.failed > 0;
+  return (
+    <>
+      <span className="test-title">{title}</span>
+      {known && (
+        <span className="test-part">
+          <span
+            className="test-bar"
+            role="progressbar"
+            aria-label="Tests run"
+            aria-valuemin={0}
+            aria-valuemax={known.total}
+            aria-valuenow={knownDone}
+          >
+            <span className="test-bar-fill" style={{ width: `${known.total > 0 ? (100 * knownDone) / known.total : 0}%` }} />
+          </span>
+          {knownDone} of {known.total} tests
+          {known.failed > 0 && <>, <span className={failing}>{known.failed} failing</span></>}
+        </span>
+      )}
+      {hasCounted && (
+        <span className="test-part">
+          {known ? 'Other tests' : 'Tests'}: {counted.passed} passed
+          {counted.failed > 0 && <>, <span className={failing}>{counted.failed} failing</span></>}
+        </span>
+      )}
+      {running && !known && !hasCounted && (
+        <span className="test-part">Building your app and starting it for the tests…</span>
+      )}
+    </>
+  );
+}
 
 interface Question {
   id: string;
@@ -219,6 +305,50 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     queryFn: fetchApplication,
     refetchInterval: 1000
   }).data;
+
+  // The web window, where the AI goes on the internet as the person watches
+  const web = useQuery({
+    queryKey: ['web'],
+    queryFn: fetchWeb,
+    refetchInterval: 1000
+  }).data;
+  const [openingWeb, setOpeningWeb] = useState(false);
+
+  // The application's tests, shown in the conversation where they run
+  const tests = useQuery({
+    queryKey: ['tests'],
+    queryFn: fetchTests,
+    refetchInterval: 1000,
+    enabled: stage === 'prototyping' || stage === 'releasing'
+  }).data;
+  // A run that ended before the page opened is not added again
+  const testsFirstSeen = useRef(true);
+  useEffect(() => {
+    if (!tests) {
+      return;
+    }
+    const isFirst = testsFirstSeen.current;
+    testsFirstSeen.current = false;
+    if (!tests.run) {
+      return;
+    }
+    setEntries((current) => {
+      const at = current.findIndex((entry) => entry.kind === 'tests' && entry.tests?.run === tests.run);
+      if (at >= 0) {
+        if (JSON.stringify(current[at].tests) === JSON.stringify(tests)) {
+          return current;
+        }
+        const updated = [...current];
+        updated[at] = { ...current[at], tests };
+        return updated;
+      }
+      if (isFirst && tests.state !== 'running') {
+        return current;
+      }
+      return [...current, { key: String(nextKey.current++), kind: 'tests', text: '', tests }];
+    });
+  }, [tests]);
+  const [showingApplication, setShowingApplication] = useState(false);
 
   // The release run, which runs in OfficeAssistant, so carries on whatever the page does
   const release = useQuery({
@@ -333,6 +463,17 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           setProblem('OfficeAssistant could not start. Try closing and opening it again.');
         }
       });
+  };
+
+  // Hands the web window back to the AI, once the person has done their part
+  const pressDone = async () => {
+    try {
+      await doneWeb();
+    } catch {
+      // Told the AI all the same, which is what carries on
+    }
+    void queryClient.invalidateQueries({ queryKey: ['web'] });
+    await submit(WEB_DONE);
   };
 
   const pressRelease = async (largeWanted = false) => {
@@ -528,7 +669,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     if (!(isReadingAloud() && isSpeaking())) {
       end.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [entries, question, application?.state, release?.outcome]);
+  }, [entries.length, question, application?.state, release?.outcome]);
 
   // The person scrolling themselves stops the page following the reading
   useEffect(() => {
@@ -761,6 +902,9 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const blocked = !sessionId || (turn && !question) || carried !== null || releasing;
   // Released only once the change has built and runs, with nothing under way
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
+  const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
+  // Cancelled from where Release was, while running or paused
+  const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
@@ -792,7 +936,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               }}
               className={ENTRY_CLASS[entry.kind]}
             >
-              {entry.text}
+              {entry.kind === 'tests' && entry.tests ? <TestRunLine tests={entry.tests} /> : entry.text}
             </p>
           ))}
           {question && (
@@ -934,40 +1078,29 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
         </div>
         {problem && <p className="problem">{problem}</p>}
-        {(release?.outcome === 'running' || release?.outcome === 'paused') && (
+        {web?.takeOver ? (
+          <div className="web">
+            <p className="detail">
+              OfficeAssistant needs you to do a part in the web window, such as signing in or giving payment details.
+              It never sees what you type there. Press Done once you have.
+            </p>
+            <button type="button" onClick={() => void pressDone()} disabled={!sessionId}>
+              Done
+            </button>
+          </div>
+        ) : null}
+        {releaseCancellable && confirmingCancel && (
           <div className="release">
-            {confirmingCancel ? (
-              <>
-                <p className="detail">
-                  Cancel the release? Everything done so far is lost. Releasing again starts from the beginning,
-                  using your AI again for every step.
-                </p>
-                <button type="button" onClick={() => void pressCancel()}>
-                  Yes, cancel the release
-                </button>{' '}
-                <button type="button" onClick={() => setConfirmingCancel(false)}>
-                  No, keep releasing
-                </button>
-              </>
-            ) : (
-              <>
-                {release.outcome === 'paused' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => void pressRelease()}
-                      disabled={pressingRelease}
-                      title="Carry on releasing your change from where it paused."
-                    >
-                      Carry on
-                    </button>{' '}
-                  </>
-                )}
-                <button type="button" onClick={() => setConfirmingCancel(true)} title="Stop releasing your change.">
-                  Cancel
-                </button>
-              </>
-            )}
+            <p className="detail">
+              Cancel the release? Everything done so far is lost. Releasing again starts from the beginning,
+              using your AI again for every step.
+            </p>
+            <button type="button" onClick={() => void pressCancel()}>
+              Yes, cancel the release
+            </button>{' '}
+            <button type="button" onClick={() => setConfirmingCancel(false)}>
+              No, keep releasing
+            </button>
           </div>
         )}
         {stage === 'prototyping' && !releasing && largeChange && (
@@ -986,20 +1119,82 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             </button>
           </div>
         )}
-        {stage === 'prototyping' && !releasing && !largeChange && (
-          <div className="release">
-            {/* Pressed once the change has built, the application is running,
-                and OfficeAssistant is not working */}
+        {/* A row of smaller buttons along the foot, in the style of Speak.
+            Release is green, as what to press once the change is done. */}
+        {/* A row of smaller buttons along the foot, in the style of Speak: on
+            the left, the person's application and the web the AI browses with
+            them, and on the right, in green, Release, what to press once the
+            change is done. */}
+        <div className="foot-buttons">
+          <button
+            type="button"
+            className="foot-button"
+            disabled={showingApplication}
+            onClick={() => {
+              setShowingApplication(true);
+              void showApplication()
+                .catch(() => setProblem('Your application could not be shown. Try again.'))
+                .finally(() => window.setTimeout(() => setShowingApplication(false), 2000));
+            }}
+            title="Show your application in its own window, to try it."
+          >
+            <ApplicationMark />
+            <span>Open application</span>
+          </button>
+          <button
+            type="button"
+            className="foot-button"
+            disabled={openingWeb}
+            onClick={() => {
+              setOpeningWeb(true);
+              void openWeb()
+                .catch(() => setProblem('The web window could not be opened. Try again.'))
+                .finally(() => window.setTimeout(() => setOpeningWeb(false), 2000));
+            }}
+            title="Open the web window, where OfficeAssistant looks at websites with you, such as your business online or design ideas."
+          >
+            <WebMark />
+            <span>Browse the web</span>
+          </button>
+          {releaseCancellable && !confirmingCancel && release?.outcome === 'paused' && (
             <button
               type="button"
+              className="foot-button release-button"
+              onClick={() => void pressRelease()}
+              disabled={pressingRelease}
+              title="Carry on releasing your change from where it paused."
+            >
+              <ReleaseMark />
+              <span>Carry on</span>
+            </button>
+          )}
+          {releaseCancellable && !confirmingCancel && (
+            /* Where Release was, in red, while the release is under way */
+            <button
+              type="button"
+              className={release?.outcome === 'paused' ? 'foot-button cancel-button beside' : 'foot-button cancel-button'}
+              onClick={() => setConfirmingCancel(true)}
+              title="Stop releasing your change, putting it back as it was."
+            >
+              <CancelMark />
+              <span>Cancel release</span>
+            </button>
+          )}
+          {showReleaseButton && (
+            /* Pressed once the change has built, the application is running,
+               and OfficeAssistant is not working */
+            <button
+              type="button"
+              className="foot-button release-button"
               onClick={() => void pressRelease()}
               disabled={!canRelease}
               title={canRelease ? 'Get your change ready to go live.' : 'Release once your application is running.'}
             >
-              Release
+              <ReleaseMark />
+              <span>Release</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       {/* The foot of the page, so what is new is shown down to the box to answer in */}
       <div ref={end} />

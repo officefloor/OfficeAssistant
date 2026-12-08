@@ -210,7 +210,7 @@ COPY target/officeassistant.jar /opt/officeassistant/officeassistant.jar
 
 # The server, telling it the xpra display connected, the AI's browser,
 # and OfficeBuild's MCP server over standard input and output for development.
-# OfficeBuild provides the MCP, not OfficeAssistant.
+# OfficeBuild provides the MCP for building, never OfficeAssistant.
 COPY docker/officeassistant-start /usr/local/bin/officeassistant-start
 COPY docker/officeassistant-browser /usr/local/bin/officeassistant-browser
 COPY docker/officeassistant-display-connected /usr/local/bin/officeassistant-display-connected
@@ -222,9 +222,10 @@ WORKDIR /home/assistant
 
 # 7878 is the web interface. 14500 is xpra, which shows the application's window.
 # OfficeBootstrap publishes both on the computer's own 127.0.0.1 only. 7879 is
-# OfficeBuild's MCP server, reached by the AI container over the Docker network
-# and never published. See README.md.
-EXPOSE 7878 7879 14500
+# OfficeBuild's MCP server, and 7880 OfficeAssistant's own, with the web
+# window's tools, each reached by the AI container over the Docker network and
+# never published. See README.md.
+EXPOSE 7878 7879 7880 14500
 
 # The server starts first. When the person's xpra client connects, the
 # application's window shows, so they see windows appear: the application, or a

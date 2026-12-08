@@ -327,6 +327,77 @@ h1 {
   opacity: 0.7;
 }
 
+.web {
+  margin-top: 1rem;
+}
+
+.web button {
+  font: inherit;
+  padding: 0.6rem 1.1rem;
+}
+
+.web button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* The row of smaller buttons along the foot, in the style of Speak */
+.foot-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+}
+
+.foot-button {
+  min-width: 5.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.foot-button svg {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.foot-button.release-button {
+  margin-left: auto;
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--background);
+}
+
+.foot-button.cancel-button {
+  margin-left: auto;
+  background: var(--problem);
+  border-color: var(--problem);
+  color: var(--background);
+}
+
+/* Cancel beside Carry on, which then sits where Release was */
+.foot-button.cancel-button.beside {
+  margin-left: 0;
+}
+
+.foot-button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .release {
   margin-top: 1.5rem;
   padding-top: 1rem;
@@ -738,4 +809,51 @@ p.problem {
   display: flex;
   gap: 0.5rem;
   margin-top: 0.6rem;
+}
+
+/* A run of the tests, one line in the conversation where it ran */
+.test-run {
+  align-self: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 1.25rem;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.test-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.test-part {
+  white-space: nowrap;
+}
+
+.test-failing {
+  color: var(--problem);
+  font-weight: 600;
+}
+
+.test-bar {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 0.45rem;
+  width: 8rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.test-bar-fill {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.4s ease;
 }

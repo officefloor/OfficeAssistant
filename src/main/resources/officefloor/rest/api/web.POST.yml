@@ -1,0 +1,3 @@
+openWeb:
+  class: net.officefloor.assistant.WebLogic
+  method: openWeb

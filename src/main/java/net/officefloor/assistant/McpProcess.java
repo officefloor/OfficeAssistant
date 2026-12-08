@@ -120,7 +120,9 @@ public class McpProcess implements Projects.McpFolder {
 	List<String> command(Path folder, boolean isReleasing) {
 		List<String> command = new java.util.ArrayList<>(List.of(this.command, "--http", String.valueOf(PORT),
 				"--window", ApplicationWindow.DEBUGGING_ADDRESS, "--requests",
-				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString()));
+				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString(),
+				// How far the tests have got, shown in the conversation as they run
+				"--tests", TestsLogic.FOLDER.toString()));
 		if (!isReleasing) {
 			command.add("--prototyping");
 		}

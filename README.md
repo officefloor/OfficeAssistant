@@ -14,7 +14,7 @@ You stay in charge of what matters:
 
 The AI runs in a container of its own, beside OfficeAssistant. You choose the AI provider, and each provider has its own image that keeps up with its own SDK.
 OfficeAssistant provides the web interface, where you type or speak and see the AI's feedback.
-OfficeBuild provides the MCP server and command line tools the AI uses to build. OfficeBuild is contained in OfficeAssistant's image, and OfficeAssistant has no MCP server of its own.
+OfficeBuild provides the MCP server and command line tools the AI uses to build. OfficeBuild is contained in OfficeAssistant's image. OfficeAssistant's own MCP server gives the AI the web window, where it looks at websites as you watch.
 
 Not ready yet: this first version shows your AI, lets you type or speak a prompt and read its answers, checks it can keep your settings and work, runs its browser on your screen, and contains OfficeBuild's MCP server and command line tools.
 When your AI is signed in, the prompt and answer areas sit side by side. The checks are in the settings menu in the top bar.
@@ -62,7 +62,7 @@ OfficeAssistant opens in your own browser at http://localhost:7878. The xpra cli
 | `~/.officefloor/dev` | The applications it builds, one folder each |
 | `~/.officefloor/m2` | The Maven repository, so components are downloaded once |
 
-Inside the container, OfficeBuild's MCP server listens on 7879. It is on the Docker network only, never published, and the AI container reaches it there.
+Inside the container, OfficeBuild's MCP server listens on 7879, and OfficeAssistant's own, for the web window, on 7880. Both are on the Docker network only, never published, and the AI container reaches them there.
 
 Your settings and work stay in the folders, so replacing the container with a newer image keeps them.
 To update: `docker pull ghcr.io/officefloor/officeassistant:latest`, then remove the container and run the command again.

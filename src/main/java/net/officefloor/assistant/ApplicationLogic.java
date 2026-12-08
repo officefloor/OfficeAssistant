@@ -39,4 +39,17 @@ public class ApplicationLogic {
 		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 
+	/**
+	 * Answers <code>POST /api/application/window</code>: the person asked to see
+	 * their application, so its window opens, or is brought in front if open.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 */
+	public void showWindow(ServerHttpConnection connection) {
+		Thread showing = new Thread(() -> Application.get().showWindow(), "Showing the application's window");
+		showing.setDaemon(true);
+		showing.start();
+		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+	}
+
 }

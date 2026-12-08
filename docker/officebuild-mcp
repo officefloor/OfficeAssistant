@@ -3,7 +3,8 @@
 #
 # OfficeBuild provides the MCP the AI uses to build and deploy applications.
 # OfficeAssistant contains OfficeBuild in its image and provides the web
-# interface that drives it. OfficeAssistant has no MCP server of its own.
+# interface that drives it. OfficeAssistant's own MCP server holds only the
+# web window, never building.
 #
 # OfficeAssistant starts it over HTTP, for the AI container, in the project
 # the person works on:

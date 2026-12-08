@@ -219,7 +219,7 @@
 					<finalName>officeassistant</finalName>
 					<archive>
 						<manifest>
-							<mainClass>net.officefloor.OfficeFloorMain</mainClass>
+							<mainClass>net.officefloor.assistant.OfficeAssistantMain</mainClass>
 							<addClasspath>true</addClasspath>
 							<classpathPrefix>lib/</classpathPrefix>
 						</manifest>

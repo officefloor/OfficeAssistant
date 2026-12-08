@@ -114,7 +114,8 @@ Its profile is in the AI's own home folder, so sign ins survive a new image.
 OfficeBuild provides the MCP server. It is contained in OfficeAssistant's image, listening on port 7879 on the Docker network only, and the AI container reaches it over that network.
 The AI container asks OfficeBuild's tools to build, test and try the person's applications.
 OfficeBuild also provides the command line tools that build OfficeFloor, OfficeCloud and the other components locally, so the same tools serve developers outside OfficeAssistant.
-OfficeAssistant itself has no MCP server. It provides the web interface where the person types or speaks, and shows the AI's feedback and the running application.
+OfficeAssistant provides the web interface where the person types or speaks, and shows the AI's feedback and the running application.
+Its own MCP server, on port 7880 on the Docker network only, holds only what is not about building: the web window, where the AI goes on the internet as the person watches. Building stays with OfficeBuild, so the two can be changed and limited apart.
 
 ## What is kept, and where
 

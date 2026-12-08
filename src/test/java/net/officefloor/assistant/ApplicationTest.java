@@ -94,6 +94,11 @@ public class ApplicationTest {
 		}
 
 		@Override
+		public void raise() {
+			ApplicationTest.this.happened.add("raise");
+		}
+
+		@Override
 		public boolean isOpen() {
 			return ApplicationTest.this.isOpen;
 		}
@@ -353,6 +358,28 @@ public class ApplicationTest {
 		this.isOpen = false;
 		this.application.displayConnected();
 		assertEquals(List.of("open https://localhost:8443 certificate.pem"), this.happened);
+	}
+
+	@Test
+	public void showsTheWindowAsThePersonAsks() throws Exception {
+		// Closed, with nothing yet, so the notice opens
+		this.isOpen = false;
+		this.application.showWindow();
+		assertEquals(List.of("notice waiting"), this.happened);
+
+		// Running, with its window closed by the person, so it opens again
+		this.letGo.countDown();
+		this.application.start(TRYING);
+		this.await(() -> this.application.view().state(), "running");
+		this.happened.clear();
+		this.application.showWindow();
+		assertEquals(List.of("open https://localhost:8443 certificate.pem"), this.happened);
+
+		// Open, so brought in front, not opened again
+		this.isOpen = true;
+		this.happened.clear();
+		this.application.showWindow();
+		assertEquals(List.of("raise"), this.happened);
 	}
 
 	@Test

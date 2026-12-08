@@ -55,7 +55,7 @@ public class McpProcessTest {
 	public void recordsTheRequestsForTheSecurityStage() {
 		java.nio.file.Path folder = java.nio.file.Path.of("/home/assistant/projects/shop");
 		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
-				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl",
+				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl", "--tests", TestsLogic.FOLDER.toString(),
 				"/home/assistant/projects/shop"), new McpProcess("officebuild-mcp").command(folder, true));
 	}
 
@@ -63,7 +63,7 @@ public class McpProcessTest {
 	public void servesPrototypingWithoutTests() {
 		java.nio.file.Path folder = java.nio.file.Path.of("/home/assistant/projects/shop");
 		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
-				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl",
+				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl", "--tests", TestsLogic.FOLDER.toString(),
 				"--prototyping", "/home/assistant/projects/shop"),
 				new McpProcess("officebuild-mcp").command(folder, false));
 	}
