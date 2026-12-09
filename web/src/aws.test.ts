@@ -22,9 +22,8 @@ describe('the AWS connection in the menu', () => {
   });
 
   it('has plain words for every state', () => {
-    expect(awsWords(view('not_connected'))).toContain('Connect to AWS');
+    expect(awsWords(view('not_connected'))).toBe('Connect to AWS, where your application will run for everyone to use.');
     expect(awsWords(view('connecting'))).toContain('AWS window');
-    expect(awsWords(view('not_connected'))).toContain('create an account');
     expect(awsWords(view('connected'))).toBe('Connected to account 1234-5678-9012 as alice.');
     expect(awsWords(view('ended'))).toContain('Connect again');
     expect(awsWords(view('failed', 'cancelled'))).toContain('cancelled');

@@ -37,6 +37,6 @@ export function awsWords(aws: AwsConnection): string {
           return 'AWS could not be connected. Check you are online, then connect to try again.';
       }
     default:
-      return 'Connect to AWS, where your applications go live and you see what they cost to run. New to AWS? You can create an account as you connect, with your Google, GitHub, Apple or Amazon login if you like.';
+      return 'Connect to AWS, where your application will run for everyone to use.';
   }
 }
