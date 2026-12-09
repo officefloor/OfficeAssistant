@@ -1,0 +1,3 @@
+connectAws:
+  class: net.officefloor.assistant.AwsLogic
+  method: connectAws

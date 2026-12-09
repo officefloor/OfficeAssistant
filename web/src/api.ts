@@ -462,3 +462,34 @@ export async function startRelease(largeWanted = false): Promise<LargeChange | n
   }
   return null;
 }
+
+export interface AwsConnection {
+  // not_connected, connecting, connected, ended once AWS's session ends, or failed
+  state: string;
+  // Why it failed: cancelled, no_permission or failed
+  reason: string | null;
+  account: string | null;
+  principal: string | null;
+}
+
+export async function fetchAws(): Promise<AwsConnection> {
+  const response = await fetch('/api/aws');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+export async function connectAws(): Promise<void> {
+  const response = await fetch('/api/aws', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`Connecting to AWS could not start (${response.status})`);
+  }
+}
+
+export async function disconnectAws(): Promise<void> {
+  const response = await fetch('/api/aws', { method: 'DELETE' });
+  if (!response.ok) {
+    throw new Error(`AWS could not be disconnected (${response.status})`);
+  }
+}

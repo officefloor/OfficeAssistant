@@ -1,0 +1,3 @@
+setScale:
+  class: net.officefloor.assistant.DisplayLogic
+  method: setScale

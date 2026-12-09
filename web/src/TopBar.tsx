@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { activateProject, fetchAiStatus, fetchStatus, ProjectRefused, setAiModel, startProject, type Folder } from './api';
+import {
+  activateProject,
+  connectAws,
+  disconnectAws,
+  fetchAiStatus,
+  fetchAws,
+  fetchStatus,
+  ProjectRefused,
+  setAiModel,
+  startProject,
+  type Folder
+} from './api';
+import { awsWords } from './aws';
 import { projectFailure, projectName } from './projects';
 import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
 import { useProjects } from './Welcome';
@@ -164,6 +176,45 @@ function ProjectsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () 
   );
 }
 
+function AwsSection() {
+  const queryClient = useQueryClient();
+  const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['aws'] });
+  const connect = useMutation({ mutationFn: connectAws, onSettled: refresh });
+  const disconnect = useMutation({ mutationFn: disconnectAws, onSettled: refresh });
+
+  if (!aws.isSuccess) {
+    return null;
+  }
+  const state = aws.data.state;
+  return (
+    <section className="aws" aria-label="AWS">
+      <h3>{state === 'connected' ? 'AWS connected' : 'AWS'}</h3>
+      <p className={state === 'failed' || state === 'ended' ? 'problem' : 'detail'}>{awsWords(aws.data)}</p>
+      {state === 'connecting' && (
+        <div className="progress-track" role="progressbar" aria-label="Waiting for you to sign in to AWS">
+          <div className="progress-fill" />
+        </div>
+      )}
+      {state === 'connected' ? (
+        <button type="button" className="secondary" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
+          {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className={state === 'connecting' ? 'secondary' : undefined}
+          disabled={connect.isPending}
+          onClick={() => connect.mutate()}
+        >
+          {state === 'connecting' ? 'Open the sign in again' : 'Connect to AWS'}
+        </button>
+      )}
+      {connect.isError && <p className="problem">Connecting to AWS could not start. Try again.</p>}
+    </section>
+  );
+}
+
 function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
   const readAloud = useReadAloud();
@@ -201,6 +252,7 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
             />
             Read answers aloud
           </label>
+          <AwsSection />
           <h3>OfficeAssistant is running</h3>
           {status.isPending && (
             <div className="checking">

@@ -857,3 +857,18 @@ p.problem {
   background: var(--ok);
   transition: width 0.4s ease;
 }
+
+.settings-menu .aws {
+  margin: 1rem 0;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-menu .aws p {
+  margin: 0 0 0.75rem;
+}
+
+.settings-menu .aws .progress-track {
+  margin-bottom: 0.75rem;
+}

@@ -137,6 +137,13 @@ public class OfficeAssistantTest {
 	}
 
 	@Test
+	public void refusesAScaleThatIsNot() throws Exception {
+		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/display")
+				.method(HttpMethod.POST).header("content-type", "application/json").entity("{\"scale\":\"big\"}"));
+		assertEquals(400, response.getStatus().getStatusCode());
+	}
+
+	@Test
 	public void aiStatusWhenTheAiIsNotRunning() throws Exception {
 		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/ai/status"));
 		String entity = response.getEntity(null);

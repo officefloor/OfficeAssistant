@@ -1,0 +1,3 @@
+disconnectAws:
+  class: net.officefloor.assistant.AwsLogic
+  method: disconnectAws

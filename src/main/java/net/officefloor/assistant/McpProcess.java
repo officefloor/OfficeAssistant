@@ -122,7 +122,9 @@ public class McpProcess implements Projects.McpFolder {
 				"--window", ApplicationWindow.DEBUGGING_ADDRESS, "--requests",
 				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString(),
 				// How far the tests have got, shown in the conversation as they run
-				"--tests", TestsLogic.FOLDER.toString()));
+				"--tests", TestsLogic.FOLDER.toString(),
+				// OfficeAssistant deploys, as the person presses, never the AI
+				"--without-aws"));
 		if (!isReleasing) {
 			command.add("--prototyping");
 		}

@@ -335,7 +335,8 @@ public class DisplayWindow {
 	 * @param profile       Folder of the window's own profile.
 	 * @param windowClass   Class of the window, by which it is found on the
 	 *                      display.
-	 * @param debuggingPort Port the browser listens on for remote debugging.
+	 * @param debuggingPort Port the browser listens on for remote debugging, or
+	 *                      <code>0</code> for none, so nothing can drive it.
 	 * @param name          Name of the window, in what is logged, such as
 	 *                      <code>The application's window</code>.
 	 */
@@ -369,8 +370,10 @@ public class DisplayWindow {
 	List<String> command(List<String> options, String target, Geometry at, Screen screen, Geometry display) {
 		List<String> command = new ArrayList<>(List.of("chromium", "--no-sandbox", "--test-type",
 				"--disable-dev-shm-usage", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-				"--password-store=basic", "--class=" + this.windowClass, "--user-data-dir=" + this.profile,
-				"--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + this.debuggingPort));
+				"--password-store=basic", "--class=" + this.windowClass, "--user-data-dir=" + this.profile));
+		if (this.debuggingPort > 0) {
+			command.addAll(List.of("--remote-debugging-address=127.0.0.1", "--remote-debugging-port=" + this.debuggingPort));
+		}
 		command.addAll(options);
 		if ((at == null) && (screen != null)) {
 			at = first(screen);
@@ -543,6 +546,86 @@ public class DisplayWindow {
 	}
 
 	/**
+	 * Obtains the file keeping the scale the person's page shows at.
+	 *
+	 * @return {@link Path}.
+	 */
+	private static Path scaleFile() {
+		return Path.of(System.getProperty("user.home"), ".config", "officeassistant", "scale");
+	}
+
+	/**
+	 * Keeps the scale the person's own browser shows OfficeAssistant's page at,
+	 * its <code>devicePixelRatio</code>, as the scale of their desktop. The
+	 * xpra client can not say it, as it works in the screen's own pixels, so
+	 * tells the display a scale of one. Kept, so windows opened as
+	 * OfficeAssistant starts again, before the page says, are scaled too.
+	 *
+	 * @param scale Scale.
+	 */
+	public static void setPageScale(double scale) {
+		setPageScale(scaleFile(), scale);
+	}
+
+	/**
+	 * Keeps the scale the person's page shows at.
+	 *
+	 * @param file  File keeping it.
+	 * @param scale Scale.
+	 */
+	static void setPageScale(Path file, double scale) {
+		double rounded = roundScale(scale);
+		if (rounded <= 0) {
+			return;
+		}
+		try {
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, String.valueOf(rounded), StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("The page's scale could not be kept");
+		}
+	}
+
+	/**
+	 * Obtains the scale the person's page shows at.
+	 *
+	 * @param file File keeping it.
+	 * @return Scale, or <code>0</code> if the page has not said.
+	 */
+	static double getPageScale(Path file) {
+		try {
+			return Files.isRegularFile(file) ? roundScale(Double.parseDouble(Files.readString(file).trim())) : 0;
+		} catch (IOException | NumberFormatException ex) {
+			return 0;
+		}
+	}
+
+	/**
+	 * Rounds a scale to two places, as a desktop may scale by thirds, such as
+	 * 167%, between one and four.
+	 *
+	 * @param scale Scale.
+	 * @return Scale, or <code>0</code> if not a scale.
+	 */
+	static double roundScale(double scale) {
+		if (!(scale > 0) || Double.isInfinite(scale)) {
+			return 0;
+		}
+		return Math.min(4, Math.max(1, Math.round(scale * 100) / 100.0));
+	}
+
+	/**
+	 * Scales the screen as the person's page shows, when it has said.
+	 *
+	 * @param screen    {@link Screen}, or <code>null</code> if not known.
+	 * @param pageScale Scale of the page, or <code>0</code> if not known.
+	 * @return {@link Screen}.
+	 */
+	static Screen scaled(Screen screen, double pageScale) {
+		return (screen == null) || (pageScale <= 0) ? screen : new Screen(screen.workarea(), pageScale);
+	}
+
+	/**
 	 * Obtains the person's main screen, from the display's xpra server.
 	 *
 	 * @param display Display's size, or <code>null</code> if not known.
@@ -553,7 +636,7 @@ public class DisplayWindow {
 			Process process = new ProcessBuilder("xpra", "info", DISPLAY).redirectErrorStream(true).start();
 			String info = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 			process.waitFor(5, TimeUnit.SECONDS);
-			return screen(info, display);
+			return scaled(screen(info, display), getPageScale(scaleFile()));
 		} catch (IOException ex) {
 			return null;
 		} catch (InterruptedException ex) {
