@@ -37,6 +37,8 @@ import {
   releaseCancelled,
   cancelWarning,
   RELEASE_LIVE,
+  FINAL_REVIEW,
+  FIX_CHECKED,
   releaseRefused,
   noTestsReason,
   turnFailure
@@ -388,6 +390,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const [pressingRelease, setPressingRelease] = useState(false);
   // The run seen running, so its end is shown once, and not again on reloading
   const releaseSeen = useRef(0);
+  // The stage the run was seen in, so its end says what to do next
+  const releaseSeenStage = useRef<string | null>(null);
   // Under way: running, paused for the person, or going back as cancelled
   const releaseUnderWay = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'cancelling';
   const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
@@ -443,6 +447,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     }
     if (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'cancelling') {
       releaseSeen.current = release.run;
+      releaseSeenStage.current = release.stage;
       return;
     }
     if (release.run === 0 || release.run !== releaseSeen.current) {
@@ -458,8 +463,19 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     if (release.outcome === 'cancelled') {
       setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: releaseCancelled(release.stage) }]);
     }
-    if (release.outcome === 'live') {
-      setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'answer', text: RELEASE_LIVE }]);
+    // What to do next, said as any answer is, as the person must act
+    const next = release.outcome === 'live'
+      ? RELEASE_LIVE
+      : release.outcome === 'ready' && release.stage === 'review'
+        ? releaseSeenStage.current === 'review' ? FIX_CHECKED : FINAL_REVIEW
+        : null;
+    if (next) {
+      const key = String(nextKey.current++);
+      setEntries((current) => [...current, { key, kind: 'answer', text: next }]);
+      if (isReadingAloud()) {
+        following.current = true;
+        say(next, followReading(() => shownEntries.current.get(key)));
+      }
     }
     if (release.outcome === 'went_back') {
       const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
@@ -1045,7 +1061,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           {finalReview && (
             <div className="release-state final-review">
               <p className="detail">
-                Your change is made again cleanly. Try it, ask for a fix, or press Looks good, release. It then has its security check, and goes live.
+                Final review: try your change, ask for a fix, or press Looks good, release.
               </p>
               {review?.summary && <p className="detail review-summary">{review.summary}</p>}
               {review && (

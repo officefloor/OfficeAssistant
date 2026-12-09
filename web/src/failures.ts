@@ -136,6 +136,15 @@ export function cancelWarning(stage: unknown): string {
 // The words for a change that went live
 export const RELEASE_LIVE = 'Your change passed its security check, and is live.';
 
+// What the person does in final review, once the change is made again cleanly
+export const FINAL_REVIEW = 'Your change is made again cleanly, and is open in its window. Try it a last time. '
+  + 'If something is not right, say what to change, and it is fixed and checked. '
+  + 'When it looks good, press Looks good, release. It then has its security check, and goes live.';
+
+// What the person does once a fix in final review passed its checks
+export const FIX_CHECKED = 'Your fix passed its checks, and is open in its window. Try it again. '
+  + 'Ask for another fix, or press Looks good, release when it looks good.';
+
 // Why no test was needed, by the fixed reason in tests.json
 const NO_TESTS: Record<string, string> = {
   looks_only: 'No test was needed, as only how it looks changed.'
