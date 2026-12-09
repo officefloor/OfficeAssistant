@@ -362,10 +362,11 @@ export async function retryProjects(): Promise<void> {
 export interface Release {
   // Number of the run, so each is seen once
   run: number;
-  stage: 'tests' | 'clean_code' | 'security' | 'ready' | 'review' | null;
+  stage: 'tests' | 'clean_code' | 'review' | 'security' | 'ready' | null;
   // Try of the stage, from 1, while running
   attempt: number;
-  outcome: 'none' | 'running' | 'ready' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
+  // 'ready' waits in final review, and 'live' went live once secured
+  outcome: 'none' | 'running' | 'ready' | 'live' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
   status: string | null;
   // What OfficeAssistant last said while releasing
   message: string | null;
@@ -420,20 +421,6 @@ export async function fetchReview(): Promise<Review> {
     throw new Error(`OfficeAssistant did not answer (${response.status})`);
   }
   return response.json();
-}
-
-// Goes live with the release, as the person says it looks good
-export async function goLive(): Promise<void> {
-  const response = await fetch('/api/release/live', { method: 'POST' });
-  if (!response.ok) {
-    let reason = 'failed';
-    try {
-      reason = (await response.json()).reason ?? 'failed';
-    } catch {
-      // No reason given
-    }
-    throw new ReleaseRefused(reason);
-  }
 }
 
 export async function cancelRelease(): Promise<void> {

@@ -141,7 +141,9 @@ public class McpProcess implements Projects.McpFolder {
 		try {
 			Git git = new Git(folder);
 			Release.Reached reached = git.isRepository() ? Release.reached(git) : null;
-			return (reached != null) && (reached.stage() != Release.Stage.READY);
+			// Final review makes fixes as prototyping does
+			return (reached != null) && (reached.stage() != Release.Stage.REVIEW)
+					&& (reached.stage() != Release.Stage.READY);
 		} catch (Git.GitException ex) {
 			return false;
 		}

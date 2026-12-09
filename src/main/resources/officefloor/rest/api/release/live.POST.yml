@@ -1,3 +1,0 @@
-goLive:
-  class: net.officefloor.assistant.ReleaseLogic
-  method: goLive

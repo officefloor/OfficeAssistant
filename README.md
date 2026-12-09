@@ -58,7 +58,7 @@ OfficeAssistant opens in your own browser at http://localhost:7878. The xpra cli
 | `OFFICEASSISTANT_QUESTIONS` | The questions worked through before each change is built, downloaded so they improve without a new image |
 | `OFFICEASSISTANT_RELEASE_WARN_LINES` | The lines a change may have before you are warned, as you press Release, that it is large. 1000 when not given |
 | `OFFICEASSISTANT_RELEASE_FOLLOW_UP` | The least severity of a security finding that must be fixed before a release, `critical`, `high`, `medium` or `low`. `high` when not given |
-| `OFFICEASSISTANT_REVIEW_FIX_LINES` | The most lines your fixes may change in all once a change is ready to go live. More goes back to being tried, then released again. 200 when not given |
+| `OFFICEASSISTANT_REVIEW_FIX_LINES` | The most lines your fixes may change in all in final review, before the security check. More goes back to being tried, then released again. 200 when not given |
 | `127.0.0.1:14501` | The xpra connection for the AI's own browser. Only your own computer can reach it |
 | `~/.officefloor/user` | Its home folder: settings, sign ins and the browser profile |
 | `~/.officefloor/dev` | The applications it builds, one folder each |

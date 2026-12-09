@@ -351,8 +351,7 @@ public class ReleaseTest {
 			return new Release.Turn(null, "Done.");
 		};
 		this.checks = false; // so it stays in the tests stage, each try shown afresh
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 
 		// The AI working, what it said, then the tool it started, each while running
 		assertEquals(Arrays.asList(null, null, "build"), shown.subList(0, 3).stream().map(Release.View::doing).toList());
@@ -423,28 +422,17 @@ public class ReleaseTest {
 		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
 		assertTrue(this.release.isRunning());
 		this.runCaptured();
-		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "The requests are kept only for the security stage");
 
-		// Built with tests while releasing, and without once prototyping again
-		assertEquals(List.of(true, false), this.served);
-		assertEquals(1, this.ran.get(), "Started only for the attack");
-		assertEquals(List.of(Release.STARTING), this.shownWhileStarting, "Shown starting it");
-
-		// Each stage asked once, and checked once
-		assertEquals(3, this.instructions.size());
+		// Made again cleanly, then waits for the person in final review, not yet attacked
+		assertEquals(List.of(true, false), this.served, "Built with tests while releasing, then as prototyping");
+		assertEquals(0, this.ran.get(), "Not yet attacked");
+		assertEquals(2, this.instructions.size());
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null), this.instructions.get(0));
 		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null), this.instructions.get(1));
-		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
-		assertEquals(3, this.checked.get());
-		assertEquals("""
-				{
-				  "version" : 1,
-				  "findings" : [ ]
-				}
-				""", this.read("changes/" + ID + "/security-found.json"), "The tools ran, finding nothing");
-		assertEquals(List.of(false, true, true), this.qualities, "Quality from the clean code on");
+		assertEquals(2, this.checked.get());
+		assertEquals(List.of(false, true), this.qualities, "Quality from the clean code on");
 		String main = this.git("rev-parse", "main").get(0);
-		assertEquals(Arrays.asList(null, main, main), this.since, "Measured from the clean code on");
+		assertEquals(Arrays.asList(null, main), this.since, "Measured from the clean code on");
 		assertEquals("""
 				{
 				  "version" : 1,
@@ -461,12 +449,11 @@ public class ReleaseTest {
 				  }
 				}
 				""", this.read("changes/" + ID + "/quality.json"), "Recorded for final review");
-		assertEquals(List.of(this.git("rev-parse", "main").get(0)), this.checkedBefore,
-				"The tests checked against the code before the change");
-		assertEquals(1, this.after.get(), "The application started again");
+		assertEquals(List.of(main), this.checkedBefore, "The tests checked against the code before the change");
+		assertEquals(1, this.after.get(), "The application started again, for the person to try");
 		assertFalse(this.release.isRunning());
-		Release.View ready = this.release.view(this.project, PROJECT);
-		assertEquals(new Release.View(ready.run(), "ready", 0, "ready", null, "Done."), ready);
+		Release.View review = this.release.view(this.project, PROJECT);
+		assertEquals(new Release.View(review.run(), "review", 0, "ready", null, "Done."), review);
 
 		// The tests on the change's branch, after what was tried was kept
 		assertEquals(List.of("Write the tests of the change " + ID,
@@ -478,29 +465,63 @@ public class ReleaseTest {
 
 		// Only the clean change on the release branch, holding none of the prototype's commits
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
-		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
-				"Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", "main..HEAD"));
-		assertEquals(List.of("security", "clean_code"), this.trailers("main..HEAD"));
-		assertEquals(this.git("rev-parse", "main").get(0), this.git("merge-base", "main", "HEAD").get(0));
+		assertEquals(List.of("Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", "main..HEAD"));
+		assertEquals(List.of("clean_code"), this.trailers("main..HEAD"));
+		assertEquals(main, this.git("merge-base", "main", "HEAD").get(0));
 		assertFalse(this.isAncestor(prototype, "HEAD"), "The prototype is not released");
 		assertEquals("<project><!-- orders, cleanly --></project>\n", this.read("pom.xml"));
 		assertFalse(Files.exists(this.project.resolve("Draft.java")));
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
 		assertTrue(this.git("ls-files", ".release").isEmpty(), "Its work is never committed");
 		assertEquals(List.of(), this.git("diff", "--name-only", "--diff-filter=MD", "change/" + ID, "HEAD", "--", "tests"),
-				"The tests as written, only added to");
+				"The tests as written");
 
 		// Releasing, read from Git, trying the change's last prompt
 		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
 				Clock.systemUTC());
 		assertEquals(new Change.View("releasing", ID), change.view(this.project));
 		assertEquals(new Change.Trying(ID, ID + "/0002", null), change.trying(this.project));
-		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
 
-		// Ready, a prompt is a fix in final review, kept on the release branch
+		// In final review, a prompt is a fix, kept on the release branch
 		assertEquals("0003", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "Kinder words.", "Done.")));
 		assertEquals(List.of("Prompt 0003 of the change " + ID), this.git("log", "-1", "--format=%s"));
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		this.git("reset", "--quiet", "--hard", "HEAD~1");
+
+		// Looks good, so attacked, then live
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		assertEquals("security", this.release.view(this.project, PROJECT).stage());
+		assertEquals(Release.Status.ALREADY_RELEASING, this.release.start(this.project, PROJECT));
+		this.runCaptured();
+		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "The requests are kept only for the security stage");
+		assertEquals(List.of(true, false, true, false), this.served);
+		assertEquals(1, this.ran.get(), "Started only for the attack");
+		assertEquals(List.of(Release.STARTING), this.shownWhileStarting, "Shown starting it");
+		assertEquals(3, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
+		assertEquals(3, this.checked.get());
+		assertEquals("""
+				{
+				  "version" : 1,
+				  "findings" : [ ]
+				}
+				""", this.read("changes/" + ID + "/security-found.json"), "The tools ran, finding nothing");
+		assertEquals(List.of(false, true, true), this.qualities);
+		assertEquals(Arrays.asList(null, main, main), this.since);
+		assertEquals(2, this.after.get(), "The application started again, as live");
+		Release.View live = this.release.view(this.project, PROJECT);
+		assertEquals(new Release.View(live.run(), "ready", 0, "live", null, "Done.", null, List.of("Done."), 0), live);
+
+		// Live: the release branch merged into main, then removed
+		assertEquals("main", this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
+		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
+				"Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", main + "..HEAD^2"));
+		assertEquals(List.of("security", "clean_code"), this.trailers(main + "..HEAD^2"));
+		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertEquals("<project><!-- orders, cleanly --></project>\n", this.read("pom.xml"));
+		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
+		assertNull(Release.reached(new Git(this.project)));
 	}
 
 	@Test
@@ -607,8 +628,7 @@ public class ReleaseTest {
 			this.write("tests/orders.spec.ts", "passes either way " + this.instructions.size() + "\n");
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(Release.TRIES, this.checkedBefore.size());
 		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_testing_change, every test passed"
 				+ " against the code before the change, so none tests it."), this.instructions.get(1));
@@ -627,9 +647,8 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals(3, this.checked.get(), "The tests already there still pass");
 		assertTrue(this.checkedBefore.isEmpty(), "No new test to check");
 		assertEquals("{ \"version\": 1, \"reason\": \"looks_only\" }", this.read("changes/" + ID + "/tests.json"),
@@ -643,8 +662,7 @@ public class ReleaseTest {
 			this.write("tests/orders.spec.ts", "can not run " + this.instructions.size() + "\n");
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(Release.TRIES, this.checkedBefore.size(), "Each a try");
 		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_checked, the tests could not be run"
 				+ " against the code before the change."), this.instructions.get(1));
@@ -665,8 +683,7 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(1 + Release.TRIES, this.instructions.size());
 		assertTrue(this.instructions.get(3).contains("The last try failed: tests_changed"), this.instructions.get(3));
 		assertEquals(1, this.checked.get(), "Only the tests stage checked");
@@ -690,8 +707,7 @@ public class ReleaseTest {
 			// The follow up fixes nothing
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 
 		// Each try followed up once, naming only the finding to fix
 		assertEquals(2 + (2 * Release.TRIES), this.instructions.size());
@@ -703,7 +719,7 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals("security", view.stage());
 		assertEquals(Release.NOT_FIXED, view.status());
-		this.assertAsItWas();
+		this.assertTakenBack();
 	}
 
 	@Test
@@ -718,8 +734,7 @@ public class ReleaseTest {
 			// The follow up fixes nothing
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 
 		// Both findings followed up, and the instruction names the severity
 		assertEquals(Release.followUpInstruction(ID, List.of("high: Orders were open to all. (GET /api/orders)",
@@ -755,12 +770,11 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(Release.followUpInstruction(ID, List.of("high: Orders were open to all. (GET /api/orders)",
 				"critical: An AWS access key is in the code (app/Keys.java:2)")), this.instructions.get(3));
 		assertEquals(4, this.instructions.size(), "Followed up once, then passed");
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 
 		// The tools' finding below the severity followed up, kept for a later change
 		String kept = this.read("changes/" + ID + "/security-found.json");
@@ -784,13 +798,12 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(2 + Release.TRIES, this.instructions.size(), "Not followed up, as nothing was found to fix");
 		assertTrue(this.instructions.get(3).contains("The last try failed: not_attacked"), this.instructions.get(3));
 		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
 		assertEquals(Release.TRIES, this.ran.get(), "Started again for each try, as checking stops it");
-		this.assertAsItWas();
+		this.assertTakenBack();
 	}
 
 	@Test
@@ -807,8 +820,7 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(Release.NO_TEST, this.release.view(this.project, PROJECT).status());
 	}
 
@@ -831,13 +843,12 @@ public class ReleaseTest {
 			}
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(2 + Release.TRIES, this.instructions.size());
 		assertTrue(this.instructions.get(3).contains("an attack reported was not made"), this.instructions.get(3));
 		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
 		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "Not kept once the run ends");
-		this.assertAsItWas();
+		this.assertTakenBack();
 	}
 
 	@Test
@@ -869,8 +880,7 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals("security", view.stage());
 		assertEquals(Release.CHECK_FAILED, view.status());
@@ -903,8 +913,7 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(1 + Release.TRIES, this.instructions.size(), "The prototype's quality is not held against the tests");
 		assertTrue(this.instructions.get(2).endsWith("The last try failed: quality_failed, the tests passed, but the code"
 				+ " broke the quality rules, which can not be changed or turned off."), this.instructions.get(2));
@@ -944,8 +953,7 @@ public class ReleaseTest {
 			this.write("tests/orders.spec.ts", "orders " + this.instructions.size() + "\n");
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		// Each try checked once more, in case it only hiccupped
 		assertEquals(Release.TRIES * 2, this.checked.get());
 		assertEquals(Release.CHECK_FAILED, this.release.view(this.project, PROJECT).status());
@@ -959,8 +967,7 @@ public class ReleaseTest {
 			this.write("tests/orders.spec.ts", "orders " + this.instructions.size() + "\n");
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 
 		// The tests stage passed on its first try, checked again once it hiccupped
 		assertTrue(this.instructions.get(1).contains("the clean code stage"), this.instructions.get(1));
@@ -983,8 +990,7 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 
 		// Paused, keeping the tests stage and the work under way
 		assertEquals(2, this.instructions.size());
@@ -1003,12 +1009,12 @@ public class ReleaseTest {
 		// Carries on with the same try, from what is there
 		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
 		this.runCaptured();
-		assertEquals(4, this.instructions.size());
+		assertEquals(3, this.instructions.size());
 		assertEquals(Release.instruction(Release.Stage.CLEAN_CODE, ID, null, true), this.instructions.get(2));
 		assertTrue(this.instructions.get(2).endsWith(Release.CARRY_ON), this.instructions.get(2));
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome(), "In final review");
 		assertNull(Release.paused(this.project));
-		assertEquals(List.of("security", "clean_code"), this.trailers("main..HEAD"));
+		assertEquals(List.of("clean_code"), this.trailers("main..HEAD"));
 		assertEquals(1, this.after.get());
 		assertEquals(List.of(true, true, false), this.served);
 	}
@@ -1019,8 +1025,7 @@ public class ReleaseTest {
 			this.write("tests/orders.spec.ts", "part of the orders\n");
 			return new Release.Turn("billing", null);
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(new Release.View(1, "tests", 1, "paused", "billing", null),
 				this.release.view(this.project, PROJECT));
 
@@ -1060,17 +1065,15 @@ public class ReleaseTest {
 			return (turns.incrementAndGet() == 2) ? new Release.Turn("signed_out", null) : new Release.Turn(null, "Done.");
 		};
 		this.checks = false;
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(new Release.View(1, "tests", 2, "paused", "signed_out", "Done.", null, List.of("Done."), 0),
 				this.release.view(this.project, PROJECT));
 
 		// The second try again, still naming why the first failed
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, Release.CHECK_FAILED, true), this.instructions.get(2));
 		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
@@ -1083,12 +1086,11 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(4, this.instructions.size());
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null, true), this.instructions.get(1),
 				"Not a failed try, so carries on");
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
@@ -1101,19 +1103,17 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(4, this.instructions.size());
 		assertEquals(Release.instruction(Release.Stage.TESTS, ID, null, true), this.instructions.get(1),
 				"Not a failed try, so carries on");
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
 	public void pausesWhenStillSilent() throws Exception {
 		this.ai = (instruction) -> new Release.Turn(ReleaseAi.SILENT, null);
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(2, this.instructions.size(), "Asked once more");
 		assertEquals(new Release.View(1, "tests", 1, "paused", ReleaseAi.SILENT, null),
 				this.release.view(this.project, PROJECT));
@@ -1122,8 +1122,7 @@ public class ReleaseTest {
 	@Test
 	public void pausesWhenStillBusy() throws Exception {
 		this.ai = (instruction) -> new Release.Turn("busy", null);
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(2, this.instructions.size(), "Tried once more after waiting");
 		assertEquals(new Release.View(1, "tests", 1, "paused", "busy", null), this.release.view(this.project, PROJECT));
 	}
@@ -1138,11 +1137,10 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(4, this.instructions.size());
 		assertTrue(this.instructions.get(1).contains("The last try failed: too_many_steps"), this.instructions.get(1));
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
 	}
 
@@ -1159,8 +1157,7 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals(2, this.instructions.size(), "Not tried again");
 		assertEquals(new Release.View(1, "clean_code", 0, "cancelled", null, "Done.", null, List.of("Done."), 0),
 				this.release.view(this.project, PROJECT));
@@ -1176,8 +1173,7 @@ public class ReleaseTest {
 			this.passStage(instruction);
 			return new Release.Turn(null, "Done.");
 		};
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
+		this.releaseAll();
 		assertEquals("paused", this.release.view(this.project, PROJECT).outcome());
 
 		// Cancelled after a restart, so known only from Git and the pause
@@ -1188,7 +1184,7 @@ public class ReleaseTest {
 		assertEquals(0, this.aiCancelled.get(), "No turn under way");
 		assertEquals(new Release.View(1, "security", 0, "cancelled", null, null),
 				this.release.view(this.project, PROJECT));
-		this.assertAsItWas();
+		this.assertTakenBack();
 		assertEquals(Boolean.FALSE, this.served.get(this.served.size() - 1), "Prototyping again");
 		assertEquals(Release.Status.NOT_RELEASING, this.release.cancel(this.project, PROJECT));
 	}
@@ -1230,11 +1226,11 @@ public class ReleaseTest {
 		assertEquals("running", view.outcome());
 		assertEquals("clean_code", view.stage());
 		this.runCaptured();
-		assertEquals(2, this.instructions.size());
+		assertEquals(1, this.instructions.size());
 		assertTrue(this.instructions.get(0).contains("the clean code stage"), this.instructions.get(0));
 		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
 
-		// Ready, as read from Git, even by another run
+		// In final review, as read from Git, even by another run
 		Release another = new Release(Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
 				(project, instruction) -> null, new Release.Checker() {
 
@@ -1249,7 +1245,7 @@ public class ReleaseTest {
 					}
 				}, () -> {
 				}, this.captured::add);
-		assertEquals(new Release.View(0, "ready", 0, "ready", null, null), another.view(this.project, PROJECT));
+		assertEquals(new Release.View(0, "review", 0, "ready", null, null), another.view(this.project, PROJECT));
 		assertTrue(this.captured.isEmpty(), "Nothing more to run");
 	}
 
@@ -1286,33 +1282,44 @@ public class ReleaseTest {
 		assertFalse(Release.isNoTests(null));
 	}
 
-	/**
-	 * Checks the change went back to prototyping, as it was before the run, with
-	 * what was tried kept.
-	 */
 	@Test
-	public void checksAFixThenGoesLive() throws Exception {
+	public void stopsForFinalReviewBeforeTheSecurityStage() throws Exception {
 		this.ready();
-		String candidate = this.git("rev-parse", "HEAD").get(0);
+		assertEquals(2, this.instructions.size(), "Not attacked before the person says it looks good");
+		assertEquals(0, this.ran.get());
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(new Release.Reached(ID, Release.Stage.REVIEW), Release.reached(new Git(this.project)));
+		assertFalse(McpProcess.isReleasing(this.project), "Fixes are made as when prototyping");
+
+		// Seen as waiting in final review, even after a restart
+		this.release = this.release();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "ready", null), Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.captured.isEmpty(), "Nothing runs until the person says");
+	}
+
+	@Test
+	public void checksAFixThenGoesLiveOnceSecured() throws Exception {
+		this.ready();
 		this.fix("web/src/page.tsx", "kinder words\n", "0003");
 		assertEquals(Release.Status.STARTED, this.release.review(this.project, PROJECT));
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
 		assertEquals("review", this.release.view(this.project, PROJECT).stage());
 		this.runCaptured();
 
-		// The person's fix is checked as it is, with no turn of the AI, and no attack, as only the front end changed
-		assertEquals(3, this.instructions.size(), "The AI was not asked");
-		assertEquals(4, this.checked.get(), "Every test run again");
-		assertEquals(Boolean.TRUE, this.qualities.get(3), "With the quality");
-		assertEquals(0, this.ran.get() - 1, "Not attacked again");
+		// The person's fix is checked as it is, with no turn of the AI, and not attacked
+		assertEquals(2, this.instructions.size(), "The AI was not asked");
+		assertEquals(3, this.checked.get(), "Every test run again");
+		assertEquals(Boolean.TRUE, this.qualities.get(2), "With the quality");
+		assertEquals(0, this.ran.get(), "Not attacked");
 		assertEquals(List.of(true, false, true, false), this.served, "Checked while releasing, then prototyping");
 		assertEquals(2, this.after.get(), "The application started again once checked");
-		Release.View ready = this.release.view(this.project, PROJECT);
-		assertEquals(Arrays.asList("ready", "ready", null), Arrays.asList(ready.stage(), ready.outcome(), ready.status()));
+		Release.View checked = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "ready", null),
+				Arrays.asList(checked.stage(), checked.outcome(), checked.status()));
 		assertEquals(List.of("Check the fixes of the change " + ID + " in final review", "Prompt 0003"),
 				this.git("log", "-2", "--format=%s"));
 		assertEquals(List.of("review"), this.trailers("-1", "HEAD"));
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
 
 		// What final review shows
 		Release.Review review = this.release.reviewOf(this.project);
@@ -1320,43 +1327,58 @@ public class ReleaseTest {
 		assertEquals(1, review.testsAdded());
 		assertNull(review.noTests());
 		assertEquals("measured", review.coverage().get("status"));
-		assertEquals(1, review.fixLines(), "Counted from the release candidate " + candidate);
+		assertEquals(1, review.fixLines(), "Counted from the change made again cleanly");
 		assertEquals(ReleaseSettings.DEFAULT_REVIEW_FIX_LINES, review.fixLimit());
 
 		// Nothing more to check
 		assertEquals(Release.Status.UNCHANGED, this.release.review(this.project, PROJECT));
 
-		// What the person did while trying it a last time is kept, then it goes live
+		// Looks good, so what the person tried is kept, then it is attacked, and goes live
 		this.write("changes/" + ID + "/0003.usage.jsonl", "{\"usage\":\"page\"}\n");
-		assertEquals(Release.Status.LIVE, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, false));
+		assertEquals("security", this.release.view(this.project, PROJECT).stage());
+		this.runCaptured();
+		assertEquals(3, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(2));
+		assertEquals(1, this.ran.get(), "Running, to be attacked");
+		Release.View live = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("ready", "live", null), Arrays.asList(live.stage(), live.outcome(), live.status()));
 		assertEquals("main", this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
 		assertEquals(List.of("Jo Smith <jsmith-officeassistant@officefloor>"),
 				this.git("log", "-1", "--format=%an <%ae>"));
+		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
+				"Keep what was tried of the change " + ID + " in final review",
+				"Check the fixes of the change " + ID + " in final review"), this.git("log", "-3", "--format=%s", "HEAD^2"));
+		assertTrue(this.git("branch", "--list", "release/*").isEmpty(), "Its branch is in main");
 		assertEquals("kinder words\n", this.read("web/src/page.tsx"));
 		assertEquals("{\"usage\":\"page\"}\n", this.read("changes/" + ID + "/0003.usage.jsonl"));
 		assertTrue(this.git("status", "--porcelain").isEmpty());
 		assertNull(Release.reached(new Git(this.project)));
-		assertEquals(3, this.after.get(), "Started again, as released");
-		assertEquals("none", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(3, this.after.get(), "Started again, as live");
 		assertNull(this.release.reviewOf(this.project));
-		assertEquals(Release.Status.NOT_RELEASING, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.NOT_RELEASING, this.release.review(this.project, PROJECT));
 	}
 
 	@Test
-	public void attacksAgainWhenAFixChangesTheBackEnd() throws Exception {
+	public void goesLiveOnceSecuredAfterARestart() throws Exception {
 		this.ready();
-		this.fix("pom.xml", "<project><!-- orders, fixed --></project>\n", "0003");
-		this.release.review(this.project, PROJECT);
+		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(4, this.instructions.size());
-		assertEquals(Release.instruction(Release.Stage.SECURITY, ID, null), this.instructions.get(3));
-		assertEquals(2, this.ran.get(), "Running, to be attacked again");
-		assertEquals(5, this.checked.get(), "Checked, then checked once attacked");
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
-		assertEquals(List.of("Check the fixes of the change " + ID + " in final review",
-				"Fix what the security check of the change " + ID + " found", "Prompt 0003"),
-				this.git("log", "-3", "--format=%s"));
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+
+		// Secured, but stopped before going live, so it goes live once seen
+		this.git("branch", "release/" + ID, "HEAD^2");
+		this.git("reset", "--quiet", "--hard", "HEAD^1");
+		this.git("switch", "--quiet", "release/" + ID);
+		this.release = this.release();
+		assertEquals(new Release.Reached(ID, Release.Stage.READY), Release.reached(new Git(this.project)));
+		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
+		this.runCaptured();
+		assertEquals("main", this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
+		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
@@ -1376,7 +1398,7 @@ public class ReleaseTest {
 		Release.View back = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("review", "went_back", Release.TOO_MANY_FIXES),
 				Arrays.asList(back.stage(), back.outcome(), back.status()));
-		assertEquals(4, this.checked.get(), "Not checked");
+		assertEquals(3, this.checked.get(), "Not checked");
 		this.assertTakenBack();
 		assertEquals("one\ntwo\nthree\n", this.read("web/src/page.tsx"));
 	}
@@ -1391,9 +1413,9 @@ public class ReleaseTest {
 		this.runCaptured();
 
 		// The AI is asked to make it pass twice more
-		assertEquals(5, this.instructions.size());
-		assertEquals(Release.instruction(Release.Stage.REVIEW, ID, Release.CHECK_FAILED), this.instructions.get(3));
-		assertTrue(this.instructions.get(4).contains("final review"), this.instructions.get(4));
+		assertEquals(4, this.instructions.size());
+		assertEquals(Release.instruction(Release.Stage.REVIEW, ID, Release.CHECK_FAILED), this.instructions.get(2));
+		assertTrue(this.instructions.get(3).contains("final review"), this.instructions.get(3));
 		Release.View back = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("review", "went_back", Release.CHECK_FAILED),
 				Arrays.asList(back.stage(), back.outcome(), back.status()));
@@ -1402,42 +1424,41 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void namesWhatTheToolsFindToFix() throws Exception {
+	public void goesBackWithTheFixesWhenTheSecurityStageFails() throws Exception {
 		this.ready();
-		this.fix("web/src/page.tsx", "const key = 'secret';\n", "0003");
-		this.securityTools = Map.of("status", "scanned", "findings", List.of(Map.of("source", "secrets", "rule",
-				"aws-key", "file", "web/src/page.tsx", "line", 1, "severity", "critical", "message", "An AWS key")));
-		this.ai = (instruction) -> {
-			this.securityTools = Map.of("status", "scanned", "findings", List.of());
-			this.write("web/src/page.tsx", "const key = import.meta.env.KEY;\n");
-			return new Release.Turn(null, "Done.");
-		};
+		this.fix("web/src/page.tsx", "kinder words\n", "0003");
 		this.release.review(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals(4, this.instructions.size());
-		assertTrue(this.instructions.get(3).endsWith("Fix only these:\ncritical: An AWS key (web/src/page.tsx:1)"),
-				this.instructions.get(3));
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		this.ai = (instruction) -> new Release.Turn(null, "I attacked nothing.");
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View back = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("security", "went_back", Release.NO_REPORT),
+				Arrays.asList(back.stage(), back.outcome(), back.status()));
+		this.assertTakenBack();
+		assertEquals("kinder words\n", this.read("web/src/page.tsx"), "The fix is kept");
 	}
 
 	@Test
-	public void checksAFixLeftUncheckedBeforeGoingLive() throws Exception {
+	public void checksAFixLeftUncheckedBeforeCarryingOn() throws Exception {
 		this.ready();
 		assertEquals(Release.Status.NOT_RELEASING, this.release.review(this.folder.resolve("none"), PROJECT));
 		this.fix("web/src/page.tsx", "kinder words\n", "0003");
 
-		// OfficeAssistant stopped before checking it, so it is not yet live
+		// OfficeAssistant stopped before checking it, so it is not yet secured
 		this.release = this.release();
-		assertEquals(Release.Status.NOT_REVIEWED, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.NOT_REVIEWED, this.release.start(this.project, PROJECT));
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome(), "Checked once seen");
 		this.runCaptured();
 		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
 
-		// A fix being made is not live either
+		// A fix being made is not secured either
 		this.write("web/src/page.tsx", "being changed\n");
-		assertEquals(Release.Status.NOT_REVIEWED, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.NOT_REVIEWED, this.release.start(this.project, PROJECT));
 		this.git("checkout", "HEAD", "--", "web/src/page.tsx");
-		assertEquals(Release.Status.LIVE, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
@@ -1454,9 +1475,13 @@ public class ReleaseTest {
 		Release.View paused = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("review", 2, "paused", "signed_out"),
 				Arrays.asList(paused.stage(), paused.attempt(), paused.outcome(), paused.status()));
-		assertEquals(Release.Status.NOT_REVIEWED, this.release.goLive(this.project, PROJECT));
+		assertEquals(Release.Status.NOT_RELEASING, this.release.review(this.project, PROJECT));
+		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				Clock.systemUTC());
+		assertNull(change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "More.", "No.")),
+				"No fix while paused");
 
-		// Carried on, it passes
+		// Carried on, it passes, back in final review
 		this.checks = true;
 		this.ai = (instruction) -> {
 			assertTrue(instruction.endsWith(Release.CARRY_ON), instruction);
@@ -1464,7 +1489,8 @@ public class ReleaseTest {
 		};
 		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
 		this.runCaptured();
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		Release.View ready = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "ready"), Arrays.asList(ready.stage(), ready.outcome()));
 	}
 
 	@Test
@@ -1482,8 +1508,30 @@ public class ReleaseTest {
 		this.assertTakenBack();
 	}
 
+	@Test
+	public void pausesTheSecurityStageAfterFinalReviewThenCancels() throws Exception {
+		this.ready();
+		this.ai = (instruction) -> new Release.Turn("signed_out", null);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// Paused, even after a restart
+		this.release = this.release();
+		Release.View paused = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("security", "paused", "signed_out"),
+				Arrays.asList(paused.stage(), paused.outcome(), paused.status()));
+		assertEquals(Release.Status.NOT_RELEASING, this.release.review(this.project, PROJECT));
+
+		// Cancelled, keeping the change made again cleanly
+		assertEquals(Release.Status.CANCELLING, this.release.cancel(this.project, PROJECT));
+		this.runCaptured();
+		Release.View cancelled = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("security", "cancelled"), Arrays.asList(cancelled.stage(), cancelled.outcome()));
+		this.assertTakenBack();
+	}
+
 	/**
-	 * Releases the change, so it is ready for final review.
+	 * Releases the change to final review, made again cleanly.
 	 */
 	private void ready() throws Exception {
 		this.ai = (instruction) -> {
@@ -1492,7 +1540,8 @@ public class ReleaseTest {
 		};
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "ready"), Arrays.asList(view.stage(), view.outcome()));
 	}
 
 	/**
@@ -1506,8 +1555,8 @@ public class ReleaseTest {
 	}
 
 	/**
-	 * Asserts the change went back to prototyping from final review, with the
-	 * release candidate and its fixes.
+	 * Asserts the change went back to prototyping from final review, or after,
+	 * with the change made again cleanly and its fixes.
 	 */
 	private void assertTakenBack() throws Exception {
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
@@ -1517,13 +1566,17 @@ public class ReleaseTest {
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Nothing left of the run");
 		assertFalse(Files.exists(this.project.resolve(".release")));
 		assertNull(Release.reached(new Git(this.project)));
-		// The release candidate, with its tests and history
+		// The change made again cleanly, with its tests and history
 		assertEquals("orders\n", this.read("tests/orders.spec.ts"));
-		assertTrue(Files.exists(this.project.resolve("changes/" + ID + "/security.json")));
+		assertTrue(Files.exists(this.project.resolve("changes/" + ID + "/release.json")));
 		assertFalse(this.read("AGENTS.md").contains("being released"), "Prototyping's guidance again");
 		assertFalse(this.release.isRunning());
 	}
 
+	/**
+	 * Checks the change went back to prototyping, as it was before the run, with
+	 * what was tried kept.
+	 */
 	private void assertAsItWas() throws Exception {
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
 		assertEquals("Keep what was tried of the change " + ID + " before its release",
@@ -1549,6 +1602,20 @@ public class ReleaseTest {
 			this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 		} else {
 			this.write("changes/" + ID + "/security.json", NOTHING_FOUND);
+		}
+	}
+
+	/**
+	 * Releases the change, saying it looks good in final review, so it is
+	 * attacked, and goes live.
+	 */
+	private void releaseAll() {
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		if ("review".equals(view.stage()) && "ready".equals(view.outcome())) {
+			this.release.start(this.project, PROJECT);
+			this.runCaptured();
 		}
 	}
 

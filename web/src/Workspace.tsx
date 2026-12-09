@@ -9,7 +9,6 @@ import {
   fetchApplication,
   fetchRelease,
   fetchReview,
-  goLive,
   cancelRelease,
   fetchVoiceText,
   fetchWeb,
@@ -35,9 +34,10 @@ import {
   messageFailure,
   releaseFailure,
   releasePaused,
-  RELEASE_CANCELLED,
+  releaseCancelled,
+  cancelWarning,
+  RELEASE_LIVE,
   releaseRefused,
-  goLiveRefused,
   noTestsReason,
   turnFailure
 } from './failures';
@@ -392,13 +392,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const releaseUnderWay = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'cancelling';
   const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
   // Ready to go live: the person tries it a last time, asks for fixes, or goes live
-  const finalReview = stage === 'releasing' && release?.outcome === 'ready' && !pressingRelease;
+  const finalReview = stage === 'releasing' && release?.outcome === 'ready' && release.stage === 'review' && !pressingRelease;
   const review = useQuery({
     queryKey: ['review', release?.run],
     queryFn: fetchReview,
     enabled: finalReview
   }).data;
-  const [goingLive, setGoingLive] = useState(false);
   // Cancelling asks first, as the release then starts again from the beginning
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // A large change is warned of before its release starts
@@ -457,7 +456,10 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
       renewSession();
     }
     if (release.outcome === 'cancelled') {
-      setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: RELEASE_CANCELLED }]);
+      setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: releaseCancelled(release.stage) }]);
+    }
+    if (release.outcome === 'live') {
+      setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'answer', text: RELEASE_LIVE }]);
     }
     if (release.outcome === 'went_back') {
       const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
@@ -532,23 +534,6 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     } finally {
       if (mounted.current) {
         setPressingRelease(false);
-      }
-    }
-  };
-
-  const pressGoLive = async () => {
-    hush();
-    setProblem(null);
-    setGoingLive(true);
-    try {
-      await goLive();
-      await queryClient.invalidateQueries({ queryKey: ['projects'] });
-      await queryClient.invalidateQueries({ queryKey: ['release'] });
-    } catch (failure) {
-      setProblem(goLiveRefused(failure instanceof ReleaseRefused ? failure.reason : 'failed'));
-    } finally {
-      if (mounted.current) {
-        setGoingLive(false);
       }
     }
   };
@@ -961,7 +946,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   // Nothing can be sent: no conversation yet, the AI is working and asks
   // nothing, carried words are being sent, or the change is being released
   // A prompt in final review is a fix, so it is allowed
-  const blocked = !sessionId || (turn && !question) || carried !== null || (releasing && !finalReview) || goingLive;
+  const blocked = !sessionId || (turn && !question) || carried !== null || (releasing && !finalReview);
   // Released only once the change has built and runs, with nothing under way
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
   const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
@@ -1060,7 +1045,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           {finalReview && (
             <div className="release-state final-review">
               <p className="detail">
-                Your change is ready to go live. Try it a last time, ask for a fix, or press Looks good, go live.
+                Your change is made again cleanly. Try it, ask for a fix, or press Looks good, release. It then has its security check, and goes live.
               </p>
               {review?.summary && <p className="detail review-summary">{review.summary}</p>}
               {review && (
@@ -1169,8 +1154,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
         {releaseCancellable && confirmingCancel && (
           <div className="release">
             <p className="detail">
-              Cancel the release? Everything done so far is lost. Releasing again starts from the beginning,
-              using your AI again for every step.
+              {cancelWarning(release?.stage)}
             </p>
             <button type="button" onClick={() => void pressCancel()}>
               Yes, cancel the release
@@ -1261,12 +1245,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             <button
               type="button"
               className="foot-button release-button"
-              onClick={() => void pressGoLive()}
-              disabled={goingLive}
-              title="Your change looks good, so it goes live."
+              onClick={() => void pressRelease()}
+              disabled={pressingRelease}
+              title="Your change looks good, so it has its security check, then goes live."
             >
               <ReleaseMark />
-              <span>Looks good, go live</span>
+              <span>Looks good, release</span>
             </button>
           )}
           {showReleaseButton && (

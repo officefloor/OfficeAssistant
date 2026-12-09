@@ -115,34 +115,6 @@ public class ReleaseLogic {
 	}
 
 	/**
-	 * Answers <code>POST /api/release/live</code>: the person says the release
-	 * looks good, so it goes live.
-	 *
-	 * @param connection {@link ServerHttpConnection}.
-	 * @throws IOException If fails to write the answer.
-	 */
-	public void goLive(ServerHttpConnection connection) throws IOException {
-		String project = Projects.get().getActive();
-		Path folder = Projects.get().activeFolder();
-		if ((project == null) || (folder == null)) {
-			reason(connection, 409, Release.Status.NOT_RELEASING);
-			return;
-		}
-		Release.Status status = Release.get().goLive(folder, project);
-		switch (status) {
-		case LIVE:
-			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
-			break;
-		case FAILED:
-			reason(connection, 503, status);
-			break;
-		default:
-			reason(connection, 409, status);
-			break;
-		}
-	}
-
-	/**
 	 * Answers <code>GET /api/release/review</code>: what final review shows of
 	 * the release.
 	 *

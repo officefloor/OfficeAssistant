@@ -412,7 +412,8 @@ public class Change {
 				return null;
 			}
 			Release.Reached reached = Release.reached(git);
-			boolean reviewing = (reached != null) && (reached.stage() == Release.Stage.READY);
+			boolean reviewing = (reached != null) && (reached.stage() == Release.Stage.REVIEW)
+					&& (Release.paused(folder) == null);
 			// A fix in final review is kept as a prompt, on the release branch
 			String id = reviewing ? reached.id() : changeId(git.branch());
 			if ((id == null) || !git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)
