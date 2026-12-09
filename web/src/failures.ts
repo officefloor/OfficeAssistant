@@ -83,6 +83,9 @@ const RELEASE: Record<string, string> = {
   'security/check_failed': 'Your change did not pass its tests once made safe.',
   'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.',
   'review/too_many_fixes': 'Your fixes changed too much to go live safely.',
+  'going_live/deploy_failed': 'Your application could not be put on AWS.',
+  'going_live/push_failed': 'Your code could not be kept in your AWS account.',
+  'going_live/not_connected': 'AWS was not connected.',
   'review/check_failed': 'Your fix did not pass its tests.',
   'review/quality_failed': 'Your fix did not meet the rules for good code.',
   'review/not_fixed': 'Your fix has a security problem that could not be fixed.'
@@ -93,7 +96,7 @@ const REVIEW_BACK = 'Your change, made again cleanly with its fixes, is back to 
 
 // From final review on, going back keeps the change made again cleanly
 function isReviewed(stage: unknown): boolean {
-  return stage === 'review' || stage === 'security' || stage === 'ready';
+  return stage === 'review' || stage === 'security' || stage === 'going_live' || stage === 'ready';
 }
 
 const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, then press Release again.';
@@ -110,7 +113,8 @@ const PAUSED: Record<string, string> = {
   signed_out: 'Your AI needs you to sign in again. Sign in, then press Carry on.',
   billing: "Your AI's account could not pay for this. Check your account with the AI's provider, then press Carry on.",
   busy: 'Your AI is busy. Press Carry on again in a moment, when it may be less busy.',
-  silent: 'Your AI stopped answering, twice. Press Carry on to ask it again.'
+  silent: 'Your AI stopped answering, twice. Press Carry on to ask it again.',
+  not_connected: 'Your AWS sign in ended. A window has opened for you to sign in to AWS again. Going live carries on by itself once you are signed in.'
 };
 
 // The words for a paused release
@@ -133,8 +137,21 @@ export function cancelWarning(stage: unknown): string {
     : 'Cancel the release? Everything done so far is lost. Releasing again starts from the beginning, using your AI again for every step.';
 }
 
-// The words for a change that went live
-export const RELEASE_LIVE = 'Your change passed its security check, and is live.';
+// The words for a change that went live, with where, once known
+export function releaseLive(address: string | null): string {
+  return address
+    ? `Your change is live, for everyone to use, at ${address}`
+    : 'Your change is live, for everyone to use.';
+}
+
+// What going live waits for the person to do: connect to AWS
+export function needsAws(status: unknown): string {
+  return status === 'not_connected'
+    ? 'An AWS account is needed for OfficeAssistant to deploy your application, for everyone to use. '
+      + 'A window has opened for you to sign in to AWS, or to create an account. '
+      + 'Going live carries on by itself once you are signed in.'
+    : 'Getting ready to go live…';
+}
 
 // What the person does in final review, once the change is made again cleanly
 export const FINAL_REVIEW = 'Your change is made again cleanly, and is open in its window. Try it a last time. '
@@ -163,4 +180,18 @@ export function releaseRefused(reason: unknown): string {
     return 'Your fix is still being made or checked. Press Looks good, release once it is ready.';
   }
   return 'Your change could not be released. Try again.';
+}
+
+// Why the first administrator was not added, by its fixed reason
+const ADMINISTRATOR: Record<string, string> = {
+  weak_password: 'Use a password of at least 12 characters.',
+  no_username: 'Type a user name.',
+  not_connected: 'Your AWS sign in ended. Connect to AWS from the menu, then press Add again.',
+  not_needed: 'Your application already has its administrator.'
+};
+
+export function administratorRefused(reason: unknown): string {
+  return typeof reason === 'string' && Object.hasOwn(ADMINISTRATOR, reason)
+    ? ADMINISTRATOR[reason]
+    : 'The administrator could not be added. Press Add to try again.';
 }

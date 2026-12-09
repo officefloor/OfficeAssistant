@@ -200,14 +200,9 @@ function AwsSection() {
         <button type="button" className="secondary" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
           {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
         </button>
-      ) : (
-        <button
-          type="button"
-          className={state === 'connecting' ? 'secondary' : undefined}
-          disabled={connect.isPending}
-          onClick={() => connect.mutate()}
-        >
-          {state === 'connecting' ? 'Open the sign in again' : 'Connect to AWS'}
+      ) : state === 'connecting' ? null : (
+        <button type="button" disabled={connect.isPending} onClick={() => connect.mutate()}>
+          Connect to AWS
         </button>
       )}
       {connect.isError && <p className="problem">Connecting to AWS could not start. Try again.</p>}

@@ -1,0 +1,133 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { AdministratorRefused, addAdministrator, chooseRegion, connectAws, fetchAws, type Release } from './api';
+import { administratorRefused, needsAws } from './failures';
+import { regionName, suggestRegion } from './regions';
+
+// While going live waits for AWS, its sign in is already open. This only opens
+// it again, should the person have closed it, and shows the wait is moving.
+export function ConnectAws() {
+  const queryClient = useQueryClient();
+  const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 }).data;
+  const connect = useMutation({
+    mutationFn: connectAws,
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['aws'] })
+  });
+  return (
+    <div className="connect-aws">
+      <div className="progress-track" role="progressbar" aria-label="Waiting for you to sign in to AWS">
+        <div className="progress-fill" />
+      </div>
+      {aws?.state === 'failed' && <p className="detail">AWS was not connected.</p>}
+      <button type="button" className="secondary" disabled={connect.isPending} onClick={() => connect.mutate()}>
+        Open the AWS window again
+      </button>
+    </div>
+  );
+}
+
+// Going live waits for the person to connect to AWS. The first time, where in
+// the world the application runs is set from the computer's time zone, as a
+// business's customers are usually near it, so nothing more is asked.
+export function GoingLive({ release }: { release: Release }) {
+  const queryClient = useQueryClient();
+  const region = suggestRegion(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const choose = useMutation({
+    mutationFn: () => chooseRegion(region),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['release'] })
+  });
+  const needsRegion = release.status === 'no_region';
+  useEffect(() => {
+    if (needsRegion && choose.isIdle) {
+      choose.mutate();
+    }
+  }, [needsRegion, choose.isIdle]);
+  return (
+    <div className="release-state going-live">
+      <p className="detail">Your change passed its security check, and is ready to go live.</p>
+      {needsRegion ? (
+        <>
+          <p className="detail">{`Setting your application to run in ${regionName(region)}, nearest you…`}</p>
+          {choose.isError ? (
+            <button type="button" onClick={() => choose.mutate()}>
+              Try again
+            </button>
+          ) : (
+            <div className="progress-track" role="progressbar" aria-label="Setting where your application runs">
+              <div className="progress-fill" />
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <p className="detail">{needsAws(release.status)}</p>
+          <ConnectAws />
+        </>
+      )}
+    </div>
+  );
+}
+
+// Once live, an application with sign in and no administrator asks the person
+// for its first administrator. Typed here, never seen by the AI.
+export function FirstAdministrator() {
+  const queryClient = useQueryClient();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const add = useMutation({
+    mutationFn: () => addAdministrator(username.trim(), password),
+    onSuccess: () => {
+      setPassword('');
+      setAgain('');
+      void queryClient.invalidateQueries({ queryKey: ['live'] });
+    },
+    onError: (error) => setProblem(administratorRefused(error instanceof AdministratorRefused ? error.reason : null))
+  });
+  const submit = () => {
+    if (password !== again) {
+      setProblem('The passwords differ. Type them again.');
+      return;
+    }
+    setProblem(null);
+    add.mutate();
+  };
+  return (
+    <form
+      className="release-state first-administrator"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <p className="detail">
+        Your application has sign in. Choose the user name and password of its first administrator, who looks after
+        it. Only you see them.
+      </p>
+      <label>
+        User name <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" />
+      </label>
+      <label>
+        Password{' '}
+        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+      </label>
+      <label>
+        Password again{' '}
+        <input type="password" value={again} onChange={(event) => setAgain(event.target.value)} autoComplete="new-password" />
+      </label>
+      <button type="submit" disabled={add.isPending}>
+        Add
+      </button>
+      {add.isPending && (
+        <>
+          <p className="detail">Adding your administrator to your live application…</p>
+          <div className="progress-track" role="progressbar" aria-label="Adding your administrator">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {problem && <p className="detail problem">{problem}</p>}
+    </form>
+  );
+}

@@ -1,0 +1,3 @@
+addAdministrator:
+  class: net.officefloor.assistant.ReleaseLogic
+  method: addAdministrator

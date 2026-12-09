@@ -1,0 +1,138 @@
+package net.officefloor.assistant;
+
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+
+import net.officefloor.build.mcp.Maven;
+import net.officefloor.build.mcp.OfficeBuildTools;
+import net.officefloor.build.mcp.PasswordPage;
+
+/**
+ * Takes the application live with OfficeBuild, run by OfficeAssistant itself,
+ * never through the AI: deploying with the person's AWS session, as
+ * {@link AwsConnection} keeps it, and pushing <code>main</code> to its
+ * CodeCommit repository.
+ *
+ * @author Daniel Sagenschneider
+ */
+public class GoingLive implements Release.Live {
+
+	/**
+	 * Indicates whether connected to AWS.
+	 */
+	private final BooleanSupplier connected;
+
+	/**
+	 * What deploying asked, unanswered, when the application has sign in and no
+	 * administrator, as OfficeCloud's sign in names it.
+	 */
+	static final String ADMINISTRATOR_PASSWORD = "administrator.password";
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param connected Indicates whether connected to AWS.
+	 */
+	public GoingLive(BooleanSupplier connected) {
+		this.connected = connected;
+	}
+
+	/**
+	 * Instantiate, connected as {@link AwsConnection} says.
+	 */
+	public GoingLive() {
+		this(() -> "connected".equals(AwsConnection.get().view().state()));
+	}
+
+	@Override
+	public boolean isConnected() {
+		return this.connected.getAsBoolean();
+	}
+
+	@Override
+	public void connect() {
+		try {
+			if (!"connecting".equals(AwsConnection.get().view().state())) {
+				AwsConnection.get().connect();
+			}
+		} catch (java.io.IOException | RuntimeException ex) {
+			System.err.println("AWS's sign in could not be opened: " + ex.getMessage());
+		}
+	}
+
+	@Override
+	public Answer deploy(Path folder) {
+		if (!this.isConnected()) {
+			return new Answer(Release.NOT_CONNECTED, null);
+		}
+		try (PasswordPage passwords = new PasswordPage()) {
+			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).deploy(null,
+					null, Map.of(), null, GoingLive::progress);
+			if (!outcome.isSuccess()) {
+				System.err.println("The application could not be deployed: " + outcome.getMessage());
+				return new Answer(this.isConnected() ? Release.DEPLOY_FAILED : Release.NOT_CONNECTED, null);
+			}
+			Object address = outcome.getDetails().get("address");
+			Object unanswered = outcome.getDetails().get("unanswered");
+			boolean isAdministratorNeeded = (unanswered instanceof java.util.List<?> names)
+					&& names.contains(ADMINISTRATOR_PASSWORD);
+			return new Answer(Release.DEPLOYED, (address == null) ? null : String.valueOf(address),
+					isAdministratorNeeded);
+		} catch (Exception ex) {
+			System.err.println("The application could not be deployed: " + ex.getMessage());
+			return new Answer(Release.DEPLOY_FAILED, null);
+		}
+	}
+
+	@Override
+	public Answer push(Path folder) {
+		if (!this.isConnected()) {
+			return new Answer(Release.NOT_CONNECTED, null);
+		}
+		try (PasswordPage passwords = new PasswordPage()) {
+			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).push(null,
+					GoingLive::progress);
+			Object status = outcome.getDetails().get("status");
+			if (outcome.isSuccess()) {
+				return new Answer(Release.PUSHED, null);
+			}
+			System.err.println("The code could not be kept: " + outcome.getMessage());
+			return new Answer(Release.NOT_CONNECTED.equals(status) ? Release.NOT_CONNECTED : Release.PUSH_FAILED,
+					null);
+		} catch (Exception ex) {
+			System.err.println("The code could not be kept: " + ex.getMessage());
+			return new Answer(Release.PUSH_FAILED, null);
+		}
+	}
+
+	@Override
+	public String addAdministrator(Path folder, String username, String password) {
+		if (!this.isConnected()) {
+			return Release.NOT_CONNECTED;
+		}
+		try (PasswordPage passwords = new PasswordPage()) {
+			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords)
+					.addUser(username, password, true, null, GoingLive::progress);
+			Object status = outcome.getDetails().get("status");
+			if (outcome.isSuccess()) {
+				return Release.ADDED;
+			} else if (Release.WEAK_PASSWORD.equals(status) || Release.NO_USERNAME.equals(status)) {
+				return (String) status;
+			}
+			System.err.println("The first administrator could not be added: " + outcome.getMessage());
+			return this.isConnected() ? Release.FAILED : Release.NOT_CONNECTED;
+		} catch (Exception ex) {
+			System.err.println("The first administrator could not be added: " + ex.getMessage());
+			return Release.FAILED;
+		}
+	}
+
+	/**
+	 * Writes what OfficeBuild is doing, for whoever looks after OfficeAssistant.
+	 */
+	private static void progress(String message) {
+		System.out.println("Going live: " + message);
+	}
+
+}

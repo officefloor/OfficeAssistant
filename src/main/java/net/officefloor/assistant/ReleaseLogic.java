@@ -6,6 +6,8 @@ import java.util.Locale;
 import java.util.Map;
 
 import net.officefloor.server.http.HttpStatus;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 import net.officefloor.server.http.ServerHttpConnection;
 
 /**
@@ -23,6 +25,8 @@ public class ReleaseLogic {
 	 * Value of <code>large</code> once the person was warned and went on.
 	 */
 	private static final String LARGE_WANTED = "wanted";
+
+	private static final JsonMapper mapper = JsonMapper.builder().build();
 
 	/**
 	 * Answers <code>POST /api/release</code>: starts releasing the change being
@@ -129,6 +133,98 @@ public class ReleaseLogic {
 			return;
 		}
 		AiSessionLogic.writeJson(connection, 200, review);
+	}
+
+	/**
+	 * Answers <code>POST /api/release/region</code>: the person chose the Region
+	 * the application runs in, <code>{"region":"ap-southeast-2"}</code>, while
+	 * going live waits for it. Answers <code>204</code> once chosen, so going
+	 * live carries on when connected to AWS, else a status and its fixed
+	 * reason.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void chooseRegion(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		if (folder == null) {
+			reason(connection, 409, Release.Status.NOT_RELEASING);
+			return;
+		}
+		String region;
+		try {
+			region = mapper.readTree(connection.getRequest().getEntity().readAllBytes()).path("region").asString("");
+		} catch (JacksonException ex) {
+			region = "";
+		}
+		Release.Status status = Release.get().chooseRegion(folder, region);
+		switch (status) {
+		case STARTED:
+			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+			break;
+		case FAILED:
+			reason(connection, 400, status);
+			break;
+		default:
+			reason(connection, 409, status);
+			break;
+		}
+	}
+
+	/**
+	 * Answers <code>GET /api/release/live</code>: where the application is live,
+	 * <code>{"address":"https://..."}</code>, or <code>404</code> when not
+	 * known.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getLive(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		Release.Deployed deployed = (folder == null) ? null : Release.deployed(folder);
+		if (deployed == null) {
+			connection.getResponse().setStatus(HttpStatus.NOT_FOUND);
+			return;
+		}
+		AiSessionLogic.writeJson(connection, 200, deployed);
+	}
+
+	/**
+	 * Answers <code>POST /api/release/administrator</code>: the person typed the
+	 * first administrator of the live application,
+	 * <code>{"username":"owner","password":"..."}</code>. The password is never
+	 * written down, nor seen by the AI. Answers <code>204</code> once added,
+	 * else its fixed reason: <code>weak_password</code>,
+	 * <code>no_username</code>, <code>not_connected</code>,
+	 * <code>not_needed</code> or <code>failed</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void addAdministrator(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		if (folder == null) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", Release.NOT_NEEDED));
+			return;
+		}
+		String username;
+		String password;
+		try {
+			tools.jackson.databind.JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			username = body.path("username").asString("").strip();
+			password = body.path("password").asString("");
+		} catch (JacksonException ex) {
+			username = "";
+			password = "";
+		}
+		String status = Release.get().addAdministrator(folder, username, password);
+		if (Release.ADDED.equals(status)) {
+			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+		} else {
+			AiSessionLogic.writeJson(connection,
+					Release.WEAK_PASSWORD.equals(status) || Release.NO_USERNAME.equals(status) ? 400 : 409,
+					Map.of("reason", status));
+		}
 	}
 
 	private static void reason(ServerHttpConnection connection, int status, Release.Status reason)

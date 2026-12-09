@@ -362,11 +362,12 @@ export async function retryProjects(): Promise<void> {
 export interface Release {
   // Number of the run, so each is seen once
   run: number;
-  stage: 'tests' | 'clean_code' | 'review' | 'security' | 'ready' | null;
+  stage: 'tests' | 'clean_code' | 'review' | 'security' | 'going_live' | 'ready' | null;
   // Try of the stage, from 1, while running
   attempt: number;
-  // 'ready' waits in final review, and 'live' went live once secured
-  outcome: 'none' | 'running' | 'ready' | 'live' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
+  // 'ready' waits in final review, 'needs_aws' waits for AWS to go live, and
+  // 'live' went live once secured
+  outcome: 'none' | 'running' | 'ready' | 'needs_aws' | 'live' | 'went_back' | 'paused' | 'cancelling' | 'cancelled';
   status: string | null;
   // What OfficeAssistant last said while releasing
   message: string | null;
@@ -377,6 +378,62 @@ export interface Release {
   said: string[];
   // While running: the seconds this try has taken
   seconds: number;
+}
+
+// The person chose the Region the application runs in, as going live waits for it
+export async function chooseRegion(region: string): Promise<void> {
+  const response = await fetch('/api/release/region', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ region })
+  });
+  if (!response.ok) {
+    throw new Error(`The Region was not chosen (${response.status})`);
+  }
+}
+
+// Where the application is live, and whether its first administrator is still
+// to be added, or null when not live
+export interface Live {
+  address: string | null;
+  administratorNeeded: boolean;
+}
+
+export async function fetchLive(): Promise<Live | null> {
+  const response = await fetch('/api/release/live');
+  if (!response.ok) {
+    return null;
+  }
+  const live: { address?: unknown; administratorNeeded?: unknown } = await response.json();
+  return {
+    address: typeof live.address === 'string' ? live.address : null,
+    administratorNeeded: live.administratorNeeded === true
+  };
+}
+
+// The first administrator could not be added. Only the reason says why.
+export class AdministratorRefused extends Error {
+  constructor(readonly reason: string) {
+    super(`The administrator was not added (${reason})`);
+  }
+}
+
+// Adds the first administrator of the live application, with what the person typed
+export async function addAdministrator(username: string, password: string): Promise<void> {
+  const response = await fetch('/api/release/administrator', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  });
+  if (!response.ok) {
+    let reason = 'failed';
+    try {
+      reason = ((await response.json()) as { reason?: string }).reason ?? 'failed';
+    } catch {
+      // The reason is not known
+    }
+    throw new AdministratorRefused(reason);
+  }
 }
 
 export async function fetchRelease(): Promise<Release> {

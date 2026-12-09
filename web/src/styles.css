@@ -872,3 +872,39 @@ p.problem {
 .settings-menu .aws .progress-track {
   margin-bottom: 0.75rem;
 }
+
+/* Going live waits for the person to connect to AWS */
+.connect-aws {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.connect-aws > .detail,
+.connect-aws > .progress-track {
+  flex-basis: 100%;
+}
+
+/* The first administrator of the live application */
+.first-administrator {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.first-administrator > .detail,
+.first-administrator > .progress-track {
+  flex-basis: 100%;
+}
+
+.first-administrator input {
+  font: inherit;
+  padding: 0.3rem 0.4rem;
+}
+
+.first-administrator > .problem {
+  color: var(--problem);
+}

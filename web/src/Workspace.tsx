@@ -26,8 +26,10 @@ import {
   type Review,
   VoiceProblem,
   type AiEvent,
-  type Change
+  type Change,
+  fetchLive
 } from './api';
+import { ConnectAws, FirstAdministrator, GoingLive } from './GoingLive';
 import {
   answerFailure,
   applicationFailure,
@@ -36,7 +38,7 @@ import {
   releasePaused,
   releaseCancelled,
   cancelWarning,
-  RELEASE_LIVE,
+  releaseLive,
   FINAL_REVIEW,
   FIX_CHECKED,
   releaseRefused,
@@ -136,7 +138,8 @@ function CancelMark() {
 const RELEASE_STAGES: Record<string, { step: number; doing: string }> = {
   tests: { step: 1, doing: 'Writing tests from what you asked for and what you tried…' },
   clean_code: { step: 2, doing: 'Making your change again, cleanly…' },
-  security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' }
+  security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' },
+  going_live: { step: 4, doing: 'Putting your application on AWS, for everyone to use…' }
 };
 
 // How much of the change's code its tests ran, in words, when measured
@@ -161,7 +164,9 @@ const RELEASE_DOING: Record<string, string> = {
   request: 'Trying to break in to your application…',
   checking: 'Checking what was done. This can take a few minutes…',
   checking_again: 'A test did not pass, so checking once more, in case it was only a hiccup…',
-  starting: 'Starting your application, to check it is safe from attack…'
+  starting: 'Starting your application, to check it is safe from attack…',
+  deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
+  keeping_code: 'Keeping your code safe in your AWS account…'
 };
 
 function releaseDoing(doing: unknown): string {
@@ -388,6 +393,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     enabled: stage === 'prototyping' || stage === 'releasing'
   }).data;
   const [pressingRelease, setPressingRelease] = useState(false);
+  // Where the application is live, and whether its first administrator is still to be added
+  const live = useQuery({ queryKey: ['live'], queryFn: fetchLive, refetchInterval: 10000 }).data;
   // The run seen running, so its end is shown once, and not again on reloading
   const releaseSeen = useRef(0);
   // The stage the run was seen in, so its end says what to do next
@@ -464,9 +471,20 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
       setEntries((current) => [...current, { key: String(nextKey.current++), kind: 'error', text: releaseCancelled(release.stage) }]);
     }
     // What to do next, said as any answer is, as the person must act
-    const next = release.outcome === 'live'
-      ? RELEASE_LIVE
-      : release.outcome === 'ready' && release.stage === 'review'
+    if (release.outcome === 'live') {
+      // Said once where it is live is known
+      void queryClient.invalidateQueries({ queryKey: ['live'] });
+      void fetchLive().then((live) => {
+        const text = releaseLive(live?.address ?? null);
+        const key = String(nextKey.current++);
+        setEntries((current) => [...current, { key, kind: 'answer', text }]);
+        if (isReadingAloud()) {
+          following.current = true;
+          say(text, followReading(() => shownEntries.current.get(key)));
+        }
+      });
+    }
+    const next = release.outcome === 'ready' && release.stage === 'review'
         ? releaseSeenStage.current === 'review' ? FIX_CHECKED : FINAL_REVIEW
         : null;
     if (next) {
@@ -967,7 +985,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
   const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
   // Cancelled from where Release was, while running or paused
-  const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused';
+  const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
@@ -1023,8 +1041,11 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
           {releasing && release?.outcome === 'paused' && (
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
+              {release.status === 'not_connected' && <ConnectAws />}
             </div>
           )}
+          {releasing && release?.outcome === 'needs_aws' && <GoingLive release={release} />}
+          {!releasing && live?.administratorNeeded && <FirstAdministrator />}
           {releasing && release?.outcome === 'cancelling' && (
             <div className="release-state">
               <p className="detail">Cancelling the release, and putting your change back as it was…</p>
@@ -1033,11 +1054,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               </div>
             </div>
           )}
-          {releasing && release?.outcome !== 'ready' && release?.outcome !== 'paused' && release?.outcome !== 'cancelling' && (
+          {releasing && release?.outcome !== 'ready' && release?.outcome !== 'paused' && release?.outcome !== 'cancelling'
+            && release?.outcome !== 'needs_aws' && (
             <div className="release-state">
               <p className="detail">
                 {release?.stage === 'review' ? REVIEW_DOING : 'Getting your change ready to go live.'}
-                {releaseStage && ` Step ${releaseStage.step} of 3: ${releaseStage.doing}`}
+                {releaseStage && ` Step ${releaseStage.step} of 4: ${releaseStage.doing}`}
               </p>
               {release?.outcome === 'running' && release.status !== 'busy' && (
                 <p className="detail release-doing">

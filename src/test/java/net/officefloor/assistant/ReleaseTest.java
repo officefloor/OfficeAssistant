@@ -213,6 +213,15 @@ public class ReleaseTest {
 
 	private Release release;
 
+	/**
+	 * The application's <code>pom.xml</code>, naming it for OfficeBuild.
+	 */
+	private static class ProjectTestPlugin {
+		static final String POM = "<build><plugins><plugin><groupId>net.officefloor.build</groupId>"
+				+ "<artifactId>officebuild-maven-plugin</artifactId><configuration><application>shop</application>"
+				+ "</configuration></plugin></plugins></build>";
+	}
+
 	@BeforeEach
 	public void setUp() throws Exception {
 		Path questions = this.folder.resolve("questions.json");
@@ -1372,13 +1381,212 @@ public class ReleaseTest {
 		this.git("reset", "--quiet", "--hard", "HEAD^1");
 		this.git("switch", "--quiet", "release/" + ID);
 		this.release = this.release();
-		assertEquals(new Release.Reached(ID, Release.Stage.READY), Release.reached(new Git(this.project)));
+		assertEquals(new Release.Reached(ID, Release.Stage.GOING_LIVE), Release.reached(new Git(this.project)));
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
 		this.runCaptured();
 		assertEquals("main", this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
 		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	/**
+	 * Stands in for going live on AWS.
+	 */
+	private static class StandInLive implements Release.Live {
+
+		private volatile boolean connected = true;
+
+		private volatile Boolean regionChosen = null;
+
+		private final List<String> deploys = new ArrayList<>(), pushes = new ArrayList<>();
+
+		private final List<String> deployed = new ArrayList<>(), pushed = new ArrayList<>();
+
+		private volatile boolean administratorNeeded = false;
+
+		private final java.util.concurrent.atomic.AtomicInteger connects = new java.util.concurrent.atomic.AtomicInteger();
+
+		@Override
+		public void connect() {
+			this.connects.incrementAndGet();
+		}
+
+		private final List<String> administrators = new ArrayList<>();
+
+		@Override
+		public String addAdministrator(Path folder, String username, String password) {
+			this.administrators.add(username + ":" + password);
+			return (password.length() < 12) ? Release.WEAK_PASSWORD : Release.ADDED;
+		}
+
+		@Override
+		public boolean isConnected() {
+			return this.connected;
+		}
+
+		@Override
+		public boolean isRegionChosen(Git git) throws Git.GitException {
+			return (this.regionChosen != null) ? this.regionChosen : Release.isRegionChosen(git);
+		}
+
+		@Override
+		public Answer deploy(Path folder) {
+			String status = this.deploys.isEmpty() ? Release.DEPLOYED : this.deploys.remove(0);
+			this.deployed.add(status);
+			if (Release.NOT_CONNECTED.equals(status)) {
+				this.connected = false;
+			}
+			return new Answer(status, "https://live.example.com", this.administratorNeeded);
+		}
+
+		@Override
+		public Answer push(Path folder) {
+			String status = this.pushes.isEmpty() ? Release.PUSHED : this.pushes.remove(0);
+			this.pushed.add(status);
+			return new Answer(status, null);
+		}
+	}
+
+	@Test
+	public void goesLiveOnceConnectedInTheRegionChosen() throws Exception {
+		StandInLive live = new StandInLive();
+		live.connected = false;
+		this.release.live(live);
+		this.ready();
+		String main = this.git("rev-parse", "main").get(0);
+
+		// Looks good, so secured, then waits for AWS
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "needs_aws", Release.NOT_CONNECTED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertTrue(live.deployed.isEmpty(), "Nothing deployed yet");
+		assertEquals(1, live.connects.get(), "AWS's sign in opened for the person");
+
+		// Connected, so the Region is asked the first time
+		live.connected = true;
+		view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("needs_aws", Release.NO_REGION), Arrays.asList(view.outcome(), view.status()));
+		this.write("pom.xml", "<project>" + ProjectTestPlugin.POM + "</project>\n");
+		assertEquals(Release.Status.FAILED, this.release.chooseRegion(this.project, "not a region"));
+		assertEquals(Release.Status.STARTED, this.release.chooseRegion(this.project, "eu-west-2"));
+		assertTrue(Files.readString(this.project.resolve("pom.xml")).contains("<region>eu-west-2</region>"));
+		assertEquals(List.of("Run the application in eu-west-2"), this.git("log", "-1", "--format=%s"));
+
+		// Chosen, so it goes live
+		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
+		this.runCaptured();
+		assertEquals(List.of(Release.DEPLOYED), live.deployed);
+		assertEquals(List.of(Release.PUSHED), live.pushed);
+		assertEquals("main", this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
+		assertEquals(main, this.git("rev-parse", "HEAD^1").get(0));
+		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("https://live.example.com", Release.liveAddress(this.project));
+
+		// The Region stays chosen for the next change
+		assertTrue(Release.isRegionChosen(new Git(this.project)));
+	}
+
+	@Test
+	public void cancelledWhileWaitingForAwsKeepsTheCleanChange() throws Exception {
+		StandInLive live = new StandInLive();
+		live.connected = false;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("needs_aws", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(Release.Status.CANCELLING, this.release.cancel(this.project, PROJECT));
+		this.runCaptured();
+		assertEquals("cancelled", this.release.view(this.project, PROJECT).outcome());
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void asksForTheFirstAdministratorOnceLive() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.administratorNeeded = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(new Release.Deployed("https://live.example.com", true), Release.deployed(this.project));
+
+		// Checked, then added, and not asked again
+		assertEquals(Release.WEAK_PASSWORD, this.release.addAdministrator(this.project, "owner", "short"));
+		assertTrue(Release.deployed(this.project).isAdministratorNeeded(), "Still needed");
+		assertEquals(Release.ADDED, this.release.addAdministrator(this.project, "owner", "a-long-password"));
+		assertEquals(new Release.Deployed("https://live.example.com", false), Release.deployed(this.project));
+		assertEquals(Release.NOT_NEEDED, this.release.addAdministrator(this.project, "owner", "a-long-password"));
+		assertEquals(2, live.administrators.size());
+		assertFalse(Files.readString(this.project.resolve(".release/live.json")).contains("a-long-password"),
+				"Never written down");
+	}
+
+	@Test
+	public void sessionEndingPausesUntilConnectedAgain() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.deploys.add(Release.NOT_CONNECTED);
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.NOT_CONNECTED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals("paused", this.release.view(this.project, PROJECT).outcome(), "Waits while not connected");
+		assertEquals(1, live.connects.get(), "AWS's sign in opened again");
+		assertTrue(this.captured.isEmpty());
+
+		// Connected again, so it carries on, with its next try
+		live.connected = true;
+		view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("running", "2"), Arrays.asList(view.outcome(), String.valueOf(view.attempt())));
+		this.runCaptured();
+		assertEquals(List.of(Release.NOT_CONNECTED, Release.DEPLOYED), live.deployed);
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void codeNotKeptTakesMainBackThenGoesBack() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.pushes.addAll(List.of(Release.PUSH_FAILED, Release.PUSH_FAILED, Release.PUSH_FAILED));
+		this.release.live(live);
+		this.ready();
+		String main = this.git("rev-parse", "main").get(0);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.PUSH_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(3, live.deployed.size(), "Three tries");
+		assertEquals(main, this.git("rev-parse", "main").get(0), "main taken back");
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void deployFailingThriceGoesBack() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.deploys.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.DEPLOY_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(live.pushed.isEmpty(), "Never kept what was not deployed");
+		this.assertTakenBack();
 	}
 
 	@Test

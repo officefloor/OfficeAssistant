@@ -1,0 +1,3 @@
+chooseRegion:
+  class: net.officefloor.assistant.ReleaseLogic
+  method: chooseRegion

@@ -79,7 +79,14 @@ public class Release {
 		SECURITY,
 
 		/**
-		 * Every stage passed, so the release branch goes live.
+		 * Going live, on the release branch: deployed to AWS, then merged to
+		 * {@link Git#MAIN} and pushed to where the code is kept. Waits first for
+		 * the person to connect to AWS, and the first time to choose the Region.
+		 */
+		GOING_LIVE,
+
+		/**
+		 * Every stage passed, so the change is live.
 		 */
 		READY;
 
@@ -113,6 +120,12 @@ public class Release {
 		 * cleanly.
 		 */
 		READY,
+
+		/**
+		 * Security passed, so the change waits for the person to connect to AWS,
+		 * and the first time to choose the Region, before it goes live.
+		 */
+		NEEDS_AWS,
 
 		/**
 		 * Every stage passed, so the change went live.
@@ -319,6 +332,189 @@ public class Release {
 	 * attacks it running.
 	 */
 	public static final String STARTING = "starting";
+
+	/**
+	 * What is being done while OfficeAssistant deploys the application to AWS.
+	 */
+	public static final String DEPLOYING = "deploying";
+
+	/**
+	 * What is being done while OfficeAssistant keeps the code where it is kept.
+	 */
+	public static final String KEEPING_CODE = "keeping_code";
+
+	/**
+	 * Status of going live while not connected to AWS.
+	 */
+	public static final String NOT_CONNECTED = "not_connected";
+
+	/**
+	 * Status of going live before the person chose the Region.
+	 */
+	public static final String NO_REGION = "no_region";
+
+	/**
+	 * Status of going live when deploying failed.
+	 */
+	public static final String DEPLOY_FAILED = "deploy_failed";
+
+	/**
+	 * Status of going live when keeping the code failed.
+	 */
+	public static final String PUSH_FAILED = "push_failed";
+
+	/**
+	 * {@link Live.Answer} once deployed.
+	 */
+	public static final String DEPLOYED = "deployed";
+
+	/**
+	 * {@link Live.Answer} once the code is kept.
+	 */
+	public static final String PUSHED = "pushed";
+
+	/**
+	 * Value of {@link #TRAILER} on the commit choosing the Region.
+	 */
+	static final String REGION = "region";
+
+	/**
+	 * No first administrator is needed.
+	 */
+	public static final String NOT_NEEDED = "not_needed";
+
+	/**
+	 * The first administrator was added.
+	 */
+	public static final String ADDED = "added";
+
+	/**
+	 * The first administrator's password is too short.
+	 */
+	public static final String WEAK_PASSWORD = "weak_password";
+
+	/**
+	 * The first administrator was given no user name.
+	 */
+	public static final String NO_USERNAME = "no_username";
+
+	/**
+	 * File keeping where the application is live, in {@link #WORK_FOLDER}.
+	 */
+	public static final String LIVE_FILE = "live.json";
+
+	/**
+	 * Takes the application live, on AWS, without the AI.
+	 */
+	public interface Live {
+
+		/**
+		 * What a step of going live answered.
+		 *
+		 * @param status  {@link #DEPLOYED}, {@link #PUSHED},
+		 *                {@link #NOT_CONNECTED}, or another failure.
+		 * @param address Where the application is, once deployed, or
+		 *                <code>null</code>.
+		 * @param isAdministratorNeeded Whether, once deployed, the application has
+		 *                              sign in and no administrator, so the person
+		 *                              is asked for one.
+		 */
+		record Answer(String status, String address, boolean isAdministratorNeeded) {
+
+			/**
+			 * Instantiate, with no administrator needed.
+			 *
+			 * @param status  Status.
+			 * @param address Address, or <code>null</code>.
+			 */
+			public Answer(String status, String address) {
+				this(status, address, false);
+			}
+		}
+
+		/**
+		 * Indicates whether the person is connected to AWS.
+		 *
+		 * @return <code>true</code> if connected.
+		 */
+		boolean isConnected();
+
+		/**
+		 * Opens AWS's sign in for the person, where they sign in, or make an
+		 * account, so going live carries on once connected. Nothing is opened
+		 * again while the sign in is open.
+		 */
+		default void connect() {
+			// Nothing to open
+		}
+
+		/**
+		 * Indicates whether the Region is chosen.
+		 *
+		 * @param git {@link Git} of the project.
+		 * @return <code>true</code> if chosen.
+		 * @throws Git.GitException If Git fails.
+		 */
+		default boolean isRegionChosen(Git git) throws Git.GitException {
+			return Release.isRegionChosen(git);
+		}
+
+		/**
+		 * Deploys the application, as on the release branch, to AWS.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Answer}.
+		 */
+		Answer deploy(Path folder);
+
+		/**
+		 * Pushes {@link Git#MAIN} to where the code is kept.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Answer}.
+		 */
+		Answer push(Path folder);
+
+		/**
+		 * Adds the first administrator of the deployed application, with the
+		 * user name and password the person typed.
+		 *
+		 * @param folder   Folder of the project.
+		 * @param username User name.
+		 * @param password Password, never written down.
+		 * @return {@link #ADDED}, {@link #NOT_CONNECTED}, {@link #WEAK_PASSWORD},
+		 *         {@link #NO_USERNAME} or {@link #FAILED}.
+		 */
+		default String addAdministrator(Path folder, String username, String password) {
+			return ADDED;
+		}
+
+		/**
+		 * Always connected, and every step works, for tests not of going live.
+		 */
+		Live WORKS = new Live() {
+
+			@Override
+			public boolean isConnected() {
+				return true;
+			}
+
+			@Override
+			public boolean isRegionChosen(Git git) {
+				return true;
+			}
+
+			@Override
+			public Answer deploy(Path folder) {
+				return new Answer(DEPLOYED, null);
+			}
+
+			@Override
+			public Answer push(Path folder) {
+				return new Answer(PUSHED, null);
+			}
+		};
+	}
 
 	/**
 	 * Told what the AI does during its turn, so the person sees it working.
@@ -680,7 +876,7 @@ public class Release {
 	 * The AI's reasons that pause the run, as they are not the change's, and
 	 * trying again at once can not help.
 	 */
-	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT);
+	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -737,6 +933,11 @@ public class Release {
 				}
 
 				@Override
+				public void stop(Path folder) {
+					Application.get().stop();
+				}
+
+				@Override
 				public void run(Path folder) {
 					Application.get().start(Projects.get().trying(), Projects.get().version());
 					try {
@@ -752,7 +953,7 @@ public class Release {
 				Thread thread = new Thread(run, "Releasing");
 				thread.setDaemon(true);
 				thread.start();
-			});
+			}).live(new GoingLive());
 		}
 		return singleton;
 	}
@@ -779,7 +980,7 @@ public class Release {
 		String id = Change.releaseId(branch);
 		if (id != null) {
 			List<String> passed = git.trailers(TRAILER, Git.MAIN + "..HEAD");
-			Stage stage = passed.contains(Stage.SECURITY.id()) ? Stage.READY
+			Stage stage = passed.contains(Stage.SECURITY.id()) ? Stage.GOING_LIVE
 					: passed.contains(Stage.CLEAN_CODE.id()) ? Stage.REVIEW : Stage.CLEAN_CODE;
 			return new Reached(id, stage);
 		}
@@ -961,6 +1162,11 @@ public class Release {
 	 * {@link Tools}.
 	 */
 	private final Tools tools;
+
+	/**
+	 * {@link Live}.
+	 */
+	private volatile Live live = Live.WORKS;
 
 	/**
 	 * Obtains the AI's provider, such as <code>claude</code>.
@@ -1177,6 +1383,26 @@ public class Release {
 		default void run(Path folder) {
 			// Nothing run
 		}
+
+		/**
+		 * Stops the application, so it is built to be deployed.
+		 *
+		 * @param folder Folder of the project.
+		 */
+		default void stop(Path folder) {
+			// Nothing run
+		}
+	}
+
+	/**
+	 * Specifies how the application goes live.
+	 *
+	 * @param live {@link Live}.
+	 * @return <code>this</code>.
+	 */
+	public Release live(Live live) {
+		this.live = live;
+		return this;
 	}
 
 	synchronized void busyWait(Duration wait) {
@@ -1406,7 +1632,11 @@ public class Release {
 							Outcome.READY.name().toLowerCase(Locale.ROOT), null, same ? this.message : null);
 				} else if (reached != null) {
 					Paused paused = paused(folder);
-					if ((paused != null) && (paused.stage() == reached.stage())) {
+					if ((paused != null) && (paused.stage() == Stage.GOING_LIVE)
+							&& NOT_CONNECTED.equals(paused.reason()) && this.live.isConnected()) {
+						// Connected to AWS again, so going live carries on
+						run = this.begin(folder, project, reached.id(), paused);
+					} else if ((paused != null) && (paused.stage() == reached.stage())) {
 						// Waits for the person to carry on, even after a restart
 						if (!project.equals(this.project) || (this.outcome != Outcome.PAUSED)) {
 							this.project = project;
@@ -1418,7 +1648,22 @@ public class Release {
 						this.status = paused.reason();
 						return this.current();
 					}
-					run = this.begin(folder, project, reached.id(), reached.stage());
+					if (run == null) {
+						String needs = null;
+						try {
+							needs = (reached.stage() == Stage.GOING_LIVE) ? this.needs(new Git(folder)) : null;
+						} catch (Git.GitException ex) {
+							needs = NOT_CONNECTED;
+						}
+						if (needs != null) {
+							// Waits for the person to connect to AWS, or choose the Region
+							boolean same = project.equals(this.project) && (this.outcome == Outcome.NEEDS_AWS);
+							return new View(same ? this.run : 0, Stage.GOING_LIVE.id(), 0,
+									Outcome.NEEDS_AWS.name().toLowerCase(Locale.ROOT), needs,
+									same ? this.message : null);
+						}
+						run = this.begin(folder, project, reached.id(), reached.stage());
+					}
 				} else if (!project.equals(this.project) || ((this.outcome != Outcome.WENT_BACK)
 						&& (this.outcome != Outcome.CANCELLED) && (this.outcome != Outcome.LIVE))) {
 					return new View(0, null, 0, Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null);
@@ -1524,12 +1769,13 @@ public class Release {
 					return Status.FAILED;
 				}
 				// From final review, or after it, the code made again cleanly is kept
-				boolean reviewed = (reached != null) && (reached.stage() == Stage.REVIEW);
+				boolean inReview = (reached != null) && (reached.stage() == Stage.REVIEW);
+				boolean reviewed = inReview || ((reached != null) && (reached.stage() == Stage.GOING_LIVE));
 				Paused paused = (reached == null) ? null : paused(folder);
-				if ((reached == null) || (reviewed && (paused == null))) {
+				if ((reached == null) || (inReview && (paused == null))) {
 					return Status.NOT_RELEASING;
 				}
-				Stage stage = reviewed ? paused.stage() : reached.stage();
+				Stage stage = inReview ? paused.stage() : reached.stage();
 				this.running = true;
 				this.cancelled = true;
 				++this.run;
@@ -1819,7 +2065,8 @@ public class Release {
 				git.commitAll("Keep what was tried of the change " + id + " before its release",
 						this.author(Person.OFFICEASSISTANT));
 			}
-			for (; (stage != Stage.REVIEW) && (stage != Stage.READY); stage = Stage.values()[stage.ordinal() + 1]) {
+			for (; (stage != Stage.REVIEW) && (stage != Stage.GOING_LIVE)
+					&& (stage != Stage.READY); stage = Stage.values()[stage.ordinal() + 1]) {
 				boolean first = (stage == from.stage());
 				Tried tried = this.tryStage(folder, git, project, id, stage, first ? from.attempt() : 1,
 						first ? from.failed() : null, carryOn && first);
@@ -1844,7 +2091,26 @@ public class Release {
 				return;
 			}
 			// Approved by the person, then secured, so it goes live
-			this.live(git, id);
+			boolean first = (stage == from.stage());
+			Tried tried = this.goLive(folder, git, id, first ? from.attempt() : 1, first ? from.failed() : null);
+			if (tried == null) {
+				// Waiting for the person to connect to AWS, or choose the Region
+				return;
+			}
+			if (tried.paused()) {
+				paused = true;
+				return;
+			}
+			if (this.isCancelled()) {
+				this.back(git, folder, id, stage);
+				this.finish(folder, Outcome.CANCELLED, stage, null);
+				return;
+			}
+			if (!tried.passed()) {
+				this.back(git, folder, id, stage);
+				this.finish(folder, Outcome.WENT_BACK, stage, tried.status());
+				return;
+			}
 			this.finish(folder, Outcome.LIVE, Stage.READY, null);
 		} catch (Git.GitException | IOException | RuntimeException | InterruptedException ex) {
 			System.err.println("The release could not be run: " + ex.getMessage());
@@ -1950,7 +2216,8 @@ public class Release {
 	 * its fixes.
 	 */
 	private void back(Git git, Path folder, String id, Stage stage) throws Git.GitException, IOException {
-		if ((stage == Stage.REVIEW) || (stage == Stage.SECURITY) || (stage == Stage.READY)) {
+		if ((stage == Stage.REVIEW) || (stage == Stage.SECURITY) || (stage == Stage.GOING_LIVE)
+				|| (stage == Stage.READY)) {
 			this.takeBack(git, folder, id);
 		} else {
 			this.goBack(git, folder, id);
@@ -1959,26 +2226,232 @@ public class Release {
 
 	/**
 	 * <p>
-	 * Goes live: the release branch is merged into {@link Git#MAIN}, and
-	 * removed, as all it holds is then in {@link Git#MAIN}.
+	 * Tries going live, up to {@link #TRIES} times in all: the release branch is
+	 * deployed to AWS, then merged into {@link Git#MAIN}, which is pushed to
+	 * where the code is kept. The release branch is then removed, as all it
+	 * holds is in {@link Git#MAIN}. A push that fails takes {@link Git#MAIN}
+	 * back, as nothing left the computer.
 	 * <p>
-	 * This is the first step of going live. Pushing to where the code is kept,
-	 * and deploying, come after.
+	 * It waits first for the person to connect to AWS, and the first time to
+	 * choose the Region. The AWS session ending during a try pauses, so the
+	 * person connects again, and the next try carries on.
+	 *
+	 * @return {@link Tried}, or <code>null</code> when waiting for the person.
 	 */
-	private void live(Git git, String id) throws Git.GitException {
+	private Tried goLive(Path folder, Git git, String id, int from, String failed)
+			throws Git.GitException, IOException, InterruptedException {
+		String needs = this.needs(git);
+		if (needs != null) {
+			if (NOT_CONNECTED.equals(needs)) {
+				// The person signs in, or makes an account, and nothing more
+				this.live.connect();
+			}
+			this.finish(folder, Outcome.NEEDS_AWS, Stage.GOING_LIVE, needs);
+			return null;
+		}
 		String releaseBranch = Change.RELEASE_BRANCH + id;
 		if (!git.isClean()) {
 			git.commitAll("Keep what was tried of the change " + id + " before going live",
 					this.author(Person.OFFICEASSISTANT));
 		}
-		git.switchTo(Git.MAIN);
-		try {
-			git.merge(releaseBranch, "Go live with the change " + id, this.author(Person.OFFICEASSISTANT));
-		} catch (Git.GitException ex) {
-			git.switchTo(releaseBranch);
-			throw ex;
+		String status = failed;
+		for (int attempt = from; attempt <= TRIES; attempt++) {
+			if (this.isCancelled()) {
+				break;
+			}
+			this.progress(Stage.GOING_LIVE, attempt, status);
+
+			// Deployed from the release branch, as built
+			this.doing(DEPLOYING);
+			this.tools.stop(folder);
+			Live.Answer deployed = this.live.deploy(folder);
+			if (!DEPLOYED.equals(deployed.status())) {
+				status = NOT_CONNECTED.equals(deployed.status()) ? NOT_CONNECTED : DEPLOY_FAILED;
+				if (this.isPausedToConnect(folder, attempt, status)) {
+					return new Tried(false, true, status);
+				}
+				continue;
+			}
+
+			// Merged, then the code kept, else taken back
+			this.doing(KEEPING_CODE);
+			String before = git.commit(Git.MAIN);
+			git.switchTo(Git.MAIN);
+			try {
+				git.merge(releaseBranch, "Go live with the change " + id + "\n\n" + TRAILER + ": "
+						+ Stage.GOING_LIVE.id(), this.author(Person.OFFICEASSISTANT));
+			} catch (Git.GitException ex) {
+				git.switchTo(releaseBranch);
+				throw ex;
+			}
+			Live.Answer pushed = this.live.push(folder);
+			if (!PUSHED.equals(pushed.status())) {
+				git.resetTo(before);
+				git.switchTo(releaseBranch);
+				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
+				if (this.isPausedToConnect(folder, attempt, status)) {
+					return new Tried(false, true, status);
+				}
+				continue;
+			}
+			git.deleteBranch(releaseBranch);
+			this.liveAt(folder, deployed.address(), deployed.isAdministratorNeeded());
+			return new Tried(true, false, PASSED);
 		}
-		git.deleteBranch(releaseBranch);
+		return new Tried(false, false, status);
+	}
+
+	/**
+	 * Pauses for the person to connect to AWS again, when the session ended
+	 * and a try is left.
+	 */
+	private boolean isPausedToConnect(Path folder, int attempt, String status) throws IOException {
+		if (NOT_CONNECTED.equals(status) && (attempt < TRIES)
+				&& this.pause(folder, new Paused(Stage.GOING_LIVE, attempt + 1, status, NOT_CONNECTED))) {
+			this.live.connect();
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Obtains what going live waits for the person to do first.
+	 *
+	 * @return {@link #NOT_CONNECTED}, {@link #NO_REGION}, or <code>null</code>
+	 *         when nothing.
+	 */
+	private String needs(Git git) throws Git.GitException {
+		if (!this.live.isConnected()) {
+			return NOT_CONNECTED;
+		}
+		return this.live.isRegionChosen(git) ? null : NO_REGION;
+	}
+
+	/**
+	 * Indicates whether the Region is chosen: an earlier change went live, or
+	 * the person chose it in this release.
+	 *
+	 * @param git {@link Git} of the project.
+	 * @return <code>true</code> if chosen.
+	 * @throws Git.GitException If Git fails.
+	 */
+	static boolean isRegionChosen(Git git) throws Git.GitException {
+		return git.trailers(TRAILER, Git.MAIN).contains(Stage.GOING_LIVE.id())
+				|| git.trailers(TRAILER, Git.MAIN + "..HEAD").contains(REGION);
+	}
+
+	/**
+	 * Where the application is live, and whether its first administrator is
+	 * still to be added.
+	 *
+	 * @param address               Address, or <code>null</code> when not known.
+	 * @param isAdministratorNeeded Whether the first administrator is still to
+	 *                              be added.
+	 */
+	public record Deployed(String address, boolean isAdministratorNeeded) {
+	}
+
+	/**
+	 * Keeps where the application is live, for the page.
+	 */
+	private static void liveAt(Path folder, String address, boolean isAdministratorNeeded) {
+		try {
+			Path work = folder.resolve(WORK_FOLDER);
+			Files.createDirectories(work);
+			Map<String, Object> live = new LinkedHashMap<>();
+			live.put("version", 1);
+			live.put("address", address);
+			live.put("administratorNeeded", isAdministratorNeeded);
+			Files.writeString(work.resolve(LIVE_FILE), mapper.writeValueAsString(live), StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("Where the application is live could not be kept: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Obtains where the application is live.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link Deployed}, or <code>null</code> when not known.
+	 */
+	public static Deployed deployed(Path folder) {
+		try {
+			Path file = folder.resolve(WORK_FOLDER).resolve(LIVE_FILE);
+			if (!Files.isRegularFile(file)) {
+				return null;
+			}
+			tools.jackson.databind.JsonNode live = mapper.readTree(Files.readString(file));
+			return new Deployed(live.path("address").asString(null), live.path("administratorNeeded").asBoolean(false));
+		} catch (IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Obtains where the application is live.
+	 *
+	 * @param folder Folder of the project.
+	 * @return Address, or <code>null</code> when not known.
+	 */
+	public static String liveAddress(Path folder) {
+		Deployed deployed = deployed(folder);
+		return (deployed == null) ? null : deployed.address();
+	}
+
+	/**
+	 * Adds the first administrator of the live application, with the user name
+	 * and password the person typed into OfficeAssistant's page. The password
+	 * is never written down, nor seen by the AI.
+	 *
+	 * @param folder   Folder of the project.
+	 * @param username User name.
+	 * @param password Password.
+	 * @return {@link #ADDED}, or why not.
+	 */
+	public String addAdministrator(Path folder, String username, String password) {
+		Deployed deployed = deployed(folder);
+		if ((deployed == null) || !deployed.isAdministratorNeeded()) {
+			return NOT_NEEDED;
+		}
+		String status = this.live.addAdministrator(folder, username, password);
+		if (ADDED.equals(status)) {
+			liveAt(folder, deployed.address(), false);
+		}
+		return status;
+	}
+
+	/**
+	 * Chooses the Region the application runs in, as the person confirms while
+	 * going live waits for it. Written to the application's
+	 * <code>&lt;region&gt;</code> and committed on the release branch.
+	 *
+	 * @param folder Folder of the project.
+	 * @param region Region, such as <code>ap-southeast-2</code>.
+	 * @return {@link Status#STARTED} once chosen, so going live carries on when
+	 *         connected, else why not.
+	 */
+	public Status chooseRegion(Path folder, String region) {
+		synchronized (this) {
+			if (this.running) {
+				return Status.ALREADY_RELEASING;
+			}
+			Git git = new Git(folder);
+			try {
+				Reached reached = git.isRepository() ? reached(git) : null;
+				if ((reached == null) || (reached.stage() != Stage.GOING_LIVE)) {
+					return Status.NOT_RELEASING;
+				}
+				net.officefloor.build.mcp.Project.find(folder).setRegion(region);
+				git.commitAll("Run the application in " + region + "\n\n" + TRAILER + ": " + REGION,
+						this.author(Person.OFFICEASSISTANT));
+			} catch (IllegalArgumentException ex) {
+				return Status.FAILED;
+			} catch (Git.GitException | IOException | RuntimeException ex) {
+				System.err.println("The Region could not be chosen: " + ex.getMessage());
+				return Status.FAILED;
+			}
+		}
+		return Status.STARTED;
 	}
 
 	/**
