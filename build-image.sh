@@ -61,7 +61,15 @@ if [[ "sha512-$(openssl dgst -sha512 -binary target/npm/officecloud-vite.tgz | b
 fi
 PLAYWRIGHT_VERSION="$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties \
 	| sed -n 's/^playwrightVersion=//p')"
-"$ENGINE" build --build-arg "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" --tag "$IMAGE" .
+# The latest AWS Emulator release, so a new one is fetched rather than kept from Docker's cache
+AWS_EMULATOR_RELEASE="$(git ls-remote --tags --refs --sort=-v:refname https://github.com/aws/aws-emulator 2>/dev/null \
+	| sed 's,.*refs/tags/,,' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+if [[ -z "$AWS_EMULATOR_RELEASE" ]]; then
+	echo "The latest AWS Emulator release is not known, so Docker's cached one may be used" >&2
+	AWS_EMULATOR_RELEASE=latest
+fi
+"$ENGINE" build --build-arg "PLAYWRIGHT_VERSION=$PLAYWRIGHT_VERSION" \
+	--build-arg "AWS_EMULATOR_RELEASE=$AWS_EMULATOR_RELEASE" --tag "$IMAGE" .
 
 echo
 echo "Built $IMAGE"

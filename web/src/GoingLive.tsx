@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { AdministratorRefused, addAdministrator, chooseRegion, connectAws, fetchAws, type Release } from './api';
-import { administratorRefused, needsAws } from './failures';
+import { administratorRefused, needsAws, AWS_SETUP_VIDEO } from './failures';
 import { regionName, suggestRegion } from './regions';
 
 // While going live waits for AWS, its sign in is already open. This only opens
@@ -61,6 +61,11 @@ export function GoingLive({ release }: { release: Release }) {
       ) : (
         <>
           <p className="detail">{needsAws(release.status)}</p>
+          {AWS_SETUP_VIDEO && (
+            <p className="detail">
+              <a href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
+            </p>
+          )}
           <ConnectAws />
         </>
       )}

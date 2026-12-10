@@ -1407,6 +1407,16 @@ public class ReleaseTest {
 
 		private final java.util.concurrent.atomic.AtomicInteger connects = new java.util.concurrent.atomic.AtomicInteger();
 
+		private final List<String> accounts = new ArrayList<>();
+
+		private final java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+
+		@Override
+		public String checkAccount() {
+			this.checks.incrementAndGet();
+			return this.accounts.isEmpty() ? null : this.accounts.remove(0);
+		}
+
 		@Override
 		public void connect() {
 			this.connects.incrementAndGet();
@@ -1490,6 +1500,72 @@ public class ReleaseTest {
 
 		// The Region stays chosen for the next change
 		assertTrue(Release.isRegionChosen(new Git(this.project)));
+	}
+
+	@Test
+	public void freeAccountPlanStopsUntilThePersonUpgrades() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.accounts.addAll(List.of(Release.FREE_ACCOUNT_PLAN, Release.FREE_ACCOUNT_PLAN));
+		this.release.live(live);
+		this.ready();
+
+		// Stopped before anything is deployed, with no try used
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.FREE_ACCOUNT_PLAN, "1"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		assertTrue(live.deployed.isEmpty(), "Nothing deployed");
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+
+		// Never checked again until the person says it is upgraded
+		this.release.view(this.project, PROJECT);
+		assertTrue(this.captured.isEmpty(), "No polling");
+		assertEquals(1, live.checks.get());
+
+		// Continued before upgrading, so told again
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("paused", Release.FREE_ACCOUNT_PLAN), Arrays.asList(view.outcome(), view.status()));
+		assertEquals(2, live.checks.get());
+
+		// Upgraded, so it goes live with its first try
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(3, live.checks.get());
+		assertEquals(List.of(Release.DEPLOYED), live.deployed);
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void noFreePlanLeftStopsUntilThePersonContinues() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.accounts.add(Release.NO_FREE_PLAN_LEFT);
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Arrays.asList("paused", Release.NO_FREE_PLAN_LEFT), Arrays.asList(
+				this.release.view(this.project, PROJECT).outcome(), this.release.view(this.project, PROJECT).status()));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void accountCheckedOnlyBeforeFirstLive() throws Exception {
+		// Not known, so the deploy decides, as before
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(1, live.checks.get());
 	}
 
 	@Test

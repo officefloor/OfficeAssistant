@@ -354,6 +354,25 @@ public class Release {
 	public static final String NO_REGION = "no_region";
 
 	/**
+	 * Status of going live when the AWS account is on AWS's Free account plan,
+	 * so CloudFront's Free plan would be refused. The person upgrades it to the
+	 * Paid plan in AWS, then carries on.
+	 */
+	public static final String FREE_ACCOUNT_PLAN = "free_account_plan";
+
+	/**
+	 * Status of going live when the AWS account already has the most CloudFront
+	 * Free plans AWS allows.
+	 */
+	public static final String NO_FREE_PLAN_LEFT = "no_free_plan_left";
+
+	/**
+	 * What is being done while OfficeAssistant checks the AWS account can take
+	 * the application.
+	 */
+	public static final String CHECKING_ACCOUNT = "checking_account";
+
+	/**
 	 * Status of going live when deploying failed.
 	 */
 	public static final String DEPLOY_FAILED = "deploy_failed";
@@ -457,6 +476,18 @@ public class Release {
 		 */
 		default boolean isRegionChosen(Git git) throws Git.GitException {
 			return Release.isRegionChosen(git);
+		}
+
+		/**
+		 * Checks the AWS account can take the application, before anything is
+		 * deployed, so the person is told at once what to do in AWS.
+		 *
+		 * @return <code>null</code> when it can, or is not known, else
+		 *         {@link Release#FREE_ACCOUNT_PLAN} or
+		 *         {@link Release#NO_FREE_PLAN_LEFT}.
+		 */
+		default String checkAccount() {
+			return null;
 		}
 
 		/**
@@ -886,10 +917,11 @@ public class Release {
 	static final String BUSY = "busy";
 
 	/**
-	 * The AI's reasons that pause the run, as they are not the change's, and
-	 * trying again at once can not help.
+	 * The reasons that pause the run, as they are not the change's, and trying
+	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
-	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED);
+	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -2268,6 +2300,18 @@ public class Release {
 					this.author(Person.OFFICEASSISTANT));
 		}
 		String status = failed;
+
+		// The account checked the first time, as once live it took the application
+		if (!git.trailers(TRAILER, Git.MAIN).contains(Stage.GOING_LIVE.id())) {
+			this.progress(Stage.GOING_LIVE, from, status);
+			this.doing(CHECKING_ACCOUNT);
+			String account = this.live.checkAccount();
+			if ((account != null) && this.pause(folder, new Paused(Stage.GOING_LIVE, from, status, account))) {
+				// Waits for the person to upgrade the account, then carry on
+				return new Tried(false, true, account);
+			}
+		}
+
 		for (int attempt = from; attempt <= TRIES; attempt++) {
 			if (this.isCancelled()) {
 				break;

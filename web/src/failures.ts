@@ -114,8 +114,34 @@ const PAUSED: Record<string, string> = {
   billing: "Your AI's account could not pay for this. Check your account with the AI's provider, then press Carry on.",
   busy: 'Your AI is busy. Press Carry on again in a moment, when it may be less busy.',
   silent: 'Your AI stopped answering, twice. Press Carry on to ask it again.',
-  not_connected: 'Your AWS sign in ended. A window has opened for you to sign in to AWS again. Going live carries on by itself once you are signed in.'
+  not_connected: 'Your AWS sign in ended. A window has opened for you to sign in to AWS again. Going live carries on by itself once you are signed in.',
+  free_account_plan: "Your AWS account is on AWS's Free plan, so your application can not go live yet. "
+    + 'In AWS, open Billing and Cost Management, then press Upgrade plan to move to the Paid plan. '
+    + 'Upgrading costs nothing by itself, and any credits you have are kept. Your application still uses '
+    + "CloudFront's free price plan. Once upgraded, press Continue release.",
+  no_free_plan_left: "Your AWS account already has 3 applications on CloudFront's free price plan, the most AWS allows. "
+    + 'Remove one you no longer need, then press Continue release.'
 };
+
+// Paused for the person to do something in AWS, so carrying on says what they did
+const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
+
+// The words of the button that carries on a paused release
+export function carryOnWords(status: unknown): string {
+  if (status === 'free_account_plan') {
+    return "Continue release, once I've upgraded";
+  }
+  return typeof status === 'string' && PAUSED_FOR_AWS.has(status) ? 'Continue release' : 'Carry on';
+}
+
+// A short video showing how to set up AWS to get going: making the account,
+// then upgrading it to the Paid plan. Shown once it is published.
+export const AWS_SETUP_VIDEO: string | null = null;
+
+// Whether a paused release is shown the video on setting up AWS
+export function showsAwsSetup(status: unknown): boolean {
+  return status === 'free_account_plan';
+}
 
 // The words for a paused release
 export function releasePaused(status: unknown): string {

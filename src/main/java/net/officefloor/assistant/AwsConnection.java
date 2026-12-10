@@ -368,6 +368,20 @@ public class AwsConnection {
 	}
 
 	/**
+	 * Obtains the credentials of the session the person connected, for
+	 * OfficeAssistant's own fixed steps, never the AI.
+	 *
+	 * @return Credentials, or <code>null</code> if not connected.
+	 */
+	public synchronized software.amazon.awssdk.auth.credentials.AwsCredentialsProvider credentials() {
+		String session = this.getLoginSession();
+		if ((session == null) || !Files.isRegularFile(this.getCacheFile(session))) {
+			return null;
+		}
+		return this.getCredentials(session);
+	}
+
+	/**
 	 * Obtains the credentials of the session.
 	 *
 	 * @param session Session.

@@ -1,8 +1,10 @@
 package net.officefloor.assistant;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import net.officefloor.build.mcp.Maven;
 import net.officefloor.build.mcp.OfficeBuildTools;
@@ -36,6 +38,11 @@ public class GoingLive implements Release.Live {
 	private final Map<String, String> properties;
 
 	/**
+	 * Checks the AWS account.
+	 */
+	private final Supplier<String> account;
+
+	/**
 	 * What deploying asked, unanswered, when the application has sign in and no
 	 * administrator, as OfficeCloud's sign in names it.
 	 */
@@ -58,16 +65,56 @@ public class GoingLive implements Release.Live {
 	 *                     <code>null</code> for AWS.
 	 */
 	public GoingLive(BooleanSupplier connected, String emulatorPort) {
+		this(connected, emulatorPort, () -> null);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param connected    Indicates whether connected to AWS.
+	 * @param emulatorPort Port of AWS Emulator standing in for AWS, or
+	 *                     <code>null</code> for AWS.
+	 * @param account      Checks the AWS account, as
+	 *                     {@link Release.Live#checkAccount()}.
+	 */
+	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account) {
 		this.connected = connected;
 		this.properties = ((emulatorPort == null) || emulatorPort.isBlank()) ? Map.of()
 				: Map.of("officebuild.emulatorPort", emulatorPort.strip());
+		this.account = account;
 	}
 
 	/**
 	 * Instantiate, connected as {@link AwsConnection} says.
 	 */
 	public GoingLive() {
-		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE));
+		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE), GoingLive::checkAwsAccount);
+	}
+
+	/**
+	 * Checks the AWS account the person connected. AWS Emulator has no account
+	 * plan, so is left out unless a stand in for AWS's account is given.
+	 *
+	 * @return As {@link AwsAccount#check(software.amazon.awssdk.auth.credentials.AwsCredentialsProvider, URI)}.
+	 */
+	static String checkAwsAccount() {
+		String endpoint = System.getenv(AwsAccount.ENDPOINT_VARIABLE);
+		boolean isStandIn = (endpoint != null) && !endpoint.isBlank();
+		String emulator = System.getenv(EMULATOR_VARIABLE);
+		if (!isStandIn && (emulator != null) && !emulator.isBlank()) {
+			return null;
+		}
+		try {
+			return AwsAccount.check(AwsConnection.get().credentials(), isStandIn ? URI.create(endpoint.strip()) : null);
+		} catch (RuntimeException ex) {
+			System.err.println("The AWS account could not be checked: " + ex.getMessage());
+			return null; // not known, so the deploy decides
+		}
+	}
+
+	@Override
+	public String checkAccount() {
+		return this.account.get();
 	}
 
 	/**

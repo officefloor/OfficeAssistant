@@ -36,6 +36,9 @@ import {
   messageFailure,
   releaseFailure,
   releasePaused,
+  carryOnWords,
+  showsAwsSetup,
+  AWS_SETUP_VIDEO,
   releaseCancelled,
   cancelWarning,
   releaseLive,
@@ -165,6 +168,7 @@ const RELEASE_DOING: Record<string, string> = {
   checking: 'Checking what was done. This can take a few minutes…',
   checking_again: 'A test did not pass, so checking once more, in case it was only a hiccup…',
   starting: 'Starting your application, to check it is safe from attack…',
+  checking_account: 'Checking your AWS account is ready for your application…',
   deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
   deploy_preparing: 'Getting your application ready to send to AWS…',
   deploy_waiting: 'Waiting for AWS to finish a change it was already making…',
@@ -1056,6 +1060,11 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
               {release.status === 'not_connected' && <ConnectAws />}
+              {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
+                <p className="detail">
+                  <a href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
+                </p>
+              )}
             </div>
           )}
           {releasing && release?.outcome === 'needs_aws' && <GoingLive release={release} />}
@@ -1278,7 +1287,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               title="Carry on releasing your change from where it paused."
             >
               <ReleaseMark />
-              <span>Carry on</span>
+              <span>{carryOnWords(release.status)}</span>
             </button>
           )}
           {releaseCancellable && !confirmingCancel && (

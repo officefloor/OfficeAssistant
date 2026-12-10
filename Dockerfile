@@ -121,8 +121,13 @@ RUN case "${TARGETARCH:-amd64}" in \
 # latest release when the image is built, as its fixes and coverage come only
 # in the latest. OfficeBuild starts it on loopback, with telemetry off, and
 # keeps it running between runs of the application. See The application's
-# window in docs/lifecycle.md.
-RUN case "${TARGETARCH:-amd64}" in \
+# window in docs/lifecycle.md. AWS_EMULATOR_RELEASE names the latest release,
+# so a new release is fetched rather than an older one kept in Docker's cache,
+# and what is tested is what ships. It is installed only here, as the image is
+# built: once built, the image runs the emulator it was tested with.
+ARG AWS_EMULATOR_RELEASE=latest
+RUN echo "AWS Emulator ${AWS_EMULATOR_RELEASE}" \
+ && case "${TARGETARCH:-amd64}" in \
       amd64|arm64) arch="${TARGETARCH:-amd64}" ;; \
       *) echo "No AWS Emulator for ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
