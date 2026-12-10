@@ -297,9 +297,29 @@ public class Release {
 	 *                shows each in the conversation as it is said.
 	 * @param seconds While running, the seconds this try has taken, so the page
 	 *                shows it is moving on.
+	 * @param parts   While deploying, how many of the parts AWS is making are
+	 *                made, or <code>null</code>.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
-			String doing, List<String> said, long seconds) {
+			String doing, List<String> said, long seconds, Parts parts) {
+
+		/**
+		 * Instantiate, with no parts being made.
+		 *
+		 * @param run     Number of the run.
+		 * @param stage   {@link Stage} in lower case, or <code>null</code>.
+		 * @param attempt Try of the stage.
+		 * @param outcome {@link Outcome} in lower case.
+		 * @param status  Fixed status, or <code>null</code>.
+		 * @param message What the AI last said, or <code>null</code>.
+		 * @param doing   What is being done, or <code>null</code>.
+		 * @param said    All the AI said in the latest run.
+		 * @param seconds Seconds this try has taken.
+		 */
+		public View(long run, String stage, int attempt, String outcome, String status, String message,
+				String doing, List<String> said, long seconds) {
+			this(run, stage, attempt, outcome, status, message, doing, said, seconds, null);
+		}
 
 		/**
 		 * Instantiate, when not running.
@@ -312,8 +332,17 @@ public class Release {
 		 * @param message What the AI last said, or <code>null</code>.
 		 */
 		public View(long run, String stage, int attempt, String outcome, String status, String message) {
-			this(run, stage, attempt, outcome, status, message, null, List.of(), 0);
+			this(run, stage, attempt, outcome, status, message, null, List.of(), 0, null);
 		}
+	}
+
+	/**
+	 * How many of the parts AWS is making, for a step of deploying, are made.
+	 *
+	 * @param done Parts made.
+	 * @param of   Parts to make.
+	 */
+	public record Parts(int done, int of) {
 	}
 
 	/**
@@ -418,9 +447,18 @@ public class Release {
 	public static final String NO_USERNAME = "no_username";
 
 	/**
-	 * File keeping where the application is live, in {@link #WORK_FOLDER}.
+	 * File keeping where the application is live, committed in the project, so
+	 * whoever has the project, on any computer, can open it, such as
+	 * <code>{"version":1,"address":"https://..."}</code>. Written by going live,
+	 * never by the AI.
 	 */
 	public static final String LIVE_FILE = "live.json";
+
+	/**
+	 * File keeping whether the live application's first administrator is still
+	 * to be added, in {@link #WORK_FOLDER}, as it is of this computer's deploy.
+	 */
+	public static final String ADMINISTRATOR_FILE = "administrator.json";
 
 	/**
 	 * Takes the application live, on AWS, without the AI.
@@ -502,13 +540,33 @@ public class Release {
 		 * Deploys the application, as {@link #deploy(Path)}, telling each step
 		 * as it is done, so the person sees it moving on.
 		 *
-		 * @param folder Folder of the project.
-		 * @param doing  Receives each step, as one of the fixed
-		 *               <code>deploy_</code> steps.
+		 * @param folder    Folder of the project.
+		 * @param deploying Told each step, and how many of its parts are made.
 		 * @return {@link Answer}.
 		 */
-		default Answer deploy(Path folder, java.util.function.Consumer<String> doing) {
+		default Answer deploy(Path folder, Deploying deploying) {
 			return this.deploy(folder);
+		}
+
+		/**
+		 * Told how deploying moves on.
+		 */
+		interface Deploying {
+
+			/**
+			 * Told each step, as one of the fixed <code>deploy_</code> steps.
+			 *
+			 * @param step Step.
+			 */
+			void step(String step);
+
+			/**
+			 * Told how many of the step's parts AWS has made.
+			 *
+			 * @param done Parts made.
+			 * @param of   Parts to make.
+			 */
+			void parts(int done, int of);
 		}
 
 		/**
@@ -1294,6 +1352,11 @@ public class Release {
 	private String doing = null;
 
 	/**
+	 * How many parts of what is being done are made, or <code>null</code>.
+	 */
+	private Parts parts = null;
+
+	/**
 	 * All the AI said in the latest run, in order.
 	 */
 	private final List<String> saidInRun = new java.util.ArrayList<>();
@@ -1472,7 +1535,7 @@ public class Release {
 	 * @throws Git.GitException If Git fails.
 	 */
 	public Size size(Git git) throws Git.GitException {
-		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER));
+		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER, LIVE_FILE));
 		excluded.addAll(List.of(LOCK_FILES));
 		long lines = git.linesChanged(git.mergeBase(Git.MAIN, "HEAD"), excluded.toArray(String[]::new));
 		return new Size(lines, this.settings.warnLines());
@@ -1732,7 +1795,8 @@ public class Release {
 		return new View(this.run, (this.stage == null) ? null : this.stage.id(), this.attempt,
 				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message, isRunning ? this.doing : null,
 				List.copyOf(this.saidInRun),
-				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0);
+				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0,
+				isRunning ? this.parts : null);
 	}
 
 	/**
@@ -2004,7 +2068,17 @@ public class Release {
 	 * Notes what is being done in this try.
 	 */
 	private synchronized void doing(String doing) {
+		if (!java.util.Objects.equals(doing, this.doing)) {
+			this.parts = null; // the parts were of what was done before
+		}
 		this.doing = doing;
+	}
+
+	/**
+	 * Notes how many parts of what is being done are made.
+	 */
+	private synchronized void parts(int done, int of) {
+		this.parts = new Parts(done, of);
 	}
 
 	/**
@@ -2321,7 +2395,18 @@ public class Release {
 			// Deployed from the release branch, as built
 			this.doing(DEPLOYING);
 			this.tools.stop(folder);
-			Live.Answer deployed = this.live.deploy(folder, this::doing);
+			Live.Answer deployed = this.live.deploy(folder, new Live.Deploying() {
+
+				@Override
+				public void step(String step) {
+					Release.this.doing(step);
+				}
+
+				@Override
+				public void parts(int done, int of) {
+					Release.this.parts(done, of);
+				}
+			});
 			if (!DEPLOYED.equals(deployed.status())) {
 				status = NOT_CONNECTED.equals(deployed.status()) ? NOT_CONNECTED : DEPLOY_FAILED;
 				if (this.isPausedToConnect(folder, attempt, status)) {
@@ -2341,6 +2426,7 @@ public class Release {
 				git.switchTo(releaseBranch);
 				throw ex;
 			}
+			commitLive(git, deployed.address(), this.author(Person.OFFICEASSISTANT));
 			Live.Answer pushed = this.live.push(folder);
 			if (!PUSHED.equals(pushed.status())) {
 				git.resetTo(before);
@@ -2352,7 +2438,7 @@ public class Release {
 				continue;
 			}
 			git.deleteBranch(releaseBranch);
-			this.liveAt(folder, deployed.address(), deployed.isAdministratorNeeded());
+			administratorNeeded(folder, deployed.isAdministratorNeeded());
 			return new Tried(true, false, PASSED);
 		}
 		return new Tried(false, false, status);
@@ -2409,19 +2495,60 @@ public class Release {
 	}
 
 	/**
-	 * Keeps where the application is live, for the page.
+	 * Commits where the application is live onto the branch the project is on,
+	 * {@link Git#MAIN}, when it is new or has changed, so it goes wherever the
+	 * code goes.
+	 *
+	 * @param git     {@link Git} of the project.
+	 * @param address Address, or <code>null</code> when not known, so kept as
+	 *                it was.
+	 * @param author  {@link Git.Author}.
 	 */
-	private static void liveAt(Path folder, String address, boolean isAdministratorNeeded) {
+	static void commitLive(Git git, String address, Git.Author author) throws IOException, Git.GitException {
+		if ((address == null) || address.isBlank()) {
+			return;
+		}
+		Path file = git.folder().resolve(LIVE_FILE);
+		if (address.equals(readAddress(Files.isRegularFile(file) ? Files.readString(file) : null))) {
+			return;
+		}
+		Map<String, Object> live = new LinkedHashMap<>();
+		live.put("version", 1);
+		live.put("address", address);
+		Files.writeString(file, mapper.writeValueAsString(live) + "\n", StandardCharsets.UTF_8);
+		git.commitFile(LIVE_FILE, "Live at " + address, author);
+	}
+
+	/**
+	 * Reads the address from the content of {@link #LIVE_FILE}.
+	 */
+	private static String readAddress(String content) {
+		if ((content == null) || content.isBlank()) {
+			return null;
+		}
+		try {
+			String address = mapper.readTree(content).path("address").asString(null);
+			return ((address == null) || address.isBlank()) ? null : address;
+		} catch (RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Keeps whether the live application's first administrator is still to be
+	 * added.
+	 */
+	private static void administratorNeeded(Path folder, boolean isNeeded) {
 		try {
 			Path work = folder.resolve(WORK_FOLDER);
 			Files.createDirectories(work);
-			Map<String, Object> live = new LinkedHashMap<>();
-			live.put("version", 1);
-			live.put("address", address);
-			live.put("administratorNeeded", isAdministratorNeeded);
-			Files.writeString(work.resolve(LIVE_FILE), mapper.writeValueAsString(live), StandardCharsets.UTF_8);
+			Map<String, Object> administrator = new LinkedHashMap<>();
+			administrator.put("version", 1);
+			administrator.put("needed", isNeeded);
+			Files.writeString(work.resolve(ADMINISTRATOR_FILE), mapper.writeValueAsString(administrator),
+					StandardCharsets.UTF_8);
 		} catch (IOException ex) {
-			System.err.println("Where the application is live could not be kept: " + ex.getMessage());
+			System.err.println("Whether the first administrator is needed could not be kept: " + ex.getMessage());
 		}
 	}
 
@@ -2433,12 +2560,21 @@ public class Release {
 	 */
 	public static Deployed deployed(Path folder) {
 		try {
-			Path file = folder.resolve(WORK_FOLDER).resolve(LIVE_FILE);
-			if (!Files.isRegularFile(file)) {
+			// As committed, here or else on main, so known on any computer
+			Path file = folder.resolve(LIVE_FILE);
+			String address = readAddress(Files.isRegularFile(file) ? Files.readString(file) : null);
+			if (address == null) {
+				address = readAddress(new Git(folder).read(Git.MAIN, LIVE_FILE));
+			}
+			// Deployed on this computer, even with no address, as on AWS Emulator
+			Path administrator = folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE);
+			boolean isDeployedHere = Files.isRegularFile(administrator);
+			if ((address == null) && !isDeployedHere) {
 				return null;
 			}
-			tools.jackson.databind.JsonNode live = mapper.readTree(Files.readString(file));
-			return new Deployed(live.path("address").asString(null), live.path("administratorNeeded").asBoolean(false));
+			boolean isNeeded = isDeployedHere
+					&& mapper.readTree(Files.readString(administrator)).path("needed").asBoolean(false);
+			return new Deployed(address, isNeeded);
 		} catch (IOException | RuntimeException ex) {
 			return null;
 		}
@@ -2472,7 +2608,7 @@ public class Release {
 		}
 		String status = this.live.addAdministrator(folder, username, password);
 		if (ADDED.equals(status)) {
-			liveAt(folder, deployed.address(), false);
+			administratorNeeded(folder, false);
 		}
 		return status;
 	}
@@ -2516,7 +2652,7 @@ public class Release {
 	 * files.
 	 */
 	private static String[] notCounted() {
-		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER));
+		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED, WORK_FOLDER, LIVE_FILE));
 		excluded.addAll(List.of(LOCK_FILES));
 		return excluded.toArray(String[]::new);
 	}

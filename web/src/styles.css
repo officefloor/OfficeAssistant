@@ -379,6 +379,10 @@ h1 {
   cursor: pointer;
 }
 
+a.foot-button {
+  text-decoration: none;
+}
+
 .foot-button svg {
   width: 1.4rem;
   height: 1.4rem;

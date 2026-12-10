@@ -150,7 +150,17 @@ public class GoingLive implements Release.Live {
 
 	@Override
 	public Answer deploy(Path folder) {
-		return this.deploy(folder, (step) -> {
+		return this.deploy(folder, new Deploying() {
+
+			@Override
+			public void step(String step) {
+				// Not told
+			}
+
+			@Override
+			public void parts(int done, int of) {
+				// Not told
+			}
 		});
 	}
 
@@ -188,8 +198,33 @@ public class GoingLive implements Release.Live {
 		return null;
 	}
 
+	/**
+	 * How OfficeBuild tells how many of a stack's parts are made.
+	 */
+	private static final java.util.regex.Pattern PARTS = java.util.regex.Pattern
+			.compile("Made (\\d+) of (\\d+) parts of .+");
+
+	/**
+	 * Obtains how many parts are made, from what OfficeBuild says.
+	 *
+	 * @param message What OfficeBuild says.
+	 * @return {@link Release.Parts}, or <code>null</code> if it does not tell the
+	 *         parts.
+	 */
+	static Release.Parts deployParts(String message) {
+		java.util.regex.Matcher matcher = (message == null) ? null : PARTS.matcher(message.strip());
+		if ((matcher == null) || !matcher.matches()) {
+			return null;
+		}
+		try {
+			return new Release.Parts(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)));
+		} catch (NumberFormatException ex) {
+			return null;
+		}
+	}
+
 	@Override
-	public Answer deploy(Path folder, java.util.function.Consumer<String> doing) {
+	public Answer deploy(Path folder, Deploying deploying) {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
@@ -199,7 +234,11 @@ public class GoingLive implements Release.Live {
 						progress(message);
 						String step = deployStep(message);
 						if (step != null) {
-							doing.accept(step);
+							deploying.step(step);
+						}
+						Release.Parts parts = deployParts(message);
+						if (parts != null) {
+							deploying.parts(parts.done(), parts.of());
 						}
 					});
 			if (!outcome.isSuccess()) {

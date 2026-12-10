@@ -1173,6 +1173,52 @@ public class ReleaseTest {
 		this.assertAsItWas();
 	}
 
+	/**
+	 * Takes a change live, as {@link #asksForTheFirstAdministratorOnceLive()}.
+	 */
+	private StandInLive goneLive() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		return live;
+	}
+
+	@Test
+	public void commitsWhereItIsLiveSoAnyoneCanOpenIt() throws Exception {
+		this.goneLive();
+
+		// Committed on main before pushing, so it goes wherever the code goes
+		assertEquals(List.of(Git.MAIN), this.git("branch", "--show-current"));
+		assertEquals(List.of("Live at https://live.example.com"), this.git("log", "-1", "--format=%s", Git.MAIN));
+		assertEquals(List.of(Release.LIVE_FILE), this.git("show", "--name-only", "--format=", Git.MAIN));
+		assertTrue(Files.readString(this.project.resolve(Release.LIVE_FILE))
+				.contains("\"address\":\"https://live.example.com\""));
+		assertEquals("https://live.example.com", Release.liveAddress(this.project));
+
+		// Known from what is committed alone, as on another computer
+		Files.delete(this.project.resolve(Release.WORK_FOLDER).resolve(Release.ADMINISTRATOR_FILE));
+		assertEquals(new Release.Deployed("https://live.example.com", false), Release.deployed(this.project));
+	}
+
+	@Test
+	public void commitsWhereItIsLiveOnlyWhenItChanges() throws Exception {
+		Git git = new Git(this.project);
+		Git.Author author = new Git.Author("OfficeAssistant", "officeassistant@officefloor.net");
+		this.git("switch", "--quiet", "--create", "live-test");
+		Release.commitLive(git, "https://one.example.com", author);
+		String first = git.commit("HEAD");
+		Release.commitLive(git, "https://one.example.com", author);
+		assertEquals(first, git.commit("HEAD"), "Unchanged, so not committed again");
+		Release.commitLive(git, null, author);
+		assertEquals(first, git.commit("HEAD"), "Not known, so kept as it was");
+		Release.commitLive(git, "https://www.example.com", author);
+		assertEquals(List.of("Live at https://www.example.com"), this.git("log", "-1", "--format=%s"));
+	}
+
 	@Test
 	public void cancelsWhilePaused() throws Exception {
 		this.ai = (instruction) -> {
@@ -1492,8 +1538,10 @@ public class ReleaseTest {
 		assertEquals(List.of(Release.DEPLOYED), live.deployed);
 		assertEquals(List.of(Release.PUSHED), live.pushed);
 		assertEquals("main", this.git("branch", "--show-current").get(0));
-		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
-		assertEquals(main, this.git("rev-parse", "HEAD^1").get(0));
+		// Merged, then where it is live committed
+		assertEquals(List.of("Live at https://live.example.com", "Go live with the change " + ID),
+				this.git("log", "-2", "--first-parent", "--format=%s"));
+		assertEquals(main, this.git("rev-parse", "HEAD~1^1").get(0));
 		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals("https://live.example.com", Release.liveAddress(this.project));
@@ -1537,6 +1585,39 @@ public class ReleaseTest {
 		assertEquals(3, live.checks.get());
 		assertEquals(List.of(Release.DEPLOYED), live.deployed);
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void deployingShowsEachStepAndHowManyPartsAreMade() throws Exception {
+		List<Release.View> shown = new ArrayList<>();
+		StandInLive live = new StandInLive() {
+			@Override
+			public Answer deploy(Path folder, Deploying deploying) {
+				deploying.step("deploy_application");
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
+				deploying.parts(0, 12);
+				deploying.parts(5, 12);
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
+				deploying.step("deploy_application"); // the same step again keeps its parts
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
+				deploying.step("deploy_plan");
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
+				return this.deploy(folder);
+			}
+		};
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		assertEquals(Arrays.asList("deploy_application", "deploy_application", "deploy_application", "deploy_plan"),
+				shown.stream().map(Release.View::doing).toList());
+		assertEquals(Arrays.asList(null, new Release.Parts(5, 12), new Release.Parts(5, 12), null),
+				shown.stream().map(Release.View::parts).toList());
+		Release.View ended = this.release.view(this.project, PROJECT);
+		assertEquals("live", ended.outcome());
+		assertEquals(null, ended.parts(), "None once not running");
 	}
 
 	@Test
@@ -1602,8 +1683,10 @@ public class ReleaseTest {
 		assertEquals(new Release.Deployed("https://live.example.com", false), Release.deployed(this.project));
 		assertEquals(Release.NOT_NEEDED, this.release.addAdministrator(this.project, "owner", "a-long-password"));
 		assertEquals(2, live.administrators.size());
-		assertFalse(Files.readString(this.project.resolve(".release/live.json")).contains("a-long-password"),
+		assertFalse(Files.readString(this.project.resolve(".release/administrator.json")).contains("a-long-password"),
 				"Never written down");
+		assertFalse(Files.readString(this.project.resolve(Release.LIVE_FILE)).contains("a-long-password"),
+				"Never committed");
 	}
 
 	@Test

@@ -54,4 +54,13 @@ public class GoingLiveTest {
 		assertNull(GoingLive.deployStep(null));
 	}
 
+	@Test
+	public void deployPartsFromWhatOfficeBuildSays() {
+		assertEquals(new Release.Parts(3, 12), GoingLive.deployParts("Made 3 of 12 parts of danza-loca"));
+		assertEquals(new Release.Parts(0, 4), GoingLive.deployParts("Made 0 of 4 parts of danza-loca-edgefirst"));
+		assertEquals(null, GoingLive.deployParts("Creating danza-loca"));
+		assertEquals(null, GoingLive.deployParts("Made secret key of app"));
+		assertEquals(null, GoingLive.deployParts(null));
+	}
+
 }

@@ -378,6 +378,8 @@ export interface Release {
   said: string[];
   // While running: the seconds this try has taken
   seconds: number;
+  // While deploying: how many of the parts AWS is making are made, or null
+  parts?: { done: number; of: number } | null;
 }
 
 // The person chose the Region the application runs in, as going live waits for it

@@ -46,7 +46,9 @@ import {
   FIX_CHECKED,
   releaseRefused,
   noTestsReason,
-  turnFailure
+  turnFailure,
+  partsMade,
+  liveLink
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -117,6 +119,15 @@ function WebMark() {
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z" />
+    </svg>
+  );
+}
+
+function LiveMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
     </svg>
   );
 }
@@ -1086,7 +1097,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               </p>
               {release?.outcome === 'running' && release.status !== 'busy' && (
                 <p className="detail release-doing">
-                  {releaseDoing(release.doing)} {clock(release.seconds)}
+                  {releaseDoing(release.doing)}{partsMade(release.parts)} {clock(release.seconds)}
                 </p>
               )}
               {release?.status === 'busy' ? (
@@ -1278,6 +1289,18 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             <WebMark />
             <span>Browse the web</span>
           </button>
+          {liveLink(live?.address) && (
+            <a
+              className="foot-button"
+              href={liveLink(live?.address) as string}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Open your live application in a new tab, as everyone sees it."
+            >
+              <LiveMark />
+              <span>Open Live</span>
+            </a>
+          )}
           {releaseCancellable && !confirmingCancel && release?.outcome === 'paused' && (
             <button
               type="button"

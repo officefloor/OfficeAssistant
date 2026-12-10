@@ -124,6 +124,40 @@ public class Git {
 	}
 
 	/**
+	 * Commits only one file, as it is in the project, onto the branch the
+	 * project is on, leaving anything else not yet committed as it is.
+	 *
+	 * @param path    Path of the file, relative to the project.
+	 * @param message Message of the commit.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void commitFile(String path, String message, Author author) throws GitException {
+		this.run("add " + path, "add", "--", path);
+		this.run("commit " + path, Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
+				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email()), "commit", "--quiet",
+				"--only", "--message", message, "--", path);
+	}
+
+	/**
+	 * Reads a file as it is on a branch.
+	 *
+	 * @param branch Branch, such as {@link #MAIN}.
+	 * @param path   Path of the file, relative to the project.
+	 * @return Content, or <code>null</code> if the branch has no such file.
+	 */
+	public String read(String branch, String path) {
+		if (!this.has(branch, path)) {
+			return null;
+		}
+		try {
+			return this.run("read " + path, "show", branch + ":" + path);
+		} catch (GitException ex) {
+			return null;
+		}
+	}
+
+	/**
 	 * Commits a file onto another branch, as it is in the project, without
 	 * leaving the branch the project is on, so what is being worked on is left
 	 * as it is.

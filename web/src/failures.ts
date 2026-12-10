@@ -221,3 +221,25 @@ export function administratorRefused(reason: unknown): string {
     ? ADMINISTRATOR[reason]
     : 'The administrator could not be added. Press Add to try again.';
 }
+
+// How many of the parts AWS is making are made, so a long wait is seen moving on
+export function partsMade(parts: { done: number; of: number } | null | undefined): string {
+  if (!parts || parts.of <= 0) {
+    return '';
+  }
+  return ` ${parts.done} of ${parts.of} parts done.`;
+}
+
+// The live application's address to open, only ever a web address over HTTPS,
+// so nothing else is opened from the page, or null when not live
+export function liveLink(address: string | null | undefined): string | null {
+  if (!address) {
+    return null;
+  }
+  try {
+    const url = new URL(address);
+    return url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
