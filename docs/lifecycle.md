@@ -324,6 +324,39 @@ The change's history reaches `main` with the code, for later review. This is why
 
 A domain name of the person's own comes later.
 
+This is how going live works now. It is planned to move to a pipeline in the person's own account, as in [The release pipeline](#the-release-pipeline).
+
+## The release pipeline
+
+Planned on 10 December 2026, so a subscription can keep a person's application up to date: monthly upgrades of the platform, and security fixes as soon as they are out. An upgrade must go live while the person's computer is off, so the deploy can not be OfficeAssistant's. It moves to a pipeline in the person's own AWS account, run by a merge to `main` in the application's CodeCommit repository. Whatever reaches `main` then goes live, whether the person's change or an upgrade.
+
+* **Going live becomes a push and a watch.** The release stages stay on the person's computer, as they need the person and the AI. Going live merges the release branch to `main` and pushes it, as now. The pipeline then builds and deploys. OfficeAssistant follows its run, showing its progress with a moving bar, and reads how it ended as fixed statuses, never AWS's text. A failed deploy counts as a try, with three tries before going back to prototyping, as now.
+* **One deploy.** The pipeline runs OfficeBuild's own `deploy` goal in CodeBuild, from an image with fixed versions, as OfficeAssistant's image has. A developer still deploys from their own computer with the same goal.
+* **CodeCommit holds the truth.** Upgrades reach `main` there, so OfficeAssistant pulls `main` from CodeCommit before a change starts. This also lets the person work from another computer.
+* **Two stacks side by side.** The application's own stacks, which the pipeline deploys, and the stack that runs it, `<application>-operations`, made at the first going live: the CodeCommit repository, the pipeline, the scheduled jobs for upgrades and costs, and their roles. The operations stack is kept when the application's stacks are removed, and the repository in it is kept even if it is removed, so the code is never lost. It takes the place of the repository's own stack, `<application>-repository`, which has not yet been published. The pipeline's role may deploy the application's stacks and nothing else. No AI uses any of its roles.
+* **Permission to deploy, set up once.** CodePipeline and CodeBuild run as roles the operations stack makes, which last until it removes them. AWS gives each run short lived keys for its role, renewed as it runs, so nothing is kept, nothing expires, and no one signs in for a deploy. Two roles keep it narrow. The build's role runs `officebuild:deploy`: it may change only the application's own stacks, never the operations stack, upload its code, write its secrets, do the work after deployment, such as adding users, and hand the deploy role to CloudFormation. The deploy role is what CloudFormation makes the resources as, with the wide rights, held in by a permissions boundary so it can not make users, widen its own rights, or touch the operations stack. Whatever reaches `main` is deployed with those rights, so pushing is in effect deploying: the narrow sign in's push is its most sensitive right, the boundary is what holds should bad code ever reach `main`, and the AI never pushes.
+* **The operations stack has a version.** It says which version of it is running, as an output, read with the narrow sign in. As OfficeFloor improves it, a newer OfficeAssistant finds the person's is older and asks for the full sign in to upgrade it, saying plainly why, then forgets that sign in. An older one is never changed by an older OfficeAssistant.
+* **Two levels of access.** The full sign in sets up the operations stack, at the first going live, and upgrades it, then nothing of it is kept. The narrow sign in is what the person connects with from the menu's Connect to AWS, day to day: it may push branches and merges to the application's repository, for releases, and read its costs, and nothing else. Opening the costs while not connected offers Connect to AWS too. Everything else runs in the person's account under roles of its own: the pipeline deploys, the schedule takes upgrades, the job reads costs. A sign in carries the person's own rights, which can not be narrowed once given, so how the person signs in narrowly, with nothing long lived kept, is tried in step 14, such as IAM Identity Center with one permission set the operations stack makes.
+* **Taken, never given.** The person's account reaches out to OfficeFloor's servers for each upgrade, and they never hold a way into it. No one but the person, and the roles in their account, can change their application.
+* **Costs reach the owner directly.** The costs' job, as in [Running costs](#running-costs), reads Cost Explorer in the person's account and emails the owner, through AWS, what is growing and when it stops being free, with no one in the middle. Nothing reaches OfficeFloor unless the person agrees first, such as to be offered help.
+
+**Upgrades,** for those who subscribe:
+
+1. A schedule in the person's account checks for a new platform version, monthly, or a security fix, at once.
+2. It changes the platform's version on a branch of its own, builds, and runs every test, the black box tests included on AWS Emulator.
+3. Passing, it merges to `main`, so the pipeline deploys it. The change's history keeps the upgrade, as made by the subscription, with no person.
+4. Failing, nothing goes live. The person is told by email, and the next time OfficeAssistant opens, the upgrade waits as a change for the person and the AI, with what failed. Security fixes say so plainly, as they matter more.
+
+**Still to decide,** in step 14:
+
+* **The attack.** The security stage needs the AI, so an upgrade goes live on its tests alone. Whether that is enough for a monthly upgrade, and for a security fix, where waiting has its own risk.
+* **The cost.** CodeBuild and CodePipeline are paid by the minute, likely within or near the free allowances for a small application. It is shown to the person and approved at the first going live, as nothing costs money without approval. It is a running cost, as in [Running costs](#running-costs).
+* **Trusting an upgrade.** The pipeline takes code from OfficeFloor into the person's account, so each upgrade is signed and checked before it is built. Whether a person is subscribed is checked there too, sending nothing that identifies them.
+* **The pipeline's role.** Deploying needs wide rights, so how narrow the role can be made, and how the person sees what it may do.
+* **Where the build image lives,** such as a public registry, pinned by its digest.
+* **The narrow sign in.** How the person signs in narrowly, for pushing and costs, without long lived keys, simply enough for someone not technical, and what OfficeAssistant does when a change needs a new kind of resource the pipeline's role may not make, which needs the full sign in as an upgrade of the operations stack does.
+* **What the person's Git does** when an upgrade reached `main` while a change was under way: the change is moved onto the new `main` before it is released, with its tests run again.
+
 ## Running costs
 
 Looking after an application means knowing what it costs to run, as well as how it is used.
@@ -336,6 +369,8 @@ So once an application is live, its costs are fed back like its usage: to the pe
 * **For the AI.** OfficeBuild's MCP server gives the costs and the free allowances with a `costs` tool, as `usage` gives the usage, so the AI weighs them in its design. Before adding a component or changing how data is kept, it says what the change may cost to run, and chooses what stays free where it can. Its statuses are fixed, such as `no_account` before going live.
 * **Trends.** Once there are a few months of costs, the trend of each free allowance says when it will be passed at the rate it is growing. OfficeAssistant tells the person ahead of time, in plain words: which part is growing, about when it stops being free, and roughly what it will then cost.
 * **Growing the application.** Passing the free allowances means the business is growing. At that size it can afford help, and it is where real technical expertise is needed: choosing between designs that cost differently, such as moving from Lambda to containers, or caching. So the heads up also offers a call with a person who can help, booked through OfficeHQ, rather than leaving the AI to decide alone.
+
+With [The release pipeline](#the-release-pipeline), the costs are planned to be read by a job in the person's own account, under a role that may only read them, which keeps them and emails the owner directly. OfficeAssistant shows them with the narrow sign in, offering Connect to AWS when the costs are opened while not connected.
 
 Costs are known only once the application runs on AWS. While prototyping there is no cost, as it runs on AWS Emulator, so the AI says only what a change may cost from the services it uses, as each component lists them.
 
@@ -417,7 +452,7 @@ Done on 5 December 2026, step 6:
 
 In this order. Each step is proven before the next starts.
 
-Nothing is published until step 16. Every step builds and tests on this computer: Maven components from `~/.m2/repository`, npm packages from the local registry, and images tagged `:local`. A release on Maven Central can never be deleted, so publishing once, after everything passes locally, avoids releasing a version that proves wrong. Until then the local tests are the gate, as GitHub's CI cannot see what is built only on this computer.
+Nothing is published until step 17. Every step builds and tests on this computer: Maven components from `~/.m2/repository`, npm packages from the local registry, and images tagged `:local`. A release on Maven Central can never be deleted, so publishing once, after everything passes locally, avoids releasing a version that proves wrong. Until then the local tests are the gate, as GitHub's CI cannot see what is built only on this computer.
 
 1. **The Vite plugin from a local registry.** Done, see Done so far.
 2. **Usage metrics in OfficeCloud.** Done, see Done so far.
@@ -556,7 +591,15 @@ Nothing is published until step 16. Every step builds and tests on this computer
        2. **The first administrator.** OfficeBuild says whether the deployed application has sign in and an administrator, with fixed statuses. If it has sign in and none, the page asks the person for a user name and password, and OfficeBuild's `user` adds them.
     9. **End to end.** AWS Emulator stands in for AWS, CodeCommit included. The build test signs in, in the AWS window OfficeAssistant opens, against a stand in for AWS's sign in, goes live with the first change, checks `main` in the emulator's CodeCommit, that the application answers where it was deployed, and adds the first administrator. A try that fails as the session ended is connected again and carried on. The second change goes live without asking.
        Built on 10 December 2026. OfficeAssistant is given a stand in for AWS's sign in in `OFFICEASSISTANT_AWS_SIGNIN`, and an AWS Emulator port in `OFFICEASSISTANT_AWS_EMULATOR_PORT`, which OfficeBuild's goals take as `officebuild.emulatorPort`, both only ever given by the end to end tests. After security, the build test checks the AWS window opened by itself with the page's words, signs in, and the change goes live with nothing pressed, then adds the first administrator after the passwords typed first differ. The second change goes live with the sign in page not opened again. Found on the way: the emulator refuses an upload of 20 MB, so code is uploaded in parts; its CloudFormation has no function URL's `FunctionUrl`, nor CloudFront, WAF or pricing plans, so on the emulator OfficeBuild deploys without the hosting, as running locally does, and the application gets no address, so whether it answers once live is proven only in a real account; the page stopped asking about the release once going live merged, so never said it was live; and the answer of `GET /api/release/live` named `isAdministratorNeeded`, so the page never asked for the administrator. Not yet tested: a session ending part way, which `ReleaseTest` covers, and reading `main` back from CodeCommit, which OfficeBuild's `DeployerTest` covers.
-14. **Running costs,** as in [Running costs](#running-costs), once going live puts an application on AWS. In this order:
+14. **The release pipeline and upgrades,** as in [The release pipeline](#the-release-pipeline), planned on 10 December 2026. After the person's first real release from this computer, as step 13 built it, so the deploy the pipeline runs is proven first. In this order:
+    1. **This plan,** written here, with the choices in Still to decide made first.
+    2. **Tried first,** by hand, in a real AWS account: CodePipeline run by a merge to `main` in CodeCommit, CodeBuild running OfficeBuild's `deploy` from an image with fixed versions, the narrowest role that deploys, how long a run takes, and what it costs. Then the second level of access: signing in for the push alone, such as through IAM Identity Center, with the full sign in forgotten once set up.
+    3. **OfficeBuild:** the operations stack, `<application>-operations`, with its version, made at the first going live and upgraded when newer, holding the repository in place of `<application>-repository`, the pipeline, the scheduled jobs, the narrow access and the roles. Reading its version, and how a pipeline run went, each with fixed statuses, so a developer and OfficeAssistant do the same. The build image, with fixed versions.
+    4. **OfficeAssistant:** the menu's Connect to AWS signs in narrowly. Going live asks for the full sign in only to set up or upgrade the operations stack, then pushes `main` with the narrow one and follows the pipeline's run with its statuses, three tries, and the pause when the AWS session ends. `main` is pulled from CodeCommit before a change starts, and a change under way is moved onto a newer `main` before it is released.
+    5. **Upgrades:** the schedule, the signed upgrade and its check, the branch, its tests, the merge, and a failed upgrade waiting as a change in OfficeAssistant.
+    6. **End to end,** on AWS Emulator if it has CodePipeline and CodeBuild, otherwise with a stand in: the first change goes live through the pipeline, then an upgrade goes live with OfficeAssistant closed, and a failing upgrade waits as a change.
+
+15. **Running costs,** as in [Running costs](#running-costs), once going live puts an application on AWS. In this order:
     1. **This plan,** written in detail here, with the choices still open: how often costs are read and where they are kept, the Budget's amount, and how a trend is worked out from a few months.
     2. **Tried first,** by hand, in a real AWS account with a live application: the application's tag as a cost allocation tag, which AWS takes up to a day to start using, Cost Explorer by that tag, the Free Tier usage and its forecast, and a Budget's email.
     3. **OfficeCloud:** every resource a component describes carries the application's tag, so its costs are told apart.
@@ -564,8 +607,8 @@ Nothing is published until step 16. Every step builds and tests on this computer
     5. **OfficeTemplate:** `AGENTS.md` tells the AI to ask `costs` before a design choice that changes what the application uses, and to say what a change may cost to run.
     6. **OfficeAssistant:** the dashboard, opened from the menu while AWS is connected, the costs found on another computer by the application's tag, the Budget at going live, and the heads up from the trend, with the offer of help.
     7. **End to end,** with a stand in for AWS's costs, as AWS Emulator has none: the dashboard, the AI asking `costs`, and the heads up once a trend passes an allowance.
-15. **Level 2 verification,** a real AI taken through this whole flow by hand.
-16. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:
+16. **Level 2 verification,** a real AI taken through this whole flow by hand.
+17. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:
     1. **Maven Central:** OfficeCloud, then the template, naming OfficeCloud's Vite plugin, then OfficeBuild, whose `PlatformTemplateTest` checks the template it names agrees with it. The template's release only packages its files, so needs no platform.
     2. **npm:** the Vite plugin, by a job in OfficeCloud's release using npm's trusted publishing from GitHub Actions, so no token is stored. The first version is published once by hand, then the package is linked to the workflow. Before that, the coordinator turns on two factor authentication for the npm account and enforces it for the organisation.
     3. **Wait a day,** as pnpm refuses a package published in the last day, so the platform pins the plugin only after that.
