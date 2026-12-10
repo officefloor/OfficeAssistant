@@ -139,9 +139,17 @@ public class AwsConnection {
 	 *
 	 * @return {@link AwsConnection}.
 	 */
+	/**
+	 * Environment variable naming a stand in for AWS's sign in, only ever given
+	 * by the end to end tests, as AWS's own is used otherwise.
+	 */
+	public static final String SIGN_IN_VARIABLE = "OFFICEASSISTANT_AWS_SIGNIN";
+
 	public static synchronized AwsConnection get() {
 		if (singleton == null) {
-			singleton = new AwsConnection(Path.of(System.getProperty("user.home")), Region.of(SIGN_IN_REGION), null,
+			String signIn = System.getenv(SIGN_IN_VARIABLE);
+			singleton = new AwsConnection(Path.of(System.getProperty("user.home")), Region.of(SIGN_IN_REGION),
+					((signIn == null) || signIn.isBlank()) ? null : URI.create(signIn),
 					(address) -> AwsWindow.get().openPage(address), () -> AwsWindow.get().close());
 		}
 		return singleton;

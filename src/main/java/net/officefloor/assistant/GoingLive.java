@@ -24,6 +24,18 @@ public class GoingLive implements Release.Live {
 	private final BooleanSupplier connected;
 
 	/**
+	 * Environment variable giving the port of AWS Emulator, inside
+	 * OfficeAssistant's container, that stands in for AWS. Only ever given by
+	 * the end to end tests, so going live is tried with no AWS account.
+	 */
+	public static final String EMULATOR_VARIABLE = "OFFICEASSISTANT_AWS_EMULATOR_PORT";
+
+	/**
+	 * Build properties given OfficeBuild.
+	 */
+	private final Map<String, String> properties;
+
+	/**
 	 * What deploying asked, unanswered, when the application has sign in and no
 	 * administrator, as OfficeCloud's sign in names it.
 	 */
@@ -35,14 +47,27 @@ public class GoingLive implements Release.Live {
 	 * @param connected Indicates whether connected to AWS.
 	 */
 	public GoingLive(BooleanSupplier connected) {
+		this(connected, null);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param connected    Indicates whether connected to AWS.
+	 * @param emulatorPort Port of AWS Emulator standing in for AWS, or
+	 *                     <code>null</code> for AWS.
+	 */
+	public GoingLive(BooleanSupplier connected, String emulatorPort) {
 		this.connected = connected;
+		this.properties = ((emulatorPort == null) || emulatorPort.isBlank()) ? Map.of()
+				: Map.of("officebuild.emulatorPort", emulatorPort.strip());
 	}
 
 	/**
 	 * Instantiate, connected as {@link AwsConnection} says.
 	 */
 	public GoingLive() {
-		this(() -> "connected".equals(AwsConnection.get().view().state()));
+		this(() -> "connected".equals(AwsConnection.get().view().state()), System.getenv(EMULATOR_VARIABLE));
 	}
 
 	@Override
@@ -68,7 +93,7 @@ public class GoingLive implements Release.Live {
 		}
 		try (PasswordPage passwords = new PasswordPage()) {
 			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).deploy(null,
-					null, Map.of(), null, GoingLive::progress);
+					null, this.properties, null, GoingLive::progress);
 			if (!outcome.isSuccess()) {
 				System.err.println("The application could not be deployed: " + outcome.getMessage());
 				return new Answer(this.isConnected() ? Release.DEPLOY_FAILED : Release.NOT_CONNECTED, null);
@@ -92,7 +117,7 @@ public class GoingLive implements Release.Live {
 		}
 		try (PasswordPage passwords = new PasswordPage()) {
 			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).push(null,
-					GoingLive::progress);
+					this.properties, GoingLive::progress);
 			Object status = outcome.getDetails().get("status");
 			if (outcome.isSuccess()) {
 				return new Answer(Release.PUSHED, null);
@@ -113,7 +138,7 @@ public class GoingLive implements Release.Live {
 		}
 		try (PasswordPage passwords = new PasswordPage()) {
 			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords)
-					.addUser(username, password, true, null, GoingLive::progress);
+					.addUser(username, password, true, null, this.properties, GoingLive::progress);
 			Object status = outcome.getDetails().get("status");
 			if (outcome.isSuccess()) {
 				return Release.ADDED;

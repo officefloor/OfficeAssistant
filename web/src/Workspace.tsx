@@ -385,12 +385,14 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   }, [tests]);
   const [showingApplication, setShowingApplication] = useState(false);
 
-  // The release run, which runs in OfficeAssistant, so carries on whatever the page does
+  // The release run, which runs in OfficeAssistant, so carries on whatever the
+  // page does. Still asked once released, as going live merges before it pushes,
+  // so the page sees the run end
   const release = useQuery({
     queryKey: ['release'],
     queryFn: fetchRelease,
     refetchInterval: 1000,
-    enabled: stage === 'prototyping' || stage === 'releasing'
+    enabled: stage === 'prototyping' || stage === 'releasing' || stage === 'released'
   }).data;
   const [pressingRelease, setPressingRelease] = useState(false);
   // Where the application is live, and whether its first administrator is still to be added
@@ -429,7 +431,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     }
     const said = release.said ?? [];
     const known = releaseSaid.current;
-    const underWay = release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'cancelling';
+    const underWay = release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'needs_aws'
+      || release.outcome === 'cancelling';
     // As the page opens, a run under way shows what was said without reading
     // it again, while an ended run's words were shown before
     const isOpening = known === null;
@@ -452,7 +455,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     if (!release) {
       return;
     }
-    if (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'cancelling') {
+    if (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'needs_aws'
+      || release.outcome === 'cancelling') {
       releaseSeen.current = release.run;
       releaseSeenStage.current = release.stage;
       return;

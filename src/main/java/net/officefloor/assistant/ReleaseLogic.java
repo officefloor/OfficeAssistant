@@ -186,7 +186,10 @@ public class ReleaseLogic {
 			connection.getResponse().setStatus(HttpStatus.NOT_FOUND);
 			return;
 		}
-		AiSessionLogic.writeJson(connection, 200, deployed);
+		java.util.Map<String, Object> live = new java.util.LinkedHashMap<>();
+		live.put("address", deployed.address());
+		live.put("administratorNeeded", deployed.isAdministratorNeeded());
+		AiSessionLogic.writeJson(connection, 200, live);
 	}
 
 	/**
