@@ -468,6 +468,19 @@ public class Release {
 		Answer deploy(Path folder);
 
 		/**
+		 * Deploys the application, as {@link #deploy(Path)}, telling each step
+		 * as it is done, so the person sees it moving on.
+		 *
+		 * @param folder Folder of the project.
+		 * @param doing  Receives each step, as one of the fixed
+		 *               <code>deploy_</code> steps.
+		 * @return {@link Answer}.
+		 */
+		default Answer deploy(Path folder, java.util.function.Consumer<String> doing) {
+			return this.deploy(folder);
+		}
+
+		/**
 		 * Pushes {@link Git#MAIN} to where the code is kept.
 		 *
 		 * @param folder Folder of the project.
@@ -2264,7 +2277,7 @@ public class Release {
 			// Deployed from the release branch, as built
 			this.doing(DEPLOYING);
 			this.tools.stop(folder);
-			Live.Answer deployed = this.live.deploy(folder);
+			Live.Answer deployed = this.live.deploy(folder, this::doing);
 			if (!DEPLOYED.equals(deployed.status())) {
 				status = NOT_CONNECTED.equals(deployed.status()) ? NOT_CONNECTED : DEPLOY_FAILED;
 				if (this.isPausedToConnect(folder, attempt, status)) {

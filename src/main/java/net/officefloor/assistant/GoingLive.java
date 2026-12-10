@@ -103,12 +103,58 @@ public class GoingLive implements Release.Live {
 
 	@Override
 	public Answer deploy(Path folder) {
+		return this.deploy(folder, (step) -> {
+		});
+	}
+
+	/**
+	 * Obtains the step of deploying from what OfficeBuild says it is doing.
+	 *
+	 * @param message What OfficeBuild says.
+	 * @return Step, as a fixed <code>deploy_</code> status, or
+	 *         <code>null</code> if not a new step.
+	 */
+	static String deployStep(String message) {
+		if ((message == null) || message.isBlank()) {
+			return null;
+		}
+		if (message.startsWith("Waiting for ")) {
+			return "deploy_waiting";
+		} else if (message.startsWith("Removing ") && message.endsWith(", which failed to be created")) {
+			return "deploy_clearing";
+		} else if (message.startsWith("Uploading ")) {
+			return "deploy_uploading";
+		} else if (message.startsWith("Giving the application its address")) {
+			return "deploy_address";
+		} else if (message.startsWith("Making secret ") || message.startsWith("Writing provided secret ")) {
+			return "deploy_secrets";
+		} else if (message.startsWith("Packaged code ") || message.startsWith("Described ")
+				|| message.startsWith("Wrote ") || message.startsWith("Component ")) {
+			return "deploy_preparing";
+		} else if (message.startsWith("Creating ") || message.startsWith("Updating ")) {
+			// Each stack is named by the application, then what it holds
+			String stack = message.strip();
+			return stack.endsWith("-code") ? "deploy_code"
+					: stack.endsWith("-edgefirst") ? "deploy_protection"
+							: stack.endsWith("-edgelast") ? "deploy_plan" : "deploy_application";
+		}
+		return null;
+	}
+
+	@Override
+	public Answer deploy(Path folder, java.util.function.Consumer<String> doing) {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
 		try (PasswordPage passwords = new PasswordPage()) {
 			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).deploy(null,
-					null, this.properties, null, GoingLive::progress);
+					null, this.properties, null, (message) -> {
+						progress(message);
+						String step = deployStep(message);
+						if (step != null) {
+							doing.accept(step);
+						}
+					});
 			if (!outcome.isSuccess()) {
 				System.err.println("The application could not be deployed: " + outcome.getMessage());
 				return new Answer(this.isConnected() ? Release.DEPLOY_FAILED : Release.NOT_CONNECTED, null);

@@ -315,6 +315,10 @@ Going live is the release's last stage, after security. By then the person has h
    2. The release branch is merged to `main`, and `main` is pushed to the application's CodeCommit repository, with `officebuild:push`. The repository is in the person's own account, in a stack of its own, which removing the application never removes. A push that fails takes `main` back, as nothing left the computer.
    3. The person is told the application's public address, at first a CloudFront address.
 
+   While deploying, the page shows each step in plain words under a moving progress bar, such as setting up the protection against attacks, setting up the application, which the first time takes ten minutes or more, and setting up the free price plan. Each step is a fixed status, `deploy_` then the step, read from what OfficeBuild says it is doing.
+
+   CloudFront's Free plan is asked for in the deploy, for each application. AWS refuses it for an account still on AWS's Free account plan, which new accounts start on. Upgrading the account to the Paid plan, in Billing, costs nothing by itself. Still to build: OfficeAssistant tells the person this in plain words, with where to press Upgrade plan, and waits for them as it waits for AWS's sign in, rather than failing three times. Found on 10 December 2026 in a real release, where the Free plan was refused for the template's custom response headers policy and byte match rules, which OfficeCloud then changed. See question 27 in OfficeCloud's `docs/decisions.md`.
+
    A try that fails as the AWS session ended pauses the release, asking the person to connect to AWS again, then tries again. After three tries the change goes back to prototyping, keeping the change made again cleanly, as after final review.
 3. **The first administrator.** Once deployed, if the application has sign in and no administrator, the page asks the person for the administrator's user name and password. They are typed into OfficeAssistant's page, never seen by the AI, and added with OfficeBuild's `user`.
 
