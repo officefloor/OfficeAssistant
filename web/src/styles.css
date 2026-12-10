@@ -43,13 +43,14 @@ body {
 .page {
   max-width: 76rem;
   margin: 0 auto;
-  padding: 1.5rem 1rem 3rem;
+  padding: 0 1rem 3rem;
 }
 
 .welcome-panel {
   max-width: 44rem;
 }
 
+/* Stays at the top as the page scrolls, so the menus are always in reach */
 .masthead {
   display: flex;
   align-items: center;
@@ -58,8 +59,13 @@ body {
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.01em;
-  margin-bottom: 2rem;
-  position: relative;
+  margin-bottom: 1.25rem;
+  padding: 1.5rem 0 0.75rem;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
 }
 
 .masthead-title {
@@ -115,6 +121,8 @@ body {
   right: 0;
   top: calc(100% + 0.5rem);
   z-index: 10;
+  max-height: calc(100vh - 7rem);
+  overflow-y: auto;
   width: 17rem;
   padding: 1rem;
   border: 1px solid var(--border);
@@ -187,6 +195,8 @@ body {
   right: 0;
   top: calc(100% + 0.5rem);
   z-index: 10;
+  max-height: calc(100vh - 7rem);
+  overflow-y: auto;
   width: 26rem;
   max-width: calc(100vw - 2rem);
   padding: 1rem;
@@ -737,6 +747,8 @@ p.problem {
   right: 0;
   top: calc(100% + 0.5rem);
   z-index: 10;
+  max-height: calc(100vh - 7rem);
+  overflow-y: auto;
   width: 19rem;
   max-width: calc(100vw - 2rem);
   padding: 1rem;

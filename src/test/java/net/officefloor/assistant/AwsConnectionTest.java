@@ -82,6 +82,8 @@ public class AwsConnectionTest {
 
 	private volatile boolean sessionEnded = false;
 
+	private volatile int endedStatus = 403;
+
 	private volatile String failure = null;
 
 	private final List<String> opened = new ArrayList<>();
@@ -198,6 +200,16 @@ public class AwsConnectionTest {
 	public void endsWhenAwsEndsTheSession() throws Exception {
 		this.expiresIn = 60;
 		this.sessionEnded = true;
+		this.signIn();
+		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL), this.connection.view());
+	}
+
+	@Test
+	public void endsWhenAwsRefusesTheSessionAsUnauthorised() throws Exception {
+		// As AWS answered in a real account, once the session had expired
+		this.expiresIn = 60;
+		this.sessionEnded = true;
+		this.endedStatus = 401;
 		this.signIn();
 		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL), this.connection.view());
 	}
@@ -367,7 +379,7 @@ public class AwsConnectionTest {
 				assertEquals("refresh_token", grant);
 				assertEquals(this.keyBound.get(), key, "Bound to the key it was given with");
 				if (this.sessionEnded) {
-					this.answer(exchange, 403, "AccessDeniedException",
+					this.answer(exchange, this.endedStatus, "AccessDeniedException",
 							"{\"error\":\"TOKEN_EXPIRED\",\"message\":\"Session ended\"}");
 					return;
 				}

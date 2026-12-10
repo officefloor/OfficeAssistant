@@ -67,7 +67,22 @@ public class GoingLive implements Release.Live {
 	 * Instantiate, connected as {@link AwsConnection} says.
 	 */
 	public GoingLive() {
-		this(() -> "connected".equals(AwsConnection.get().view().state()), System.getenv(EMULATOR_VARIABLE));
+		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE));
+	}
+
+	/**
+	 * Indicates whether connected to AWS. Not knowing is not connected, so the
+	 * release waits for the person to connect again, rather than failing.
+	 *
+	 * @return <code>true</code> if connected.
+	 */
+	static boolean isAwsConnected() {
+		try {
+			return "connected".equals(AwsConnection.get().view().state());
+		} catch (RuntimeException ex) {
+			System.err.println("Whether connected to AWS is not known: " + ex.getMessage());
+			return false;
+		}
 	}
 
 	@Override

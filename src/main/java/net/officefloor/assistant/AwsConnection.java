@@ -37,7 +37,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
-import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.interceptor.Context;
 import software.amazon.awssdk.core.interceptor.ExecutionAttributes;
 import software.amazon.awssdk.core.interceptor.ExecutionInterceptor;
@@ -340,7 +340,9 @@ public class AwsConnection {
 		String account = accountOf(session);
 		try {
 			this.getCredentials(session).resolveCredentials();
-		} catch (SdkClientException ex) {
+		} catch (SdkException ex) {
+			// AWS refusing answers as the service, such as 401 once expired, or
+			// wrapped by the SDK's refresh, such as 403
 			if (isRefused(ex)) {
 				return new View("ended", null, account, session);
 			}
