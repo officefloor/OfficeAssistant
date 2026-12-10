@@ -149,18 +149,18 @@ GitHub Actions builds every push and pull request.
 | Event | Image tags published |
 | --- | --- |
 | Pull request | None. Built only |
-| Push to `main` | None. The image is kept as a build artifact, such as `officeassistant-0.1.1`, for 90 days |
-| Release job, run by hand | The version, such as `0.1.0`, and `latest` |
-| Release job given a release candidate, such as `0.2.0-rc1` | `0.2.0-rc1`, never `latest` |
+| Push to `main` | None. The images are kept as build artifacts for 90 days, built at once on GitHub's Intel and ARM runners: `officeassistant-0.1.1` for Intel, `officeassistant-0.1.1-arm64` for ARM |
+| Release job, run by hand | The images `main` kept, as they are: each as `0.1.0-amd64` and `0.1.0-arm64`, then both together as the version, such as `0.1.0`, and `latest` |
+| Release job, with `VERSION` a release candidate, such as `0.2.0-rc1` | `0.2.0-rc1`, never `latest` |
 
-The release job, `.github/workflows/release.yml`, is run from the Actions page, on `main`. It releases the version in `VERSION`, or the version given, such as `0.2.0` or `1.0.0` for a minor or major release. It publishes the image, tags the code, then moves `VERSION` to the next patch, such as `0.1.0` to `0.1.1`, and builds that version's artifact. Never push a `v*` tag by hand.
+The release job, `.github/workflows/release.yml`, is run from the Actions page, on `main`. It releases the version in `VERSION`. For a minor or major release, such as `0.2.0` or `1.0.0`, first set `VERSION` to it on `main`, so the image built and tested is that version. It publishes the images the build of that commit of `main` kept, as they are, never building it again, so people get exactly what OfficeBootstrap's end to end tests tested, including the AWS Emulator release fetched as it was built. It then tags the code, then moves `VERSION` to the next patch, such as `0.1.0` to `0.1.1`, and builds that version's artifact. Never push a `v*` tag by hand.
 
 Only releases are published to the registry. To try a change on your computer, build the image locally with `./build-image.sh`, into the local container cache.
 
-The artifact of each build of `main` lets OfficeBootstrap's end to end tests use a version before it is released, when its configuration pins that version. Run the Image workflow by hand on `main` to build the artifact again after it expires, skipping the tests for a quick build.
+The artifact of each build of `main` lets OfficeBootstrap's end to end tests use a version before it is released, when its configuration pins that version. Run the Image workflow by hand on `main` to build the artifact again after it expires, skipping the tests for a quick build. Built again, it must be tested again before it is released.
 
 OfficeBootstrap pins the image version in its configuration, so everyone gets the same version.
-Images are built for Intel and ARM, as Apple silicon Macs run ARM.
+Images are built for Intel and ARM, as Apple silicon Macs run ARM, each natively on GitHub's own runner for it. Only the Intel image is tested end to end.
 
 ## Licence
 

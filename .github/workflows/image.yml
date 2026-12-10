@@ -1,16 +1,19 @@
 # Builds OfficeAssistant and its image.
 #
 #   Pull request:     build and test, and build the image, keeping nothing
-#   Push to main:     also keep the image as a build artifact, named with the
-#                     version in VERSION, such as officeassistant-0.1.1, so
-#                     OfficeBootstrap's end to end tests use it before release
+#   Push to main:     also build for ARM, on GitHub's own ARM runner, at the
+#                     same time, and keep both images as build artifacts
+#                     named with the version in VERSION: officeassistant-0.1.1
+#                     for Intel and officeassistant-0.1.1-arm64 for ARM.
+#                     OfficeBootstrap's end to end tests use the Intel image,
+#                     and release.yml publishes both as they are, so what
+#                     people get is what was built and tested
 #   By hand on main:  the same, to make the artifact again when it has expired.
-#                     Tests may be skipped, for a quick build
-#   Release:          release.yml, run by hand, calls this to publish the
-#                     version and latest to GitHub's container registry
+#                     Tests may be skipped, for a quick build. Being built
+#                     again, it must be tested again before it is released
 #
-# Only releases are published to the registry. To try a change on this
-# computer, build the image locally with build-image.sh.
+# Nothing here publishes to the registry. To try a change on this computer,
+# build the image locally with build-image.sh.
 #
 # Its components, such as OfficeFloor, come from Maven Central.
 
@@ -28,10 +31,6 @@ on:
         default: false
   workflow_call:
     inputs:
-      version:
-        description: 'The version to publish, for a release. Empty keeps the image as an artifact'
-        type: string
-        default: ''
       ref:
         description: 'The commit to build'
         type: string
@@ -44,12 +43,41 @@ env:
   IMAGE: ghcr.io/officefloor/officeassistant
 
 jobs:
-  image:
-    name: Build
+  # What both systems' images share: whether they are kept, and the AWS
+  # Emulator release, named so a new one is fetched rather than kept from a
+  # cache, as build-image.sh does, and the same in both
+  plan:
+    name: Plan
     runs-on: ubuntu-latest
+    outputs:
+      keep: ${{ steps.plan.outputs.keep }}
+      systems: ${{ steps.plan.outputs.systems }}
+      emulator: ${{ steps.plan.outputs.emulator }}
+    steps:
+      - name: Plan
+        id: plan
+        env:
+          KEEP: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        run: |
+          echo "keep=$KEEP" >> "$GITHUB_OUTPUT"
+          if [[ "$KEEP" == "true" ]]; then
+            echo 'systems=["amd64","arm64"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'systems=["amd64"]' >> "$GITHUB_OUTPUT"
+          fi
+          RELEASE="$(git ls-remote --tags --refs --sort=-v:refname https://github.com/aws/aws-emulator \
+            | sed 's,.*refs/tags/,,' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 || true)"
+          echo "emulator=${RELEASE:-latest}" >> "$GITHUB_OUTPUT"
+
+  image:
+    name: Build ${{ matrix.system }}
+    needs: plan
+    strategy:
+      matrix:
+        system: ${{ fromJSON(needs.plan.outputs.systems) }}
+    runs-on: ${{ matrix.system == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,11 +86,15 @@ jobs:
       - name: Version
         id: version
         env:
-          RELEASE: ${{ inputs.version }}
+          SYSTEM: ${{ matrix.system }}
         run: |
-          VERSION="${RELEASE:-$(tr -d '[:space:]' < VERSION)}"
+          VERSION="$(tr -d '[:space:]' < VERSION)"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "artifact=${IMAGE##*/}-$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$SYSTEM" == "amd64" ]]; then
+            echo "artifact=${IMAGE##*/}-$VERSION" >> "$GITHUB_OUTPUT"
+          else
+            echo "artifact=${IMAGE##*/}-$VERSION-$SYSTEM" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-java@v6
         with:
@@ -126,53 +158,28 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      # A release is for Intel and ARM, as Apple silicon Macs run ARM containers
-      - uses: docker/setup-qemu-action@v4
-        if: inputs.version
-
-      - name: Tags
+      - name: Labels
         id: meta
-        if: inputs.version
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           flavor: latest=false
-          tags: |
-            type=raw,value=${{ inputs.version }}
-            type=raw,value=latest,enable=${{ !contains(inputs.version, '-') }}
+          tags: type=raw,value=${{ steps.version.outputs.version }}
 
-      - name: Sign in to the registry
-        if: inputs.version
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Publish the release
-        if: inputs.version
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: true
-          build-args: PLAYWRIGHT_VERSION=${{ steps.playwright.outputs.version }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-
-      # Intel only, as GitHub's runners are Intel
       - name: Build the image
-        if: ${{ !inputs.version }}
         uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/amd64
-          build-args: PLAYWRIGHT_VERSION=${{ steps.playwright.outputs.version }}
+          platforms: linux/${{ matrix.system }}
+          build-args: |
+            PLAYWRIGHT_VERSION=${{ steps.playwright.outputs.version }}
+            AWS_EMULATOR_RELEASE=${{ needs.plan.outputs.emulator }}
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          labels: ${{ steps.meta.outputs.labels }}
           outputs: type=docker,dest=${{ runner.temp }}/image.tar
 
       - name: Keep the image of main
-        if: ${{ !inputs.version && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        if: needs.plan.outputs.keep == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.version.outputs.artifact }}
