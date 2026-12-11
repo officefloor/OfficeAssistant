@@ -113,8 +113,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # OfficeAssistant contains OfficeBuild. Neither is published yet, so they
-      # are built and installed from their public repositories first.
+      # OfficeAssistant contains OfficeBuild, made from OfficeCloud on OfficeFloor.
+      # None is published yet, so they are built and installed from their public
+      # repositories first.
+      - name: Check out OfficeFloor
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeFloor
+          path: .deps/OfficeFloor
+
+      - name: Install OfficeFloor
+        run: mvn -B -f .deps/OfficeFloor/bom/pom.xml install -DskipTests
+
       - name: Check out OfficeCloud
         uses: actions/checkout@v7
         with:

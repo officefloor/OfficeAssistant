@@ -34,6 +34,8 @@ if [[ -z "$ENGINE" ]]; then
 	fi
 fi
 
+# Only the libraries of this build, as the image takes the folder whole
+rm -rf target/lib
 mvn -B -q package "$@"
 
 # The Vite plugin, checked against the registry's integrity

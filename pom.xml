@@ -41,7 +41,7 @@
 		<maven.compiler.release>17</maven.compiler.release>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<!-- OfficeFloor alone, from Maven Central, or the local repository when built locally -->
-		<officefloor-version>4.0.2</officefloor-version>
+		<officefloor-version>4.1.0</officefloor-version>
 		<!-- OfficeBuild's MCP server and tools, from Maven Central, or the local repository when built locally -->
 		<officebuild-version>1.0.0-SNAPSHOT</officebuild-version>
 		<!-- The AWS SDK, as OfficeBuild uses it -->

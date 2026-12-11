@@ -692,7 +692,7 @@ Nothing is published until step 17. Every step builds and tests on this computer
     7. **End to end,** with a stand in for AWS's costs, as AWS Emulator has none: the dashboard, the AI asking `costs`, and the heads up once a trend passes an allowance.
 16. **Level 2 verification,** a real AI taken through this whole flow by hand.
 17. **Publish everything,** once the end to end test and the Level 2 verification pass locally. Each release job is written in its step, and first run here, in this order:
-    1. **Maven Central:** OfficeCloud, then the template, naming OfficeCloud's Vite plugin, then OfficeBuild, whose `PlatformTemplateTest` checks the template it names agrees with it. The template's release only packages its files, so needs no platform.
+    1. **Maven Central:** OfficeFloor 4.1.0, thinned down on 11 December 2026, then OfficeCloud, then the template, naming OfficeCloud's Vite plugin, then OfficeBuild, whose `PlatformTemplateTest` checks the template it names agrees with it. The template's release only packages its files, so needs no platform.
     2. **npm:** the Vite plugin, by a job in OfficeCloud's release using npm's trusted publishing from GitHub Actions, so no token is stored. The first version is published once by hand, then the package is linked to the workflow. Before that, the coordinator turns on two factor authentication for the npm account and enforces it for the organisation.
     3. **Wait a day,** as pnpm refuses a package published in the last day, so the platform pins the plugin only after that.
     4. **The images:** OfficeAssistant and each AI, pinned in OfficeBootstrap's configuration, and the release pipeline's build image of the platform's version, on Amazon ECR Public.
