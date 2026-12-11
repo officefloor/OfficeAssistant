@@ -6,8 +6,8 @@ import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
 
 /**
- * Answers <code>/api/web</code>: the web window, where the AI goes on the
- * internet and the person sees it go.
+ * Answers <code>/api/web</code>: the web window, where the AI looks around the
+ * internet and the person sees it go, or the person browses and the AI sees.
  *
  * @author Daniel Sagenschneider
  */
@@ -17,8 +17,8 @@ public class WebLogic {
 	 * What the page is told of the web window.
 	 *
 	 * @param open     Whether it is open.
-	 * @param takeOver Whether the AI asked the person to do a part in it, such
-	 *                 as signing in, until they press Done.
+	 * @param takeOver Whether the person has it, having pressed Browse the web,
+	 *                 until they press Done.
 	 */
 	public record View(boolean open, boolean takeOver) {
 	}
@@ -40,6 +40,8 @@ public class WebLogic {
 	 * @param connection {@link ServerHttpConnection}.
 	 */
 	public void openWeb(ServerHttpConnection connection) {
+		// The person has it, so the AI only sees it until they press Done
+		WebMcp.get().personHas();
 		Thread opening = new Thread(() -> {
 			WebWindow window = WebWindow.get();
 			if (window.isOpen()) {

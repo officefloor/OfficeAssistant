@@ -184,6 +184,7 @@ const RELEASE_DOING: Record<string, string> = {
   deploy_application: 'Setting up your application on AWS. The first time this can take ten minutes or more, as AWS puts it near people all around the world…',
   keeping_code: 'Keeping your code safe in your AWS account, which starts putting it live…',
   setting_up: 'Getting the release pipeline in your AWS account ready. The first time this can take a few minutes…',
+  investigating: 'The release pipeline could not be set up, so your AI is looking into why in your AWS account, without changing anything…',
   deploy_starting: 'Waiting for AWS to start putting your application live…',
   deploy_version: 'AWS is checking it has what it needs to put your application live…',
   undoing: 'Your application could not be put live, so putting your code kept in AWS back as it was…'
@@ -1210,8 +1211,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
         {web?.takeOver ? (
           <div className="web">
             <p className="detail">
-              OfficeAssistant needs you to do a part in the web window, such as signing in or giving payment details.
-              It never sees what you type there. Press Done once you have.
+              The web window is yours. Your AI only sees it, to help you, and never sees what you type in a password
+              or payment box. Press Done to hand it back.
             </p>
             <button type="button" onClick={() => void pressDone()} disabled={!sessionId}>
               Done

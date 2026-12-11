@@ -1450,7 +1450,12 @@ public class ReleaseTest {
 		/**
 		 * Status of the operations stack, and what setting it up answers.
 		 */
-		private volatile String operations = Release.OPERATIONS_CURRENT, setUpAnswers = Release.SET_UP;
+		private volatile String operations = Release.OPERATIONS_CURRENT, investigates = Release.INVESTIGATING;
+
+		private final List<String> setUpAnswers = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		private final java.util.concurrent.atomic.AtomicInteger investigations = new java.util.concurrent.atomic.AtomicInteger(),
+				investigationsEnded = new java.util.concurrent.atomic.AtomicInteger();
 
 		private final java.util.concurrent.atomic.AtomicInteger setUps = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -1491,6 +1496,16 @@ public class ReleaseTest {
 			return this.accounts.isEmpty() ? null : this.accounts.remove(0);
 		}
 
+		/**
+		 * What the person was shown in AWS, for each account check found.
+		 */
+		private final List<String> shown = new ArrayList<>();
+
+		@Override
+		public void showAccount(String account) {
+			this.shown.add(account);
+		}
+
 		@Override
 		public void connect() {
 			this.connects.incrementAndGet();
@@ -1520,12 +1535,26 @@ public class ReleaseTest {
 		}
 
 		@Override
-		public String setUp(Path folder) {
+		public SetUp setUp(Path folder) {
 			this.setUps.incrementAndGet();
-			if (Release.SET_UP.equals(this.setUpAnswers)) {
+			String status = this.setUpAnswers.isEmpty() ? Release.SET_UP : this.setUpAnswers.remove(0);
+			if (Release.SET_UP.equals(status)) {
 				this.operations = Release.OPERATIONS_CURRENT;
+				return new SetUp(status, null);
 			}
-			return this.setUpAnswers;
+			return new SetUp(status, Release.SET_UP_FAILED.equals(status)
+					? "Repository: Repository named shop already exists" : null);
+		}
+
+		@Override
+		public String investigate(Path folder) {
+			this.investigations.incrementAndGet();
+			return this.investigates;
+		}
+
+		@Override
+		public void endInvestigation() {
+			this.investigationsEnded.incrementAndGet();
 		}
 
 		@Override
@@ -1643,6 +1672,7 @@ public class ReleaseTest {
 				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
 		assertTrue(live.pushed.isEmpty(), "Nothing kept, so nothing deployed");
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(List.of(Release.FREE_ACCOUNT_PLAN), live.shown, "Billing shown, to upgrade");
 
 		// Never checked again until the person says it is upgraded
 		this.release.view(this.project, PROJECT);
@@ -1707,24 +1737,12 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void approvesThePipelineBeforeItIsSetUp() throws Exception {
+	public void setsUpThePipelineWithNothingAsked() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
 		live.operations = Release.OPERATIONS_NONE;
 		this.release.live(live);
 		this.ready();
-
-		// Waits for the person, with nothing set up, kept or deployed
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
-		Release.View view = this.release.view(this.project, PROJECT);
-		assertEquals(Arrays.asList("going_live", "paused", Release.APPROVE_PIPELINE),
-				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertEquals(0, live.setUps.get());
-		assertTrue(live.pushed.isEmpty());
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
-
-		// Approved, so set up, then live
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(1, live.setUps.get());
@@ -1732,15 +1750,12 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void upgradesAnOlderPipelineOnceApproved() throws Exception {
+	public void upgradesAnOlderPipelineWithNothingAsked() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
 		live.operations = Release.OPERATIONS_OLDER;
 		this.release.live(live);
 		this.ready();
-		this.release.start(this.project, PROJECT);
-		this.runCaptured();
-		assertEquals(Release.UPGRADE_PIPELINE, this.release.view(this.project, PROJECT).status());
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(1, live.setUps.get());
@@ -1768,22 +1783,74 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void pipelineNotSetUpGoesBack() throws Exception {
+	public void pipelineNotSetUpIsLookedIntoThenTriedAgain() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
 		live.operations = Release.OPERATIONS_NONE;
-		live.setUpAnswers = Release.SET_UP_FAILED;
+		live.setUpAnswers.addAll(List.of(Release.SET_UP_FAILED, Release.SET_UP_FAILED));
+		this.release.live(live);
+		this.ready();
+
+		// Not set up, so the AI looks into why, and the person waits
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.SET_UP_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(1, live.investigations.get());
+		assertEquals(Release.investigateInstruction(ID, "Repository: Repository named shop already exists", true),
+				this.instructions.get(this.instructions.size() - 1));
+		assertTrue(live.pushed.isEmpty());
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0), "Release kept");
+
+		// Tried again, and looked into again
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.SET_UP_FAILED, this.release.view(this.project, PROJECT).status());
+		assertEquals(2, live.setUps.get());
+		assertEquals(2, live.investigations.get());
+		assertEquals(1, live.investigationsEnded.get(), "Ended as tried again");
+
+		// Changed by the person, so set up, then live
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(3, live.setUps.get());
+		assertEquals(2, live.investigationsEnded.get());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void pipelineNotSetUpIsLookedIntoWithoutTheConsole() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		live.investigates = Release.NOT_INVESTIGATING;
+		live.setUpAnswers.add(Release.SET_UP_FAILED);
 		this.release.live(live);
 		this.ready();
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
+		assertEquals(Release.SET_UP_FAILED, this.release.view(this.project, PROJECT).status());
+		String instruction = this.instructions.get(this.instructions.size() - 1);
+		assertEquals(Release.investigateInstruction(ID, "Repository: Repository named shop already exists", false),
+				instruction);
+		assertTrue(instruction.contains("console is not there"), instruction);
+	}
+
+	@Test
+	public void pipelineNotSetUpCancelledEndsLookingIntoIt() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		live.setUpAnswers.add(Release.SET_UP_FAILED);
+		this.release.live(live);
+		this.ready();
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
-		Release.View view = this.release.view(this.project, PROJECT);
-		assertEquals(Arrays.asList("going_live", "went_back", Release.SET_UP_FAILED),
-				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertTrue(live.pushed.isEmpty());
-		this.assertTakenBack();
+		assertEquals(Release.Status.CANCELLING, this.release.cancel(this.project, PROJECT));
+		this.runCaptured();
+		assertEquals("cancelled", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(1, live.investigationsEnded.get());
 	}
 
 	@Test
@@ -1912,6 +1979,7 @@ public class ReleaseTest {
 		this.runCaptured();
 		assertEquals(Arrays.asList("paused", Release.NO_FREE_PLAN_LEFT), Arrays.asList(
 				this.release.view(this.project, PROJECT).outcome(), this.release.view(this.project, PROJECT).status()));
+		assertEquals(List.of(Release.NO_FREE_PLAN_LEFT), live.shown, "CloudFront shown");
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());

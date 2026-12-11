@@ -115,7 +115,7 @@ OfficeBuild provides the MCP server. It is contained in OfficeAssistant's image,
 The AI container asks OfficeBuild's tools to build, test and try the person's applications.
 OfficeBuild also provides the command line tools that build OfficeFloor, OfficeCloud and the other components locally, so the same tools serve developers outside OfficeAssistant.
 OfficeAssistant provides the web interface where the person types or speaks, and shows the AI's feedback and the running application.
-Its own MCP server, on port 7880 on the Docker network only, holds only what is not about building: the web window, where the AI goes on the internet as the person watches. Building stays with OfficeBuild, so the two can be changed and limited apart.
+Its own MCP server, on port 7880 on the Docker network only, holds only what is not about building: the web window, where the AI looks around the internet as the person watches, and sees, read only, the browsers the person has, with a read only console of its own for their AWS account. Building stays with OfficeBuild, so the two can be changed and limited apart.
 
 ## What is kept, and where
 
@@ -291,7 +291,7 @@ Often non technical. So:
 * Messages are plain words, saying what happened and what to do next.
 * The interface never mentions AI. OfficeAssistant is the assistant, and it is what works, answers and asks. The chosen AI is its brain, named only in the top right menu, and where the person signs in to it.
 * Every wait shows a plain message and a progress bar that keeps moving, so the person never thinks it has hung. This is a key part of the interface, not decoration.
-* Nothing costs money without the person approving it first, and nothing surprises them with a bill.
+* Nothing costs money without the person approving it first, and nothing surprises them with a bill. The one exception is the release pipeline, about a dollar a month at most, set up at the first going live with nothing asked, as asking would only hold the person up. It is shown in the running costs.
 * The person signs in to each service themselves, agrees to terms themselves, and types passwords themselves, on a page the AI never sees.
 
 ## Local development

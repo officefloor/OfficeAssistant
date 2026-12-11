@@ -17,6 +17,7 @@ public class OfficeAssistantMain {
 	 * @throws Exception If fails to start.
 	 */
 	public static void main(String... args) throws Exception {
+		AwsReadOnly.ready();
 		WebMcp.startInBackground();
 		OfficeFloorMain.main(args);
 	}

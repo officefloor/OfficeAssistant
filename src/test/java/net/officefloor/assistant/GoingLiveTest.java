@@ -20,7 +20,8 @@ public class GoingLiveTest {
 		GoingLive live = new GoingLive(() -> false);
 		assertFalse(live.isConnected());
 		assertEquals(new Release.Live.Operations(Release.NOT_CONNECTED), live.operations(folder));
-		assertEquals(Release.NOT_CONNECTED, live.setUp(folder));
+		assertEquals(new Release.Live.SetUp(Release.NOT_CONNECTED, null), live.setUp(folder));
+		assertEquals(Release.NOT_INVESTIGATING, live.investigate(folder));
 		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null), live.push(folder));
 		assertEquals(new Release.Live.Run(Release.NOT_CONNECTED, null), live.run(folder, "abc", false));
 		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null), live.deployed(folder, true));
@@ -32,7 +33,7 @@ public class GoingLiveTest {
 		// No project, so failed, never thrown
 		GoingLive live = new GoingLive(() -> true);
 		assertEquals(new Release.Live.Operations(Release.FAILED), live.operations(folder));
-		assertEquals(Release.SET_UP_FAILED, live.setUp(folder));
+		assertEquals(Release.SET_UP_FAILED, live.setUp(folder).status());
 		assertEquals(Release.PUSH_FAILED, live.push(folder).status());
 		assertEquals(new Release.Live.Run(Release.FAILED, null), live.run(folder, "abc", true));
 		assertEquals(Release.FAILED, live.deployed(folder, false).status());

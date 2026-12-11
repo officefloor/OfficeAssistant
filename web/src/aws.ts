@@ -22,7 +22,7 @@ export function awsWho(principal: string | null): string {
 export function awsWords(aws: AwsConnection): string {
   switch (aws.state) {
     case 'connecting':
-      return 'Carry on in the AWS window. It is apart from the web window, so your AWS sign in stays safe.';
+      return 'Carry on in the web window, where AWS asks you to sign in. Your AI only sees it, to help you.';
     case 'connected':
       return `Connected to account ${awsAccount(aws.account)} ${awsWho(aws.principal)}.`.replace(' .', '.');
     case 'ended':

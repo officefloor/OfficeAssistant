@@ -282,23 +282,77 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
-	public String setUp(Path folder) {
+	public SetUp setUp(Path folder) {
 		if (!this.isConnected()) {
-			return Release.NOT_CONNECTED;
+			return new SetUp(Release.NOT_CONNECTED, null);
 		}
 		Map<String, String> properties = new java.util.HashMap<>(this.properties);
 		properties.put("officebuild.setUp", "true");
 		OfficeBuildTools.Outcome outcome = run(folder, "Setting up the release pipeline",
 				(tools) -> tools.operations(null, properties, GoingLive::progress));
 		if ((outcome != null) && outcome.isSuccess()) {
-			return this.readyNarrow(outcome) ? Release.SET_UP : Release.SET_UP_FAILED;
+			return this.readyNarrow(outcome) ? new SetUp(Release.SET_UP, null)
+					: new SetUp(Release.SET_UP_FAILED, "The release pipeline was set up, but OfficeAssistant could not"
+							+ " write the AWS profile " + AwsConnection.NARROW_PROFILE + " taking its narrow role");
 		} else if ("newer".equals(status(outcome))) {
-			return Release.OPERATIONS_NEWER;
+			return new SetUp(Release.OPERATIONS_NEWER, null);
 		} else if (this.isNotConnected(outcome)) {
-			return Release.NOT_CONNECTED;
+			return new SetUp(Release.NOT_CONNECTED, null);
 		}
-		System.err.println("The release pipeline could not be set up: " + message(outcome));
-		return Release.SET_UP_FAILED;
+		String failure = message(outcome);
+		System.err.println("The release pipeline could not be set up: " + failure);
+		return new SetUp(Release.SET_UP_FAILED, failure);
+	}
+
+	@Override
+	public String investigate(Path folder) {
+		if (!this.isConnected() || !this.properties.isEmpty()) {
+			// AWS Emulator has no console
+			return Release.NOT_INVESTIGATING;
+		}
+		try {
+			net.officefloor.build.mcp.Project project = net.officefloor.build.mcp.Project.find(folder);
+			String page = AwsConsole.stackPage(project.getRegion(), project.getApplication() + "-operations");
+
+			// The AI's own, read only, opens there when it looks
+			ConsoleWindow console = ConsoleWindow.get();
+			console.openOn(page);
+
+			// The person's, as their administrator, where they make the changes
+			WebWindow.get().openPage(page);
+			return console.isReady() ? Release.INVESTIGATING : Release.NOT_INVESTIGATING;
+		} catch (Exception ex) {
+			System.err.println("The release pipeline's stack could not be shown: " + ex.getMessage());
+			return Release.NOT_INVESTIGATING;
+		}
+	}
+
+	/**
+	 * Billing, where the account's root user moves it from the Free plan.
+	 */
+	static final String BILLING_PAGE = "https://console.aws.amazon.com/billing/home";
+
+	/**
+	 * CloudFront's distributions, where one on the free price plan is removed.
+	 */
+	static final String CLOUDFRONT_PAGE = "https://console.aws.amazon.com/cloudfront/v4/home#/distributions";
+
+	@Override
+	public void showAccount(String account) {
+		if (!this.properties.isEmpty()) {
+			// AWS Emulator has no console
+			return;
+		}
+		if (Release.FREE_ACCOUNT_PLAN.equals(account)) {
+			AwsWindow.get().openPage(BILLING_PAGE);
+		} else if (Release.NO_FREE_PLAN_LEFT.equals(account)) {
+			WebWindow.get().openPage(CLOUDFRONT_PAGE);
+		}
+	}
+
+	@Override
+	public void endInvestigation() {
+		ConsoleWindow.get().openOn(null);
 	}
 
 	@Override

@@ -138,14 +138,211 @@ public class WebMcpTest {
 	@Test
 	public void offersOnlyItsTools() throws Exception {
 		List<McpSchema.Tool> tools = this.mcp().getTools();
-		assertEquals(List.of("web.browser_snapshot", "web.browser_type", "web.browser_take_screenshot",
-				"web.browser_tabs", "web.browser_press_key", "web.save_image"),
-				tools.stream().map(McpSchema.Tool::name).toList(), "Running code is never offered");
-		McpSchema.Tool screenshot = tools.get(2);
+		assertEquals(List.of("web.browser_snapshot", "web.browser_take_screenshot", "web.browser_tabs",
+				"web.browser_press_key", "web.aws_console_browser_snapshot", "web.aws_console_browser_type",
+				"web.aws_console_browser_take_screenshot", "web.aws_console_browser_tabs",
+				"web.aws_console_browser_press_key", "web.aws_window_browser_snapshot",
+				"web.aws_window_browser_take_screenshot", "web.save_image"),
+				tools.stream().map(McpSchema.Tool::name).toList(),
+				"Running code is never offered, nor typing in the web window");
+		McpSchema.Tool console = tools.get(4);
+		assertTrue(console.description().startsWith("In your own AWS console"), console.description());
+		assertTrue(console.description().contains("read only"), console.description());
+		assertEquals(List.of("target"), List.copyOf(((Map<?, ?>) console.inputSchema().get("properties")).keySet()));
+		McpSchema.Tool seen = tools.get(9);
+		assertTrue(seen.description().contains("root user"), seen.description());
+		McpSchema.Tool screenshot = tools.get(1);
 		assertEquals(List.of("target"), List.copyOf(((Map<?, ?>) screenshot.inputSchema().get("properties")).keySet()),
 				"No file is written where OfficeAssistant runs");
 		assertEquals(List.of("target"), screenshot.inputSchema().get("required"));
 		assertTrue(screenshot.description().startsWith("In the web window"), screenshot.description());
+	}
+
+	/**
+	 * Gives the {@link WebMcp} an AWS console window, with its own stand in for
+	 * Playwright.
+	 */
+	private WebMcp withConsole(boolean connected, List<Called> consoleCalled) {
+		WebMcp mcp = this.mcp();
+		mcp.console = new WebMcp.Console() {
+
+			@Override
+			public boolean open() {
+				return true;
+			}
+
+			@Override
+			public String getDebuggingAddress() {
+				return "http://127.0.0.1:9224";
+			}
+
+			@Override
+			public boolean isReady() {
+				return connected;
+			}
+		};
+		mcp.consolePlaywright = new ComponentServer() {
+
+			@Override
+			public String getComponent() {
+				return "web";
+			}
+
+			@Override
+			public List<McpSchema.Tool> getTools() {
+				return List.of();
+			}
+
+			@Override
+			public McpSchema.CallToolResult call(String name, Map<String, Object> arguments,
+					McpSyncServerExchange exchange, Consumer<String> progress) {
+				consoleCalled.add(new Called(name, arguments));
+				return McpSchema.CallToolResult.builder().addTextContent("Stacks").build();
+			}
+
+			@Override
+			public void close() {
+			}
+		};
+		return mcp;
+	}
+
+	@Test
+	public void consoleOnlyWhileConnected() {
+		List<Called> consoleCalled = new ArrayList<>();
+		McpSchema.CallToolResult result = this.withConsole(false, consoleCalled).call("aws_console_browser_snapshot",
+				Map.of(), null, (message) -> {
+				});
+		assertEquals(WebMcp.NOT_CONNECTED, status(result));
+		assertTrue(consoleCalled.isEmpty());
+		assertTrue(this.called.isEmpty(), "Never the web window");
+	}
+
+	@Test
+	public void consoleWhileConnected() {
+		List<Called> consoleCalled = new ArrayList<>();
+		WebMcp mcp = this.withConsole(true, consoleCalled);
+		McpSchema.CallToolResult result = mcp.call("aws_console_browser_snapshot", Map.of(), null, (message) -> {
+		});
+		assertEquals("Stacks", ComponentServer.text(result));
+		assertEquals(List.of("browser_snapshot"), consoleCalled.stream().map(Called::name).toList());
+		assertTrue(this.called.isEmpty(), "Never the web window");
+
+		// Only AWS's own sites
+		McpSchema.CallToolResult away = mcp.call("aws_console_browser_navigate", Map.of("url", "https://example.com/"),
+				null, (message) -> {
+				});
+		assertEquals(WebMcp.NOT_AWS, status(away));
+		mcp.call("aws_console_browser_navigate",
+				Map.of("url", "https://ap-southeast-2.console.aws.amazon.com/cloudformation/home"), null, (message) -> {
+				});
+		assertEquals(List.of("browser_snapshot", "browser_navigate"), consoleCalled.stream().map(Called::name).toList());
+
+		// Running code is never offered here either
+		assertEquals(WebMcp.FAILED, status(mcp.call("aws_console_browser_run_code_unsafe", Map.of("code", "() => 1"),
+				null, (message) -> {
+				})));
+	}
+
+	/**
+	 * Gives the {@link WebMcp} the person's AWS window, with its own stand in
+	 * for Playwright.
+	 */
+	private WebMcp withAwsWindow(boolean open, String secret, List<Called> seenCalled) {
+		WebMcp mcp = this.mcp();
+		mcp.awsWindow = new WebMcp.Seen() {
+
+			@Override
+			public boolean isOpen() {
+				return open;
+			}
+
+			@Override
+			public String getDebuggingAddress() {
+				return "http://127.0.0.1:9225";
+			}
+		};
+		mcp.awsWindowPlaywright = new ComponentServer() {
+
+			@Override
+			public String getComponent() {
+				return "web";
+			}
+
+			@Override
+			public List<McpSchema.Tool> getTools() {
+				return List.of();
+			}
+
+			@Override
+			public McpSchema.CallToolResult call(String name, Map<String, Object> arguments,
+					McpSyncServerExchange exchange, Consumer<String> progress) {
+				seenCalled.add(new Called(name, arguments));
+				return McpSchema.CallToolResult.builder()
+						.addTextContent("browser_run_code_unsafe".equals(name) ? result("\"" + secret + "\"") : "Billing")
+						.build();
+			}
+
+			@Override
+			public void close() {
+			}
+		};
+		return mcp;
+	}
+
+	@Test
+	public void awsWindowOnlySeen() {
+		List<Called> seenCalled = new ArrayList<>();
+		WebMcp mcp = this.withAwsWindow(true, "open", seenCalled);
+		assertEquals("Billing", ComponentServer.text(mcp.call("aws_window_browser_snapshot", Map.of(), null,
+				(message) -> {
+				})));
+		assertEquals(WebMcp.SECRET_FILLED, seenCalled.get(0).arguments().get("code"), "Checks no secret shows");
+		assertEquals("Billing", ComponentServer.text(mcp.call("aws_window_browser_take_screenshot", Map.of(), null,
+				(message) -> {
+				})));
+		assertEquals(List.of("browser_run_code_unsafe", "browser_snapshot", "browser_take_screenshot"),
+				seenCalled.stream().map(Called::name).toList());
+
+		// Never clicks, types or goes anywhere
+		for (String tool : List.of("aws_window_browser_click", "aws_window_browser_type",
+				"aws_window_browser_navigate")) {
+			assertEquals(WebMcp.FAILED, status(mcp.call(tool, Map.of("target", "e1"), null, (message) -> {
+			})), tool);
+		}
+		assertEquals(3, seenCalled.size());
+		assertTrue(this.called.isEmpty(), "Never the web window");
+	}
+
+	@Test
+	public void awsWindowNoSnapshotWhileSecretShown() {
+		List<Called> seenCalled = new ArrayList<>();
+		WebMcp mcp = this.withAwsWindow(true, "secret", seenCalled);
+		assertEquals(WebMcp.SECRET_SHOWN, status(mcp.call("aws_window_browser_snapshot", Map.of(), null, (message) -> {
+		})));
+		assertEquals(List.of("browser_run_code_unsafe"), seenCalled.stream().map(Called::name).toList());
+	}
+
+	@Test
+	public void awsWindowNotOpen() {
+		List<Called> seenCalled = new ArrayList<>();
+		WebMcp mcp = this.withAwsWindow(false, "open", seenCalled);
+		assertEquals(WebMcp.WINDOW_NOT_OPEN, status(mcp.call("aws_window_browser_snapshot", Map.of(), null,
+				(message) -> {
+				})));
+		assertTrue(seenCalled.isEmpty(), "Never opened for the AI");
+	}
+
+	@Test
+	public void awsSites() {
+		assertTrue(WebMcp.isAws("https://console.aws.amazon.com/"));
+		assertTrue(WebMcp.isAws("https://ap-southeast-2.console.aws.amazon.com/cloudformation/home"));
+		assertTrue(WebMcp.isAws("https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/"));
+		assertTrue(WebMcp.isAws("https://signin.aws.amazon.com/federation"));
+		assertFalse(WebMcp.isAws("http://console.aws.amazon.com/"), "Only over HTTPS");
+		assertFalse(WebMcp.isAws("https://aws.amazon.com.example.com/"));
+		assertFalse(WebMcp.isAws("https://example.com/?aws.amazon.com"));
+		assertFalse(WebMcp.isAws("not an address"));
 	}
 
 	@Test
@@ -184,66 +381,106 @@ public class WebMcpTest {
 	}
 
 	@Test
-	public void personTypesPassword() {
-		this.answer = (call) -> "browser_evaluate".equals(call.name()) ? result("\"secret\"") : "typed";
-		WebMcp mcp = this.mcp();
-		assertFalse(mcp.isTakeOver());
-		McpSchema.CallToolResult result = mcp.call("browser_type", Map.of("target", "e13", "text", "hunter2"), null,
+	public void neverTypes() {
+		McpSchema.CallToolResult result = this.mcp().call("browser_type", Map.of("target", "e13", "text", "hunter2"),
+				null, (message) -> {
+				});
+		assertEquals(WebMcp.FAILED, status(result));
+		assertTrue(this.called.isEmpty(), "Never typed");
+	}
+
+	/**
+	 * Answers the page shown, and where the element clicked links to.
+	 */
+	private void showing(String page, String link) {
+		this.answer = (call) -> switch (call.name()) {
+		case "browser_run_code_unsafe" -> result("\"" + page + "\"");
+		case "browser_evaluate" -> result("\"" + link + "\"");
+		default -> "done";
+		};
+	}
+
+	@Test
+	public void followsLinks() {
+		this.showing("https://acme.example/", "https://acme.example/about");
+		McpSchema.CallToolResult result = this.mcp().call("browser_click", Map.of("target", "e4"), null,
 				(message) -> {
 				});
-		assertEquals(WebMcp.TAKE_OVER, status(result));
-		assertEquals(List.of("browser_evaluate"), this.names(), "Never typed");
-		assertEquals("e13", this.called.get(0).arguments().get("target"), "Checks the box the AI targets");
-		assertEquals(WebMcp.TARGET_SECRET, this.called.get(0).arguments().get("function"));
+		assertEquals("done", ComponentServer.text(result));
+		assertEquals(List.of("browser_run_code_unsafe", "browser_evaluate", "browser_click"), this.names());
+		assertEquals(WebMcp.TARGET_LINK, this.called.get(1).arguments().get("function"));
+	}
+
+	@Test
+	public void clicksOnlyLinks() {
+		this.showing("https://acme.example/", "");
+		assertEquals(WebMcp.ONLY_LOOKING, status(this.mcp().call("browser_click", Map.of("target", "e5"), null,
+				(message) -> {
+				})));
+		assertFalse(this.names().contains("browser_click"), "A button is never pressed");
+	}
+
+	@Test
+	public void pressesOnlyKeysThatScroll() {
+		this.showing("https://acme.example/", "");
+		WebMcp mcp = this.mcp();
+		assertEquals("done", ComponentServer.text(mcp.call("browser_press_key", Map.of("key", "PageDown"), null,
+				(message) -> {
+				})));
+		assertEquals(WebMcp.ONLY_LOOKING, status(mcp.call("browser_press_key", Map.of("key", "Enter"), null,
+				(message) -> {
+				})));
+		assertEquals(1, this.names().stream().filter("browser_press_key"::equals).count());
+	}
+
+	@Test
+	public void awsOnlySeenInTheWebWindow() {
+		WebMcp mcp = this.mcp();
+		assertEquals(WebMcp.AWS_SEEN_ONLY, status(mcp.call("browser_navigate",
+				Map.of("url", "https://console.aws.amazon.com/"), null, (message) -> {
+				})));
+		assertTrue(this.called.isEmpty(), "Never goes to the person's administrator sign in");
+
+		this.showing("https://acme.example/", "https://console.aws.amazon.com/billing");
+		assertEquals(WebMcp.AWS_SEEN_ONLY, status(mcp.call("browser_click", Map.of("target", "e6"), null,
+				(message) -> {
+				})));
+
+		this.showing("https://us-east-1.console.aws.amazon.com/iam/home", "https://docs.example/");
+		assertEquals(WebMcp.AWS_SEEN_ONLY, status(mcp.call("browser_press_key", Map.of("key", "PageDown"), null,
+				(message) -> {
+				})));
+		assertEquals("done", ComponentServer.text(mcp.call("browser_snapshot", Map.of(), null, (message) -> {
+		})), "Still seen");
+	}
+
+	@Test
+	public void onlySeenWhileThePersonHasIt() {
+		this.showing("https://acme.example/", "https://acme.example/about");
+		WebMcp mcp = this.mcp();
+		mcp.personHas();
 		assertTrue(mcp.isTakeOver(), "The page offers Done");
+		assertEquals(WebMcp.TAKE_OVER, status(mcp.call("browser_click", Map.of("target", "e4"), null, (message) -> {
+		})));
+		assertEquals(WebMcp.TAKE_OVER, status(mcp.call("save_image", Map.of("target", "e3", "name", "logo"), null,
+				(message) -> {
+				})));
+		assertTrue(this.called.isEmpty());
+
+		// Seen, while no secret is shown
+		this.answer = (call) -> "browser_run_code_unsafe".equals(call.name()) ? result("\"secret\"") : "page";
+		assertEquals(WebMcp.SECRET_SHOWN, status(mcp.call("browser_snapshot", Map.of(), null, (message) -> {
+		})));
+		assertEquals("page", ComponentServer.text(mcp.call("browser_take_screenshot", Map.of(), null, (message) -> {
+		})));
+
+		// Handed back
 		mcp.done();
 		assertFalse(mcp.isTakeOver());
-	}
-
-	@Test
-	public void typesIntoOpenField() {
-		this.answer = (call) -> "browser_evaluate".equals(call.name()) ? result("\"open\"") : "typed";
-		McpSchema.CallToolResult result = this.mcp().call("browser_type", Map.of("target", "e11", "text", "a@b.com"),
-				null, (message) -> {
-				});
-		assertEquals("typed", ComponentServer.text(result));
-		assertEquals(List.of("browser_evaluate", "browser_type"), this.names());
-	}
-
-	@Test
-	public void personFillsPaymentInForm() {
-		this.answer = (call) -> "browser_evaluate".equals(call.name())
-				? result("e15".equals(call.arguments().get("target")) ? "\"secret\"" : "\"open\"")
-				: "filled";
-		McpSchema.CallToolResult result = this.mcp().call("browser_fill_form",
-				Map.of("fields", List.of(Map.of("target", "e11", "value", "a@b.com"), Map.of("target", "e15",
-						"value", "4111111111111111"))),
-				null, (message) -> {
-				});
-		assertEquals(WebMcp.TAKE_OVER, status(result));
-		assertEquals(List.of("browser_evaluate", "browser_evaluate"), this.names(), "Never filled");
-	}
-
-	@Test
-	public void personPressesKeysInPayment() {
-		this.answer = (call) -> "browser_run_code_unsafe".equals(call.name()) ? result("\"secret\"") : "pressed";
-		McpSchema.CallToolResult result = this.mcp().call("browser_press_key", Map.of("key", "4"), null,
+		this.showing("https://acme.example/", "https://acme.example/about");
+		assertEquals("done", ComponentServer.text(mcp.call("browser_click", Map.of("target", "e4"), null,
 				(message) -> {
-				});
-		assertEquals(WebMcp.TAKE_OVER, status(result));
-		assertEquals(WebMcp.FOCUS_SECRET, this.called.get(0).arguments().get("code"));
-		assertEquals(List.of("browser_run_code_unsafe"), this.names(), "Never pressed");
-	}
-
-	@Test
-	public void checkFailingStillCalls() {
-		this.answer = (call) -> "browser_evaluate".equals(call.name())
-				? "### Error\nError: Ref e99 not found in the current page snapshot."
-				: "### Error\nError: Ref e99 not found in the current page snapshot.";
-		McpSchema.CallToolResult result = this.mcp().call("browser_type", Map.of("target", "e99", "text", "x"), null,
-				(message) -> {
-				});
-		assertTrue(ComponentServer.text(result).contains("not found"), "The AI sees Playwright's own error");
+				})));
 	}
 
 	@Test

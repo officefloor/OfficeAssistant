@@ -5,13 +5,20 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * The window where the person signs in to AWS, or makes an AWS account, apart
- * from the web window.
  * <p>
- * It has its own profile, so AWS's sign in is never in the browser that goes
- * to other sites, where a page might try to take it. It listens for no remote
- * debugging, so nothing drives it: not the AI, nor anything in the container.
- * Only the person uses it.
+ * The AWS window, where the person signs in to their AWS account as its root
+ * user, for what only root may do, such as moving from AWS's Free account plan
+ * in Billing. OfficeAssistant's own connection, and the person's day to day
+ * work in AWS, are as an administrator in the web window instead.
+ * <p>
+ * It has its own profile, so the root sign in is kept apart from browsing the
+ * web, and from the administrator's sign in, where a page might try to take
+ * it. Only the person uses it.
+ * <p>
+ * It listens for remote debugging on <code>127.0.0.1</code> inside the
+ * container only, so the AI can see it to help the person: its snapshot and
+ * screenshot alone, never clicking, typing or going anywhere, as
+ * {@link WebMcp} offers.
  *
  * @author Daniel Sagenschneider
  */
@@ -21,6 +28,12 @@ public class AwsWindow extends DisplayWindow {
 	 * Class of the window on the display.
 	 */
 	static final String WINDOW_CLASS = "OfficeAssistantAws";
+
+	/**
+	 * Port the window's browser listens on for remote debugging, on
+	 * <code>127.0.0.1</code> inside the container only, never published.
+	 */
+	static final int DEBUGGING_PORT = 9225;
 
 	/**
 	 * Singleton used by the web server.
@@ -46,7 +59,7 @@ public class AwsWindow extends DisplayWindow {
 	 * @param profile Folder of the window's own profile.
 	 */
 	AwsWindow(Path profile) {
-		super(profile, WINDOW_CLASS, 0, "The AWS window");
+		super(profile, WINDOW_CLASS, DEBUGGING_PORT, "The AWS window");
 	}
 
 	/**

@@ -60,8 +60,8 @@ import tools.jackson.databind.json.JsonMapper;
  * The person's connection to their AWS account, for going live and the
  * running costs.
  * <p>
- * The person signs in to AWS in the AWS window, apart from the web window,
- * as <code>aws login</code> signs in: AWS's own sign in for developer tools, with PKCE, sending the web
+ * The person signs in to AWS in the web window, which is theirs while they do,
+ * the AI only seeing it, as <code>aws login</code> signs in: AWS's own sign in for developer tools, with PKCE, sending the web
  * window back to this computer with a code. A person with no account makes one
  * there first, on AWS's sign in page. The code is exchanged for
  * credentials lasting up to an hour, and a refresh token bound to a key kept
@@ -82,7 +82,7 @@ public class AwsConnection {
 	static final String CLIENT_ID = "arn:aws:signin:::devtools/same-device";
 
 	/**
-	 * Path AWS sends the AWS window back to.
+	 * Path AWS sends the web window back to.
 	 */
 	static final String CALLBACK_PATH = "/oauth/callback";
 
@@ -92,7 +92,7 @@ public class AwsConnection {
 	static long connectMillis = 15 * 60 * 1000;
 
 	/**
-	 * How long the AWS window shows it connected before closing.
+	 * How long the web window shows it connected before {@link #closer} runs.
 	 */
 	static long closeMillis = 3000;
 
@@ -150,7 +150,7 @@ public class AwsConnection {
 			String signIn = System.getenv(SIGN_IN_VARIABLE);
 			singleton = new AwsConnection(Path.of(System.getProperty("user.home")), Region.of(SIGN_IN_REGION),
 					((signIn == null) || signIn.isBlank()) ? null : URI.create(signIn),
-					(address) -> AwsWindow.get().openPage(address), () -> AwsWindow.get().close());
+					(address) -> WebWindow.get().openPage(address), () -> WebMcp.get().done());
 		}
 		return singleton;
 	}
@@ -172,22 +172,23 @@ public class AwsConnection {
 	private final URI endpoint;
 
 	/**
-	 * Opens an address in the AWS window.
+	 * Opens an address in the web window.
 	 */
 	private final Consumer<String> opener;
 
 	/**
-	 * Closes the AWS window, once connected.
+	 * Runs once connected, handing the web window back to the AI, which only
+	 * saw it while the person signed in.
 	 */
 	private final Runnable closer;
 
 	/**
-	 * Listens for the AWS window coming back, while connecting.
+	 * Listens for the web window coming back, while connecting.
 	 */
 	private HttpServer callback = null;
 
 	/**
-	 * When connecting ends without the AWS window coming back.
+	 * When connecting ends without the web window coming back.
 	 */
 	private long connectingUntil = 0;
 
@@ -213,8 +214,8 @@ public class AwsConnection {
 	 * @param region   Region signed in to.
 	 * @param endpoint Address of AWS's sign in, or <code>null</code> for AWS's
 	 *                 own.
-	 * @param opener   Opens an address in the AWS window.
-	 * @param closer   Closes the AWS window, once connected.
+	 * @param opener   Opens an address in the web window.
+	 * @param closer   Runs once connected.
 	 */
 	AwsConnection(Path home, Region region, URI endpoint, Consumer<String> opener, Runnable closer) {
 		this.home = home;
@@ -321,7 +322,7 @@ public class AwsConnection {
 	 */
 	public synchronized View view() {
 
-		// Connecting until the AWS window comes back, or the person gives up
+		// Connecting until the web window comes back, or the person gives up
 		if (this.callback != null) {
 			if (System.currentTimeMillis() < this.connectingUntil) {
 				return View.of("connecting");
@@ -411,7 +412,7 @@ public class AwsConnection {
 	}
 
 	/**
-	 * Starts connecting: listens for the AWS window coming back, then opens
+	 * Starts connecting: listens for the web window coming back, then opens
 	 * AWS's sign in in it, where a person with no account makes one.
 	 *
 	 * @throws IOException If can not listen.
@@ -452,7 +453,7 @@ public class AwsConnection {
 	}
 
 	/**
-	 * The AWS window came back from AWS's sign in.
+	 * The web window came back from AWS's sign in.
 	 *
 	 * @param server   Listening for it.
 	 * @param query    What it came back with.
@@ -497,12 +498,12 @@ public class AwsConnection {
 							return;
 						}
 						this.closer.run();
-					}, "Close the AWS window");
+					}, "Close the web window");
 					closing.setDaemon(true);
 					closing.start();
 				}
 
-				// Stopped once it has answered the AWS window
+				// Stopped once it has answered the web window
 				Thread stopping = new Thread(() -> server.stop(1), "Stop listening for AWS's sign in");
 				stopping.setDaemon(true);
 				stopping.start();
@@ -517,7 +518,7 @@ public class AwsConnection {
 	 *
 	 * @param code     Code.
 	 * @param verifier PKCE verifier.
-	 * @param redirect Address the AWS window came back to.
+	 * @param redirect Address the web window came back to.
 	 * @throws IOException If fails to keep the session.
 	 */
 	private void exchange(String code, String verifier, String redirect) throws IOException {
@@ -692,7 +693,7 @@ public class AwsConnection {
 	}
 
 	/**
-	 * Stops listening for the AWS window.
+	 * Stops listening for the web window.
 	 */
 	private synchronized void stopListening() {
 		if (this.callback != null) {
@@ -912,7 +913,7 @@ public class AwsConnection {
 	}
 
 	/**
-	 * Obtains the page the AWS window shows on coming back.
+	 * Obtains the page the web window shows on coming back.
 	 *
 	 * @param connected Whether connected.
 	 * @return HTML.

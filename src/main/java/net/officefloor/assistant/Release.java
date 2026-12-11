@@ -422,18 +422,6 @@ public class Release {
 	public static final String PUSHED = "pushed";
 
 	/**
-	 * Going live waits for the person to approve the release pipeline being set
-	 * up in their AWS account, with what it costs and may do.
-	 */
-	public static final String APPROVE_PIPELINE = "approve_pipeline";
-
-	/**
-	 * Going live waits for the person to approve upgrading the release pipeline,
-	 * as a newer OfficeAssistant has a newer one.
-	 */
-	public static final String UPGRADE_PIPELINE = "upgrade_pipeline";
-
-	/**
 	 * Going live waits, as a newer OfficeAssistant set up the release pipeline,
 	 * so this one must be updated first.
 	 */
@@ -460,7 +448,9 @@ public class Release {
 	public static final String SET_UP = "set_up";
 
 	/**
-	 * The release pipeline could not be set up.
+	 * The release pipeline could not be set up, so going live waits while the AI
+	 * looks into why with the person, who changes what is needed in AWS, then
+	 * tries again.
 	 */
 	public static final String SET_UP_FAILED = "set_up_failed";
 
@@ -524,6 +514,19 @@ public class Release {
 	 * Setting up the release pipeline in the person's AWS account.
 	 */
 	public static final String SETTING_UP = "setting_up";
+
+	/**
+	 * What is being done while the AI looks into why the release pipeline could
+	 * not be set up, and the {@link Live#investigate(Path)} answer once the AWS
+	 * console window is open for it.
+	 */
+	public static final String INVESTIGATING = "investigating";
+
+	/**
+	 * The {@link Live#investigate(Path)} answer when the AWS console window could
+	 * not be opened, so the AI works from the failure alone.
+	 */
+	public static final String NOT_INVESTIGATING = "not_investigating";
 
 	/**
 	 * Waiting for the release pipeline to start.
@@ -649,6 +652,18 @@ public class Release {
 		}
 
 		/**
+		 * Shows the person where in AWS to change what the account check found:
+		 * Billing in the AWS window, as only the account's root user may change
+		 * its plan, else CloudFront in the web window, as their administrator.
+		 *
+		 * @param account {@link Release#FREE_ACCOUNT_PLAN} or
+		 *                {@link Release#NO_FREE_PLAN_LEFT}.
+		 */
+		default void showAccount(String account) {
+			// Nothing to show
+		}
+
+		/**
 		 * The application's operations stack, which holds where the code is kept
 		 * and the release pipeline that deploys it.
 		 *
@@ -670,14 +685,44 @@ public class Release {
 		Operations operations(Path folder);
 
 		/**
+		 * How setting up went.
+		 *
+		 * @param status  {@link #SET_UP}, {@link #NOT_CONNECTED},
+		 *                {@link #OPERATIONS_NEWER} or {@link #SET_UP_FAILED}.
+		 * @param failure Why it failed, as AWS says, for the AI only, or
+		 *                <code>null</code>.
+		 */
+		record SetUp(String status, String failure) {
+		}
+
+		/**
 		 * Makes the application's operations stack, or upgrades an older one, with
 		 * the person's full sign in, once the person approves it.
 		 *
 		 * @param folder Folder of the project.
-		 * @return {@link #SET_UP}, {@link #NOT_CONNECTED},
-		 *         {@link #OPERATIONS_NEWER} or {@link #SET_UP_FAILED}.
+		 * @return {@link SetUp}.
 		 */
-		String setUp(Path folder);
+		SetUp setUp(Path folder);
+
+		/**
+		 * Opens the AI's AWS console, signed in read only, at the operations
+		 * stack, and the web window for the person at the same page, where they
+		 * change what the AI finds is needed, as their administrator.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link #INVESTIGATING}, or {@link #NOT_INVESTIGATING} when the
+		 *         AWS console window could not be opened.
+		 */
+		default String investigate(Path folder) {
+			return NOT_INVESTIGATING;
+		}
+
+		/**
+		 * Ends investigating, closing the AWS console window.
+		 */
+		default void endInvestigation() {
+			// Nothing open
+		}
 
 		/**
 		 * How the release pipeline's run of a commit is going.
@@ -774,8 +819,8 @@ public class Release {
 			}
 
 			@Override
-			public String setUp(Path folder) {
-				return SET_UP;
+			public SetUp setUp(Path folder) {
+				return new SetUp(SET_UP, null);
 			}
 
 			@Override
@@ -1156,7 +1201,7 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, APPROVE_PIPELINE, UPGRADE_PIPELINE, OPERATIONS_NEWER);
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -2076,6 +2121,7 @@ public class Release {
 				this.status = null;
 				String id = reached.id();
 				run = () -> {
+					this.live.endInvestigation();
 					Git git = new Git(folder);
 					try {
 						if (reviewed) {
@@ -2398,8 +2444,8 @@ public class Release {
 			}
 			// Approved by the person, then secured, so it goes live
 			boolean first = (stage == from.stage());
-			Tried tried = this.goLive(folder, git, id, first ? from.attempt() : 1, first ? from.failed() : null,
-					(first && carryOn) ? from.reason() : null);
+			Tried tried = this.goLive(folder, git, project, id, first ? from.attempt() : 1,
+					first ? from.failed() : null, (first && carryOn) ? from.reason() : null);
 			if (tried == null) {
 				// Waiting for the person to connect to AWS, or choose the Region
 				return;
@@ -2540,8 +2586,9 @@ public class Release {
 	 * runs the pipeline again. The release branch is removed once live, as all it
 	 * holds is in {@link Git#MAIN}.
 	 * <p>
-	 * The first time, the person approves setting up the release pipeline,
-	 * which uses their full sign in, as does upgrading it. A push that fails
+	 * The first time, the release pipeline is set up with the person's full
+	 * sign in, as an older one is upgraded, with nothing asked, as it costs
+	 * little. One that can not be set up pauses while the AI looks into why. A push that fails
 	 * takes {@link Git#MAIN} back, as nothing left the computer. Failing every
 	 * try once pushed, the merge is undone on {@link Git#MAIN} and pushed, so
 	 * what is kept matches what is live.
@@ -2551,11 +2598,11 @@ public class Release {
 	 * person connects again, and the next try carries on.
 	 *
 	 * @param carriedOn Why it paused, when carried on, such as
-	 *                  {@link #APPROVE_PIPELINE} once the person approved, or
-	 *                  <code>null</code>.
+	 *                  {@link #SET_UP_FAILED} once the person changed what was
+	 *                  needed in AWS, or <code>null</code>.
 	 * @return {@link Tried}, or <code>null</code> when waiting for the person.
 	 */
-	private Tried goLive(Path folder, Git git, String id, int from, String failed, String carriedOn)
+	private Tried goLive(Path folder, Git git, String project, String id, int from, String failed, String carriedOn)
 			throws Git.GitException, IOException, InterruptedException {
 		String needs = this.needs(git);
 		if (needs != null) {
@@ -2579,25 +2626,26 @@ public class Release {
 			this.doing(CHECKING_ACCOUNT);
 			String account = this.live.checkAccount();
 			if (account != null) {
+				this.live.showAccount(account);
 				return this.waitFor(folder, from, status, account);
 			}
 		}
 
-		// The release pipeline, set up once the person approves it
+		// The release pipeline, set up or upgraded with nothing asked, as it costs
+		// little, or again once the person changed what the AI found was needed
 		this.doing(SETTING_UP);
+		if (SET_UP_FAILED.equals(carriedOn)) {
+			this.live.endInvestigation();
+		}
 		String operations = this.live.operations(folder).status();
 		if (NOT_CONNECTED.equals(operations) || OPERATIONS_NEWER.equals(operations)) {
 			return this.waitFor(folder, from, status, operations);
 		} else if (OPERATIONS_NONE.equals(operations) || OPERATIONS_OLDER.equals(operations)) {
-			String approval = OPERATIONS_NONE.equals(operations) ? APPROVE_PIPELINE : UPGRADE_PIPELINE;
-			if (!approval.equals(carriedOn)) {
-				return this.waitFor(folder, from, status, approval);
-			}
-			String setUp = this.live.setUp(folder);
-			if (NOT_CONNECTED.equals(setUp) || OPERATIONS_NEWER.equals(setUp)) {
-				return this.waitFor(folder, from, status, setUp);
-			} else if (!SET_UP.equals(setUp)) {
-				return new Tried(false, false, SET_UP_FAILED);
+			Live.SetUp setUp = this.live.setUp(folder);
+			if (NOT_CONNECTED.equals(setUp.status()) || OPERATIONS_NEWER.equals(setUp.status())) {
+				return this.waitFor(folder, from, status, setUp.status());
+			} else if (!SET_UP.equals(setUp.status())) {
+				return this.investigate(folder, project, id, from, status, setUp.failure());
 			}
 		} else if (!OPERATIONS_CURRENT.equals(operations)) {
 			return new Tried(false, false, SET_UP_FAILED);
@@ -2682,10 +2730,57 @@ public class Release {
 	}
 
 	/**
+	 * The release pipeline could not be set up, so the AI looks into why, in the
+	 * AWS console window signed in read only, and tells the person what to
+	 * change in their own AWS window. Going live then waits for the person to try
+	 * again, before a try is used.
+	 */
+	private Tried investigate(Path folder, String project, String id, int attempt, String status, String failure)
+			throws IOException {
+		this.doing(INVESTIGATING);
+		String looking = this.live.investigate(folder);
+		if (!this.isCancelled()) {
+			Turn turn = this.ai.turn(project, investigateInstruction(id, failure, INVESTIGATING.equals(looking)),
+					this.activity);
+			this.said(turn.said());
+		}
+		Tried tried = this.waitFor(folder, attempt, status, SET_UP_FAILED);
+		if (!tried.paused()) {
+			this.live.endInvestigation();
+		}
+		return tried;
+	}
+
+	/**
+	 * Obtains the instruction to look into why the release pipeline could not be
+	 * set up.
+	 *
+	 * @param id        Identifier of the change.
+	 * @param failure   Why, as AWS says, or <code>null</code> if not known.
+	 * @param isConsole Whether the AI's AWS console is there.
+	 * @return Instruction.
+	 */
+	static String investigateInstruction(String id, String failure, boolean isConsole) {
+		String why = ((failure == null) || failure.isBlank()) ? "AWS gave no reason."
+				: "AWS says:\n" + failure.strip();
+		return "Release the change " + id + ": going live. Setting up the release pipeline in the person's AWS"
+				+ " account failed, so look into why with the person. " + why + "\n"
+				+ (isConsole
+						? "Look in the account with the tools named web.aws_console_, your own AWS console, signed in"
+								+ " read only, which opens at the release pipeline's stack. Look wherever you need,"
+								+ " such as the stack's events and what it names."
+						: "Your AWS console is not there, so work it out from what AWS says.")
+				+ " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
+				+ " words and step by step, what to change in the web window, which OfficeAssistant opened at the"
+				+ " same stack, where they are signed in as their administrator, and that once done they press Try again on OfficeAssistant's page. If nothing in"
+				+ " AWS needs changing, such as AWS being busy, tell them to press Try again. " + NARRATE;
+	}
+
+	/**
 	 * Pauses going live for the person, before a try is used, keeping where it
 	 * carries on. Not connected opens AWS's sign in.
 	 *
-	 * @param reason Why, such as {@link #APPROVE_PIPELINE}.
+	 * @param reason Why, such as {@link #SET_UP_FAILED}.
 	 * @return {@link Tried}, paused, else as cancelled.
 	 */
 	private Tried waitFor(Path folder, int attempt, String status, String reason) throws IOException {

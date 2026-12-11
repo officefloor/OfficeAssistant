@@ -152,6 +152,45 @@ public class WebWindow extends DisplayWindow {
 	}
 
 	/**
+	 * Opens a page for the person, such as AWS's sign in, opening the window if
+	 * not open, and brings it in front. The person then has the window, and the
+	 * AI only sees it, until they press Done.
+	 *
+	 * @param address Address of the page.
+	 */
+	public void openPage(String address) {
+		WebMcp.get().personHas();
+		synchronized (this) {
+			if (!this.isOpen()) {
+				this.show(List.of(), address);
+				return;
+			}
+		}
+		try {
+			ProcessBuilder builder = new ProcessBuilder(this.another(address)).redirectErrorStream(true)
+					.redirectOutput(ProcessBuilder.Redirect.DISCARD);
+			builder.environment().put("DISPLAY", DISPLAY);
+			builder.start();
+		} catch (IOException ex) {
+			System.err.println("The web window could not open the page");
+			return;
+		}
+		this.raise();
+	}
+
+	/**
+	 * Obtains the command opening a page in the window while it is open, which
+	 * the browser hands to the window already open.
+	 *
+	 * @param address Address of the page.
+	 * @return Command.
+	 */
+	List<String> another(String address) {
+		return List.of("chromium", "--no-sandbox", "--test-type", "--class=" + WINDOW_CLASS,
+				"--user-data-dir=" + this.profile, address);
+	}
+
+	/**
 	 * Indicates whether the browser listens for remote debugging.
 	 *
 	 * @return <code>true</code> if listening.

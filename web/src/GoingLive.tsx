@@ -20,7 +20,7 @@ export function ConnectAws() {
       </div>
       {aws?.state === 'failed' && <p className="detail">AWS was not connected.</p>}
       <button type="button" className="secondary" disabled={connect.isPending} onClick={() => connect.mutate()}>
-        Open the AWS window again
+        Open AWS's sign in again
       </button>
     </div>
   );

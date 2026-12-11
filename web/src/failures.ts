@@ -119,21 +119,17 @@ const PAUSED: Record<string, string> = {
   silent: 'Your AI stopped answering, twice. Press Carry on to ask it again.',
   not_connected: 'Your AWS sign in ended. A window has opened for you to sign in to AWS again. Going live carries on by itself once you are signed in.',
   free_account_plan: "Your AWS account is on AWS's Free plan, so your application can not go live yet. "
-    + 'In AWS, open Billing and Cost Management, then press Upgrade plan to move to the Paid plan. '
+    + "In the AWS window that has opened, sign in with your account's root user, the email address you made it with, "
+    + 'then in Billing and Cost Management press Upgrade plan to move to the Paid plan. '
     + 'Upgrading costs nothing by itself, and any credits you have are kept. Your application still uses '
     + "CloudFront's free price plan. Once upgraded, press Continue release.",
   no_free_plan_left: "Your AWS account already has 3 applications on CloudFront's free price plan, the most AWS allows. "
-    + 'Remove one you no longer need, then press Continue release.',
-  approve_pipeline: 'Before your application goes live, a release pipeline is set up in your AWS account. '
-    + 'From then on, AWS puts your application live by itself each time its code is kept there, '
-    + "and it may only make and change your application's own parts. "
-    + 'Each time your application goes live costs about one or two US cents, so most months well under a dollar. '
-    + 'Press Approve and go live to set it up.',
-  upgrade_pipeline: 'This OfficeAssistant has a newer release pipeline for your AWS account. '
-    + "It may still only make and change your application's own parts, and costs the same. "
-    + 'Press Upgrade and go live to upgrade it.',
+    + 'Remove one you no longer need, in the web window that has opened, then press Continue release.',
   operations_newer: "Your application's release pipeline was set up by a newer OfficeAssistant, so this one leaves it as it is. "
-    + 'Start OfficeAssistant again to update it, then press Carry on.'
+    + 'Start OfficeAssistant again to update it, then press Carry on.',
+  set_up_failed: 'The release pipeline could not be set up in your AWS account. Your AI has looked into why, '
+    + 'and said what to change. Make those changes in the web window that has opened, '
+    + 'then press Try again. Nothing has gone live, and your change is kept.'
 };
 
 // Paused for the person to do something in AWS, so carrying on says what they did
@@ -143,10 +139,8 @@ const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
 export function carryOnWords(status: unknown): string {
   if (status === 'free_account_plan') {
     return "Continue release, once I've upgraded";
-  } else if (status === 'approve_pipeline') {
-    return 'Approve and go live';
-  } else if (status === 'upgrade_pipeline') {
-    return 'Upgrade and go live';
+  } else if (status === 'set_up_failed') {
+    return 'Try again';
   }
   return typeof status === 'string' && PAUSED_FOR_AWS.has(status) ? 'Continue release' : 'Carry on';
 }
