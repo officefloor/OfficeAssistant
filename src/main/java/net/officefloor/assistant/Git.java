@@ -339,6 +339,81 @@ public class Git {
 	}
 
 	/**
+	 * Determines whether a revision holds another, as when a branch already
+	 * has what was merged into it.
+	 *
+	 * @param revision Revision that may be held.
+	 * @param holder   Revision that may hold it.
+	 * @return <code>true</code> if it holds it.
+	 */
+	public boolean holds(String revision, String holder) {
+		try {
+			this.run("check " + holder + " holds " + revision, "merge-base", "--is-ancestor", revision, holder);
+			return true;
+		} catch (GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Determines whether a revision was merged into a branch, as a merge's
+	 * second parent, such as a release branch merged into {@link #MAIN}.
+	 *
+	 * @param revision Revision.
+	 * @param branch   Branch.
+	 * @return <code>true</code> if merged into it.
+	 */
+	public boolean isMergedInto(String revision, String branch) {
+		try {
+			String commit = this.commit(revision);
+			for (String line : this.run("read the merges of " + branch, "rev-list", "--merges", "--parents",
+					"--max-count=50", branch).split("\n")) {
+				String[] commits = line.strip().split(" ");
+				for (int i = 2; i < commits.length; i++) {
+					if (commit.equals(commits[i])) {
+						return true;
+					}
+				}
+			}
+			return false;
+		} catch (GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Moves a branch not worked on forward to a revision holding it, as when the
+	 * code kept elsewhere has moved on.
+	 *
+	 * @param branch   Branch.
+	 * @param revision Revision.
+	 * @throws GitException If fails, as when it does not hold the branch.
+	 */
+	public void forward(String branch, String revision) throws GitException {
+		if (!this.holds(branch, revision)) {
+			throw new GitException("move " + branch + " forward to " + revision + ", as it does not hold it");
+		}
+		this.run("move " + branch + " forward", "update-ref", "refs/heads/" + branch, this.commit(revision),
+				this.commit(branch));
+	}
+
+	/**
+	 * Undoes a merge on the branch worked on, with a commit of its own, so the
+	 * history is kept as it was for wherever it already went.
+	 *
+	 * @param merge   Commit of the merge.
+	 * @param message Message.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void revertMerge(String merge, String message, Author author) throws GitException {
+		Map<String, String> as = Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
+				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email());
+		this.run("undo " + merge, as, "revert", "--no-edit", "--mainline", "1", "--no-commit", merge);
+		this.run("commit undoing " + merge, as, "commit", "--quiet", "--message", message);
+	}
+
+	/**
 	 * Works on another branch, throwing away what is not committed in the files
 	 * Git follows.
 	 *

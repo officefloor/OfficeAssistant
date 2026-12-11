@@ -12,9 +12,11 @@ import net.officefloor.build.mcp.PasswordPage;
 
 /**
  * Takes the application live with OfficeBuild, run by OfficeAssistant itself,
- * never through the AI: deploying with the person's AWS session, as
- * {@link AwsConnection} keeps it, and pushing <code>main</code> to its
- * CodeCommit repository.
+ * never through the AI. The person's full AWS session, as
+ * {@link AwsConnection} keeps it, sets up the operations stack, and finds
+ * whether the first administrator is needed. All else is in the narrow sign
+ * in: pushing <code>main</code> to its CodeCommit repository, which starts the
+ * release pipeline deploying it, and following the pipeline's run.
  *
  * @author Daniel Sagenschneider
  */
@@ -33,6 +35,28 @@ public class GoingLive implements Release.Live {
 	public static final String EMULATOR_VARIABLE = "OFFICEASSISTANT_AWS_EMULATOR_PORT";
 
 	/**
+	 * Environment variable giving the address of a stand in for CodePipeline,
+	 * as AWS Emulator can not run the pipeline's builds. Only ever given by the
+	 * end to end tests, with {@link #EMULATOR_VARIABLE}.
+	 */
+	public static final String PIPELINE_VARIABLE = "OFFICEASSISTANT_PIPELINE_ENDPOINT";
+
+	/**
+	 * Readies the narrow sign in with the narrow role, as
+	 * {@link AwsConnection#narrow(String)}.
+	 */
+	public interface Narrow {
+
+		/**
+		 * Readies the narrow sign in.
+		 *
+		 * @param role ARN of the narrow role.
+		 * @throws java.io.IOException If fails.
+		 */
+		void narrow(String role) throws java.io.IOException;
+	}
+
+	/**
 	 * Build properties given OfficeBuild.
 	 */
 	private final Map<String, String> properties;
@@ -41,6 +65,16 @@ public class GoingLive implements Release.Live {
 	 * Checks the AWS account.
 	 */
 	private final Supplier<String> account;
+
+	/**
+	 * Readies the narrow sign in.
+	 */
+	private final Narrow narrow;
+
+	/**
+	 * Build properties given OfficeBuild for the pipeline, such as its stand in.
+	 */
+	private final Map<String, String> pipelineProperties;
 
 	/**
 	 * What deploying asked, unanswered, when the application has sign in and no
@@ -65,7 +99,8 @@ public class GoingLive implements Release.Live {
 	 *                     <code>null</code> for AWS.
 	 */
 	public GoingLive(BooleanSupplier connected, String emulatorPort) {
-		this(connected, emulatorPort, () -> null);
+		this(connected, emulatorPort, () -> null, (role) -> {
+		}, null);
 	}
 
 	/**
@@ -76,19 +111,30 @@ public class GoingLive implements Release.Live {
 	 *                     <code>null</code> for AWS.
 	 * @param account      Checks the AWS account, as
 	 *                     {@link Release.Live#checkAccount()}.
+	 * @param narrow       Readies the narrow sign in.
+	 * @param pipeline     Address of a stand in for CodePipeline, or
+	 *                     <code>null</code> for AWS's.
 	 */
-	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account) {
+	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account, Narrow narrow,
+			String pipeline) {
 		this.connected = connected;
 		this.properties = ((emulatorPort == null) || emulatorPort.isBlank()) ? Map.of()
 				: Map.of("officebuild.emulatorPort", emulatorPort.strip());
 		this.account = account;
+		this.narrow = narrow;
+		Map<String, String> pipelineProperties = new java.util.HashMap<>(this.properties);
+		if ((pipeline != null) && !pipeline.isBlank()) {
+			pipelineProperties.put("officebuild.pipelineEndpoint", pipeline.strip());
+		}
+		this.pipelineProperties = Map.copyOf(pipelineProperties);
 	}
 
 	/**
 	 * Instantiate, connected as {@link AwsConnection} says.
 	 */
 	public GoingLive() {
-		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE), GoingLive::checkAwsAccount);
+		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE), GoingLive::checkAwsAccount,
+				(role) -> AwsConnection.get().narrow(role), System.getenv(PIPELINE_VARIABLE));
 	}
 
 	/**
@@ -148,113 +194,111 @@ public class GoingLive implements Release.Live {
 		}
 	}
 
+	/**
+	 * Runs one of OfficeBuild's goals for going live.
+	 */
+	private interface Goal {
+		OfficeBuildTools.Outcome run(OfficeBuildTools tools) throws Exception;
+	}
+
+	/**
+	 * Runs a goal, answering its outcome, or <code>null</code> if it could not
+	 * be run, as when there is no project.
+	 */
+	private static OfficeBuildTools.Outcome run(Path folder, String doing, Goal goal) {
+		try (PasswordPage passwords = new PasswordPage()) {
+			return goal.run(new OfficeBuildTools(folder, Maven.installed(), passwords));
+		} catch (Exception ex) {
+			System.err.println(doing + " failed: " + ex.getMessage());
+			return null;
+		}
+	}
+
+	/**
+	 * Obtains the fixed status of an outcome.
+	 */
+	private static String status(OfficeBuildTools.Outcome outcome) {
+		Object status = (outcome == null) ? null : outcome.getDetails().get("status");
+		return (status == null) ? null : String.valueOf(status);
+	}
+
+	/**
+	 * Obtains the message of an outcome, for whoever looks after OfficeAssistant.
+	 */
+	private static String message(OfficeBuildTools.Outcome outcome) {
+		return (outcome == null) ? null : outcome.getMessage();
+	}
+
+	/**
+	 * Determines whether a failed outcome is from not being connected.
+	 */
+	private boolean isNotConnected(OfficeBuildTools.Outcome outcome) {
+		return !this.isConnected() || Release.NOT_CONNECTED.equals(status(outcome));
+	}
+
 	@Override
-	public Answer deploy(Path folder) {
-		return this.deploy(folder, new Deploying() {
-
-			@Override
-			public void step(String step) {
-				// Not told
+	public Operations operations(Path folder) {
+		if (!this.isConnected()) {
+			return new Operations(Release.NOT_CONNECTED);
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Reading the operations stack",
+				(tools) -> tools.operations(null, this.properties, GoingLive::progress));
+		if ((outcome == null) || !outcome.isSuccess()) {
+			if (this.isNotConnected(outcome)) {
+				return new Operations(Release.NOT_CONNECTED);
 			}
-
-			@Override
-			public void parts(int done, int of) {
-				// Not told
-			}
+			System.err.println("The operations stack could not be read: " + message(outcome));
+			return new Operations(Release.FAILED);
+		}
+		if (!this.readyNarrow(outcome)) {
+			return new Operations(Release.FAILED);
+		}
+		String status = String.valueOf(status(outcome));
+		return new Operations(switch (status) {
+		case Release.OPERATIONS_NONE, Release.OPERATIONS_CURRENT, Release.OPERATIONS_OLDER -> status;
+		case "newer" -> Release.OPERATIONS_NEWER;
+		default -> Release.FAILED;
 		});
 	}
 
 	/**
-	 * Obtains the step of deploying from what OfficeBuild says it is doing.
+	 * Readies the narrow sign in from the operations stack's answer, once it
+	 * names the narrow role.
 	 *
-	 * @param message What OfficeBuild says.
-	 * @return Step, as a fixed <code>deploy_</code> status, or
-	 *         <code>null</code> if not a new step.
+	 * @return <code>false</code> if it could not be readied.
 	 */
-	static String deployStep(String message) {
-		if ((message == null) || message.isBlank()) {
-			return null;
-		}
-		if (message.startsWith("Waiting for ")) {
-			return "deploy_waiting";
-		} else if (message.startsWith("Removing ") && message.endsWith(", which failed to be created")) {
-			return "deploy_clearing";
-		} else if (message.startsWith("Uploading ")) {
-			return "deploy_uploading";
-		} else if (message.startsWith("Giving the application its address")) {
-			return "deploy_address";
-		} else if (message.startsWith("Making secret ") || message.startsWith("Writing provided secret ")) {
-			return "deploy_secrets";
-		} else if (message.startsWith("Packaged code ") || message.startsWith("Described ")
-				|| message.startsWith("Wrote ") || message.startsWith("Component ")) {
-			return "deploy_preparing";
-		} else if (message.startsWith("Creating ") || message.startsWith("Updating ")) {
-			// Each stack is named by the application, then what it holds
-			String stack = message.strip();
-			return stack.endsWith("-code") ? "deploy_code"
-					: stack.endsWith("-edgefirst") ? "deploy_protection"
-							: stack.endsWith("-edgelast") ? "deploy_plan" : "deploy_application";
-		}
-		return null;
-	}
-
-	/**
-	 * How OfficeBuild tells how many of a stack's parts are made.
-	 */
-	private static final java.util.regex.Pattern PARTS = java.util.regex.Pattern
-			.compile("Made (\\d+) of (\\d+) parts of .+");
-
-	/**
-	 * Obtains how many parts are made, from what OfficeBuild says.
-	 *
-	 * @param message What OfficeBuild says.
-	 * @return {@link Release.Parts}, or <code>null</code> if it does not tell the
-	 *         parts.
-	 */
-	static Release.Parts deployParts(String message) {
-		java.util.regex.Matcher matcher = (message == null) ? null : PARTS.matcher(message.strip());
-		if ((matcher == null) || !matcher.matches()) {
-			return null;
+	private boolean readyNarrow(OfficeBuildTools.Outcome outcome) {
+		Object role = outcome.getDetails().get("narrow_role");
+		if (role == null) {
+			return true; // not made yet
 		}
 		try {
-			return new Release.Parts(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)));
-		} catch (NumberFormatException ex) {
-			return null;
+			this.narrow.narrow(String.valueOf(role));
+			return true;
+		} catch (java.io.IOException ex) {
+			System.err.println("The narrow sign in could not be readied: " + ex.getMessage());
+			return false;
 		}
 	}
 
 	@Override
-	public Answer deploy(Path folder, Deploying deploying) {
+	public String setUp(Path folder) {
 		if (!this.isConnected()) {
-			return new Answer(Release.NOT_CONNECTED, null);
+			return Release.NOT_CONNECTED;
 		}
-		try (PasswordPage passwords = new PasswordPage()) {
-			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).deploy(null,
-					null, this.properties, null, (message) -> {
-						progress(message);
-						String step = deployStep(message);
-						if (step != null) {
-							deploying.step(step);
-						}
-						Release.Parts parts = deployParts(message);
-						if (parts != null) {
-							deploying.parts(parts.done(), parts.of());
-						}
-					});
-			if (!outcome.isSuccess()) {
-				System.err.println("The application could not be deployed: " + outcome.getMessage());
-				return new Answer(this.isConnected() ? Release.DEPLOY_FAILED : Release.NOT_CONNECTED, null);
-			}
-			Object address = outcome.getDetails().get("address");
-			Object unanswered = outcome.getDetails().get("unanswered");
-			boolean isAdministratorNeeded = (unanswered instanceof java.util.List<?> names)
-					&& names.contains(ADMINISTRATOR_PASSWORD);
-			return new Answer(Release.DEPLOYED, (address == null) ? null : String.valueOf(address),
-					isAdministratorNeeded);
-		} catch (Exception ex) {
-			System.err.println("The application could not be deployed: " + ex.getMessage());
-			return new Answer(Release.DEPLOY_FAILED, null);
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.setUp", "true");
+		OfficeBuildTools.Outcome outcome = run(folder, "Setting up the release pipeline",
+				(tools) -> tools.operations(null, properties, GoingLive::progress));
+		if ((outcome != null) && outcome.isSuccess()) {
+			return this.readyNarrow(outcome) ? Release.SET_UP : Release.SET_UP_FAILED;
+		} else if ("newer".equals(status(outcome))) {
+			return Release.OPERATIONS_NEWER;
+		} else if (this.isNotConnected(outcome)) {
+			return Release.NOT_CONNECTED;
 		}
+		System.err.println("The release pipeline could not be set up: " + message(outcome));
+		return Release.SET_UP_FAILED;
 	}
 
 	@Override
@@ -262,20 +306,86 @@ public class GoingLive implements Release.Live {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
-		try (PasswordPage passwords = new PasswordPage()) {
-			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords).push(null,
-					this.properties, GoingLive::progress);
-			Object status = outcome.getDetails().get("status");
-			if (outcome.isSuccess()) {
-				return new Answer(Release.PUSHED, null);
-			}
-			System.err.println("The code could not be kept: " + outcome.getMessage());
-			return new Answer(Release.NOT_CONNECTED.equals(status) ? Release.NOT_CONNECTED : Release.PUSH_FAILED,
-					null);
-		} catch (Exception ex) {
-			System.err.println("The code could not be kept: " + ex.getMessage());
-			return new Answer(Release.PUSH_FAILED, null);
+		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the code",
+				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, this.properties, GoingLive::progress));
+		if ((outcome != null) && outcome.isSuccess()) {
+			return new Answer(Release.PUSHED, null);
 		}
+		System.err.println("The code could not be kept: " + message(outcome));
+		return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.PUSH_FAILED, null);
+	}
+
+	@Override
+	public Run run(Path folder, String commit, boolean start) {
+		if (!this.isConnected()) {
+			return new Run(Release.NOT_CONNECTED, null);
+		}
+		Map<String, String> properties = new java.util.HashMap<>(this.pipelineProperties);
+		properties.put("officebuild.commit", commit);
+		if (start) {
+			properties.put("officebuild.startRun", "true");
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Following the release pipeline",
+				(tools) -> tools.operations(AwsConnection.NARROW_PROFILE, properties, (message) -> {
+					// Each read of the run is not told
+				}));
+		if ((outcome == null) || !outcome.isSuccess()) {
+			if (this.isNotConnected(outcome)) {
+				return new Run(Release.NOT_CONNECTED, null);
+			}
+			System.err.println("The release pipeline's run could not be read: " + message(outcome));
+			return new Run(Release.FAILED, null);
+		}
+		String run = String.valueOf(outcome.getDetails().get("run"));
+		Object action = outcome.getDetails().get("action");
+		return new Run(switch (run) {
+		case Release.RUN_NONE, Release.RUN_RUNNING, Release.RUN_SUCCEEDED, Release.IMAGE_NOT_FOUND,
+				Release.DEPLOY_FAILED ->
+			run;
+		default -> Release.FAILED;
+		}, (action == null) ? null : String.valueOf(action));
+	}
+
+	@Override
+	public Answer deployed(Path folder, boolean isAsked) {
+		if (!this.isConnected()) {
+			return new Answer(Release.NOT_CONNECTED, null);
+		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.asks", String.valueOf(isAsked));
+		// Reading the users needs the full sign in
+		OfficeBuildTools.Outcome outcome = run(folder, "Reading what is deployed",
+				(tools) -> tools.deployed(isAsked ? null : AwsConnection.NARROW_PROFILE, properties,
+						GoingLive::progress));
+		if ((outcome == null) || !outcome.isSuccess() || !Release.DEPLOYED.equals(status(outcome))) {
+			System.err.println("What is deployed could not be read: " + message(outcome));
+			return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
+		}
+		Object address = outcome.getDetails().get("address");
+		Object unanswered = outcome.getDetails().get("unanswered");
+		boolean isAdministratorNeeded = (unanswered instanceof java.util.List<?> names)
+				&& names.contains(ADMINISTRATOR_PASSWORD);
+		return new Answer(Release.DEPLOYED, (address == null) ? null : String.valueOf(address),
+				isAdministratorNeeded);
+	}
+
+	@Override
+	public String fetch(Path folder) {
+		if (!this.isConnected()) {
+			return Release.NOT_CONNECTED;
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Fetching the code",
+				(tools) -> tools.fetch(AwsConnection.NARROW_PROFILE, this.properties, GoingLive::progress));
+		String status = status(outcome);
+		if ((outcome != null) && outcome.isSuccess()) {
+			return Release.FETCHED.equals(status) ? Release.FETCHED : Release.NOT_FOUND;
+		} else if (Release.NOT_SET_UP.equals(status)) {
+			return Release.NOT_SET_UP;
+		} else if (this.isNotConnected(outcome)) {
+			return Release.NOT_CONNECTED;
+		}
+		System.err.println("The code could not be fetched: " + message(outcome));
+		return Release.FAILED;
 	}
 
 	@Override

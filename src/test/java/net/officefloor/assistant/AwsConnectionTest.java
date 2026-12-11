@@ -285,6 +285,35 @@ public class AwsConnectionTest {
 	}
 
 	@Test
+	public void narrowSignInTakesTheRoleWithTheSession() throws Exception {
+		Files.createDirectories(this.home.resolve(".aws"));
+		Files.writeString(this.connection.getConfigFile(), "[profile other]\nregion = us-east-1\n");
+		this.signIn();
+		String role = "arn:aws:iam::123456789012:role/shop-operations-NarrowRole-ABC123";
+		this.connection.narrow(role);
+		List<String> narrow = List.of("[profile " + AwsConnection.NARROW_PROFILE + "]", "role_arn = " + role,
+				"source_profile = default", "duration_seconds = 3600", "region = us-east-1");
+		List<String> written = Files.readAllLines(this.connection.getConfigFile());
+		assertEquals(narrow, written.subList(written.size() - narrow.size(), written.size()));
+		assertTrue(written.containsAll(List.of("[profile other]", "login_session = " + PRINCIPAL)), "Keeps all else");
+
+		// Replaced, never added twice
+		this.connection.narrow(role.replace("ABC123", "DEF456"));
+		written = Files.readAllLines(this.connection.getConfigFile());
+		assertEquals(1, written.stream().filter((line) -> line.contains(AwsConnection.NARROW_PROFILE)).count());
+		assertTrue(written.contains("role_arn = " + role.replace("ABC123", "DEF456")), written.toString());
+
+		// Read by the AWS SDK as a role taken with the session
+		ProfileFile profiles = ProfileFile.builder().content(this.connection.getConfigFile())
+				.type(ProfileFile.Type.CONFIGURATION).build();
+		assertEquals("default", profiles.profile(AwsConnection.NARROW_PROFILE).orElseThrow()
+				.property("source_profile").orElseThrow());
+
+		// Only a role is written
+		assertThrowsIo(() -> this.connection.narrow("not a role\n[default]"));
+	}
+
+	@Test
 	public void forgottenThoughAwsIsNotReached() throws Exception {
 		this.signIn();
 		this.aws.stop(0);

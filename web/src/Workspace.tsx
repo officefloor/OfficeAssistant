@@ -181,17 +181,12 @@ const RELEASE_DOING: Record<string, string> = {
   starting: 'Starting your application, to check it is safe from attack…',
   checking_account: 'Checking your AWS account is ready for your application…',
   deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
-  deploy_preparing: 'Getting your application ready to send to AWS…',
-  deploy_waiting: 'Waiting for AWS to finish a change it was already making…',
-  deploy_clearing: 'Clearing away what AWS could not finish last time…',
-  deploy_code: 'Setting up where AWS keeps your application…',
-  deploy_uploading: 'Sending your application to AWS…',
-  deploy_secrets: 'Making the secret keys your application needs…',
-  deploy_protection: 'Setting up the protection against attacks…',
   deploy_application: 'Setting up your application on AWS. The first time this can take ten minutes or more, as AWS puts it near people all around the world…',
-  deploy_address: 'Giving your application its address…',
-  deploy_plan: 'Setting up the free price plan, and the alert if your application is used a lot…',
-  keeping_code: 'Keeping your code safe in your AWS account…'
+  keeping_code: 'Keeping your code safe in your AWS account, which starts putting it live…',
+  setting_up: 'Getting the release pipeline in your AWS account ready. The first time this can take a few minutes…',
+  deploy_starting: 'Waiting for AWS to start putting your application live…',
+  deploy_version: 'AWS is checking it has what it needs to put your application live…',
+  undoing: 'Your application could not be put live, so putting your code kept in AWS back as it was…'
 };
 
 function releaseDoing(doing: unknown): string {

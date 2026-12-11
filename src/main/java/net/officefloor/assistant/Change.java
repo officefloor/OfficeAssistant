@@ -271,6 +271,27 @@ public class Change {
 	private final Clock clock;
 
 	/**
+	 * Takes in {@link Git#MAIN} as kept in the person's AWS account, before a
+	 * change of a released project starts from it.
+	 */
+	private volatile java.util.function.Consumer<Path> pull = (folder) -> {
+		// Nothing kept elsewhere
+	};
+
+	/**
+	 * Takes in {@link Git#MAIN} as kept elsewhere before each change of a
+	 * released project starts, as an upgrade, or the person on another
+	 * computer, may have moved it on.
+	 *
+	 * @param pull Takes it in, leaving {@link Git#MAIN} as it is if it can not.
+	 * @return <code>this</code>.
+	 */
+	public Change pullWith(java.util.function.Consumer<Path> pull) {
+		this.pull = pull;
+		return this;
+	}
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param questions {@link Questions}, or <code>null</code> when none were
@@ -513,6 +534,10 @@ public class Change {
 				return Status.ALREADY_STARTED;
 			}
 			boolean released = released(git);
+			if (released && git.isClean()) {
+				// From main as kept, so the change starts from what is live
+				this.pull.accept(folder);
+			}
 			Questions.Set set = (this.questions == null) ? null
 					: this.questions.get(released ? Questions.CHANGE : Questions.PROJECT);
 			if (set == null) {

@@ -17,6 +17,16 @@ describe('a release paused for the AWS account', () => {
     expect(showsAwsSetup('no_free_plan_left')).toBe(false);
   });
 
+  it('asks to approve the release pipeline, saying what it costs and may do', () => {
+    const words = releasePaused('approve_pipeline');
+    expect(words).toContain('one or two US cents');
+    expect(words).toContain("only make and change your application's own parts");
+    expect(carryOnWords('approve_pipeline')).toBe('Approve and go live');
+    expect(carryOnWords('upgrade_pipeline')).toBe('Upgrade and go live');
+    expect(releasePaused('operations_newer')).toContain('Start OfficeAssistant again');
+    expect(carryOnWords('operations_newer')).toBe('Carry on');
+  });
+
   it('carries on otherwise', () => {
     expect(carryOnWords('busy')).toBe('Carry on');
     expect(carryOnWords(null)).toBe('Carry on');

@@ -422,6 +422,126 @@ public class Release {
 	public static final String PUSHED = "pushed";
 
 	/**
+	 * Going live waits for the person to approve the release pipeline being set
+	 * up in their AWS account, with what it costs and may do.
+	 */
+	public static final String APPROVE_PIPELINE = "approve_pipeline";
+
+	/**
+	 * Going live waits for the person to approve upgrading the release pipeline,
+	 * as a newer OfficeAssistant has a newer one.
+	 */
+	public static final String UPGRADE_PIPELINE = "upgrade_pipeline";
+
+	/**
+	 * Going live waits, as a newer OfficeAssistant set up the release pipeline,
+	 * so this one must be updated first.
+	 */
+	public static final String OPERATIONS_NEWER = "operations_newer";
+
+	/**
+	 * No operations stack.
+	 */
+	public static final String OPERATIONS_NONE = "none";
+
+	/**
+	 * The operations stack is as this OfficeAssistant makes it.
+	 */
+	public static final String OPERATIONS_CURRENT = "current";
+
+	/**
+	 * The operations stack was made by an older OfficeAssistant, so is upgraded.
+	 */
+	public static final String OPERATIONS_OLDER = "older";
+
+	/**
+	 * The release pipeline is set up.
+	 */
+	public static final String SET_UP = "set_up";
+
+	/**
+	 * The release pipeline could not be set up.
+	 */
+	public static final String SET_UP_FAILED = "set_up_failed";
+
+	/**
+	 * The release pipeline has no build image for the platform's version.
+	 */
+	public static final String IMAGE_NOT_FOUND = "image_not_found";
+
+	/**
+	 * No run of the commit yet.
+	 */
+	public static final String RUN_NONE = "none";
+
+	/**
+	 * The run is under way.
+	 */
+	public static final String RUN_RUNNING = "running";
+
+	/**
+	 * The run deployed the commit.
+	 */
+	public static final String RUN_SUCCEEDED = "succeeded";
+
+	/**
+	 * The pipeline's action checking the build image's version.
+	 */
+	public static final String ACTION_CHECK_VERSION = "CheckVersion";
+
+	/**
+	 * The pipeline's action deploying.
+	 */
+	public static final String ACTION_DEPLOY = "Deploy";
+
+	/**
+	 * Fetched from where the code is kept.
+	 */
+	public static final String FETCHED = "fetched";
+
+	/**
+	 * Nothing kept yet.
+	 */
+	public static final String NOT_FOUND = "not_found";
+
+	/**
+	 * No operations stack, so no code kept.
+	 */
+	public static final String NOT_SET_UP = "not_set_up";
+
+	/**
+	 * Where {@link Git#MAIN}, as kept in the person's AWS account, is fetched to.
+	 */
+	public static final String KEPT_MAIN = "refs/remotes/codecommit/main";
+
+	/**
+	 * {@link Git#MAIN} kept in the person's AWS account moved on in a way that
+	 * could not be taken into the change.
+	 */
+	public static final String MAIN_CONFLICT = "main_conflict";
+
+	/**
+	 * Setting up the release pipeline in the person's AWS account.
+	 */
+	public static final String SETTING_UP = "setting_up";
+
+	/**
+	 * Waiting for the release pipeline to start.
+	 */
+	public static final String DEPLOY_STARTING = "deploy_starting";
+
+	/**
+	 * The release pipeline checks the build image's version.
+	 */
+	public static final String DEPLOY_VERSION = "deploy_version";
+
+	/**
+	 * Undoing a merge on {@link Git#MAIN} that could not be deployed, so it
+	 * matches what is live.
+	 */
+	public static final String UNDOING = "undoing";
+
+	/**
 	 * Value of {@link #TRAILER} on the commit choosing the Region.
 	 */
 	static final String REGION = "region";
@@ -529,51 +649,93 @@ public class Release {
 		}
 
 		/**
-		 * Deploys the application, as on the release branch, to AWS.
+		 * The application's operations stack, which holds where the code is kept
+		 * and the release pipeline that deploys it.
 		 *
-		 * @param folder Folder of the project.
-		 * @return {@link Answer}.
+		 * @param status {@link #OPERATIONS_NONE}, {@link #OPERATIONS_CURRENT},
+		 *               {@link #OPERATIONS_OLDER} or {@link #OPERATIONS_NEWER}, else
+		 *               {@link #NOT_CONNECTED} or {@link #FAILED} when not read.
 		 */
-		Answer deploy(Path folder);
-
-		/**
-		 * Deploys the application, as {@link #deploy(Path)}, telling each step
-		 * as it is done, so the person sees it moving on.
-		 *
-		 * @param folder    Folder of the project.
-		 * @param deploying Told each step, and how many of its parts are made.
-		 * @return {@link Answer}.
-		 */
-		default Answer deploy(Path folder, Deploying deploying) {
-			return this.deploy(folder);
+		record Operations(String status) {
 		}
 
 		/**
-		 * Told how deploying moves on.
+		 * Reads the application's operations stack, with the person's full sign
+		 * in, and once it is made readies the narrow sign in OfficeAssistant uses
+		 * day to day.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Operations}.
 		 */
-		interface Deploying {
+		Operations operations(Path folder);
 
-			/**
-			 * Told each step, as one of the fixed <code>deploy_</code> steps.
-			 *
-			 * @param step Step.
-			 */
-			void step(String step);
+		/**
+		 * Makes the application's operations stack, or upgrades an older one, with
+		 * the person's full sign in, once the person approves it.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link #SET_UP}, {@link #NOT_CONNECTED},
+		 *         {@link #OPERATIONS_NEWER} or {@link #SET_UP_FAILED}.
+		 */
+		String setUp(Path folder);
 
-			/**
-			 * Told how many of the step's parts AWS has made.
-			 *
-			 * @param done Parts made.
-			 * @param of   Parts to make.
-			 */
-			void parts(int done, int of);
+		/**
+		 * How the release pipeline's run of a commit is going.
+		 *
+		 * @param run    {@link #RUN_NONE}, {@link #RUN_RUNNING},
+		 *               {@link #RUN_SUCCEEDED}, {@link #IMAGE_NOT_FOUND},
+		 *               {@link #DEPLOY_FAILED} or {@link #FAILED}, else
+		 *               {@link #NOT_CONNECTED}.
+		 * @param action Action running, {@link #ACTION_CHECK_VERSION} or
+		 *               {@link #ACTION_DEPLOY}, or <code>null</code>.
+		 */
+		record Run(String run, String action) {
 		}
 
 		/**
-		 * Pushes {@link Git#MAIN} to where the code is kept.
+		 * Reads how the pipeline's latest run of a commit is going, in the narrow
+		 * sign in.
 		 *
 		 * @param folder Folder of the project.
-		 * @return {@link Answer}.
+		 * @param commit Commit.
+		 * @param start  Whether to start a run first, deploying {@link Git#MAIN}
+		 *               as now kept, such as to try again.
+		 * @return {@link Run}.
+		 */
+		Run run(Path folder, String commit, boolean start);
+
+		/**
+		 * Reads what is deployed, once the pipeline deployed it: its address, and
+		 * when asked, whether its first administrator is still to be added, which
+		 * needs the person's full sign in to read its users.
+		 *
+		 * @param folder  Folder of the project.
+		 * @param isAsked Whether to find if the first administrator is needed.
+		 * @return {@link Answer}, {@link #DEPLOYED} with the address, else
+		 *         {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 */
+		Answer deployed(Path folder, boolean isAsked);
+
+		/**
+		 * Fetches {@link Git#MAIN} from where the code is kept, in the narrow
+		 * sign in, into {@link #KEPT_MAIN}, leaving the project's own branches as
+		 * they are.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link #FETCHED}, {@link #NOT_FOUND} when nothing is kept yet,
+		 *         {@link #NOT_SET_UP}, {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 */
+		default String fetch(Path folder) {
+			return NOT_SET_UP;
+		}
+
+		/**
+		 * Pushes {@link Git#MAIN} to where the code is kept, in the narrow sign
+		 * in, which starts the release pipeline deploying it.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Answer}, {@link #PUSHED}, {@link #NOT_CONNECTED} or
+		 *         {@link #PUSH_FAILED}.
 		 */
 		Answer push(Path folder);
 
@@ -607,13 +769,28 @@ public class Release {
 			}
 
 			@Override
-			public Answer deploy(Path folder) {
-				return new Answer(DEPLOYED, null);
+			public Operations operations(Path folder) {
+				return new Operations(OPERATIONS_CURRENT);
+			}
+
+			@Override
+			public String setUp(Path folder) {
+				return SET_UP;
 			}
 
 			@Override
 			public Answer push(Path folder) {
 				return new Answer(PUSHED, null);
+			}
+
+			@Override
+			public Run run(Path folder, String commit, boolean start) {
+				return new Run(RUN_SUCCEEDED, null);
+			}
+
+			@Override
+			public Answer deployed(Path folder, boolean isAsked) {
+				return new Answer(DEPLOYED, null);
 			}
 		};
 	}
@@ -979,7 +1156,7 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT);
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, APPROVE_PIPELINE, UPGRADE_PIPELINE, OPERATIONS_NEWER);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -1082,6 +1259,10 @@ public class Release {
 		String branch = git.branch();
 		String id = Change.releaseId(branch);
 		if (id != null) {
+			if (git.isMergedInto("HEAD", Git.MAIN)) {
+				// Merged and kept, so going live waits for the pipeline
+				return new Reached(id, Stage.GOING_LIVE);
+			}
 			List<String> passed = git.trailers(TRAILER, Git.MAIN + "..HEAD");
 			Stage stage = passed.contains(Stage.SECURITY.id()) ? Stage.GOING_LIVE
 					: passed.contains(Stage.CLEAN_CODE.id()) ? Stage.REVIEW : Stage.CLEAN_CODE;
@@ -2184,6 +2365,12 @@ public class Release {
 				git.commitAll("Keep what was tried of the change " + id + " before its release",
 						this.author(Person.OFFICEASSISTANT));
 			}
+			if ((stage == Stage.TESTS) && !carryOn
+					&& MAIN_CONFLICT.equals(this.takeKeptMainInto(folder, git, id))) {
+				// Moved on in a way that can not be taken in here
+				this.finish(folder, Outcome.WENT_BACK, Stage.TESTS, MAIN_CONFLICT);
+				return;
+			}
 			for (; (stage != Stage.REVIEW) && (stage != Stage.GOING_LIVE)
 					&& (stage != Stage.READY); stage = Stage.values()[stage.ordinal() + 1]) {
 				boolean first = (stage == from.stage());
@@ -2211,7 +2398,8 @@ public class Release {
 			}
 			// Approved by the person, then secured, so it goes live
 			boolean first = (stage == from.stage());
-			Tried tried = this.goLive(folder, git, id, first ? from.attempt() : 1, first ? from.failed() : null);
+			Tried tried = this.goLive(folder, git, id, first ? from.attempt() : 1, first ? from.failed() : null,
+					(first && carryOn) ? from.reason() : null);
 			if (tried == null) {
 				// Waiting for the person to connect to AWS, or choose the Region
 				return;
@@ -2346,18 +2534,28 @@ public class Release {
 	/**
 	 * <p>
 	 * Tries going live, up to {@link #TRIES} times in all: the release branch is
-	 * deployed to AWS, then merged into {@link Git#MAIN}, which is pushed to
-	 * where the code is kept. The release branch is then removed, as all it
-	 * holds is in {@link Git#MAIN}. A push that fails takes {@link Git#MAIN}
-	 * back, as nothing left the computer.
+	 * merged into {@link Git#MAIN}, which is pushed to where the code is kept in
+	 * the person's AWS account. The release pipeline there deploys it, and its
+	 * run is followed until it ends. A failed deploy is a try, and the next try
+	 * runs the pipeline again. The release branch is removed once live, as all it
+	 * holds is in {@link Git#MAIN}.
+	 * <p>
+	 * The first time, the person approves setting up the release pipeline,
+	 * which uses their full sign in, as does upgrading it. A push that fails
+	 * takes {@link Git#MAIN} back, as nothing left the computer. Failing every
+	 * try once pushed, the merge is undone on {@link Git#MAIN} and pushed, so
+	 * what is kept matches what is live.
 	 * <p>
 	 * It waits first for the person to connect to AWS, and the first time to
 	 * choose the Region. The AWS session ending during a try pauses, so the
 	 * person connects again, and the next try carries on.
 	 *
+	 * @param carriedOn Why it paused, when carried on, such as
+	 *                  {@link #APPROVE_PIPELINE} once the person approved, or
+	 *                  <code>null</code>.
 	 * @return {@link Tried}, or <code>null</code> when waiting for the person.
 	 */
-	private Tried goLive(Path folder, Git git, String id, int from, String failed)
+	private Tried goLive(Path folder, Git git, String id, int from, String failed, String carriedOn)
 			throws Git.GitException, IOException, InterruptedException {
 		String needs = this.needs(git);
 		if (needs != null) {
@@ -2369,79 +2567,323 @@ public class Release {
 			return null;
 		}
 		String releaseBranch = Change.RELEASE_BRANCH + id;
-		if (!git.isClean()) {
+		if (releaseBranch.equals(git.branch()) && !git.isClean()) {
 			git.commitAll("Keep what was tried of the change " + id + " before going live",
 					this.author(Person.OFFICEASSISTANT));
 		}
 		String status = failed;
+		this.progress(Stage.GOING_LIVE, from, status);
 
 		// The account checked the first time, as once live it took the application
 		if (!git.trailers(TRAILER, Git.MAIN).contains(Stage.GOING_LIVE.id())) {
-			this.progress(Stage.GOING_LIVE, from, status);
 			this.doing(CHECKING_ACCOUNT);
 			String account = this.live.checkAccount();
-			if ((account != null) && this.pause(folder, new Paused(Stage.GOING_LIVE, from, status, account))) {
-				// Waits for the person to upgrade the account, then carry on
-				return new Tried(false, true, account);
+			if (account != null) {
+				return this.waitFor(folder, from, status, account);
 			}
 		}
 
+		// The release pipeline, set up once the person approves it
+		this.doing(SETTING_UP);
+		String operations = this.live.operations(folder).status();
+		if (NOT_CONNECTED.equals(operations) || OPERATIONS_NEWER.equals(operations)) {
+			return this.waitFor(folder, from, status, operations);
+		} else if (OPERATIONS_NONE.equals(operations) || OPERATIONS_OLDER.equals(operations)) {
+			String approval = OPERATIONS_NONE.equals(operations) ? APPROVE_PIPELINE : UPGRADE_PIPELINE;
+			if (!approval.equals(carriedOn)) {
+				return this.waitFor(folder, from, status, approval);
+			}
+			String setUp = this.live.setUp(folder);
+			if (NOT_CONNECTED.equals(setUp) || OPERATIONS_NEWER.equals(setUp)) {
+				return this.waitFor(folder, from, status, setUp);
+			} else if (!SET_UP.equals(setUp)) {
+				return new Tried(false, false, SET_UP_FAILED);
+			}
+		} else if (!OPERATIONS_CURRENT.equals(operations)) {
+			return new Tried(false, false, SET_UP_FAILED);
+		}
+
+		boolean isRunAgain = false;
 		for (int attempt = from; attempt <= TRIES; attempt++) {
 			if (this.isCancelled()) {
 				break;
 			}
 			this.progress(Stage.GOING_LIVE, attempt, status);
 
-			// Deployed from the release branch, as built
-			this.doing(DEPLOYING);
-			this.tools.stop(folder);
-			Live.Answer deployed = this.live.deploy(folder, new Live.Deploying() {
-
-				@Override
-				public void step(String step) {
-					Release.this.doing(step);
-				}
-
-				@Override
-				public void parts(int done, int of) {
-					Release.this.parts(done, of);
-				}
-			});
-			if (!DEPLOYED.equals(deployed.status())) {
-				status = NOT_CONNECTED.equals(deployed.status()) ? NOT_CONNECTED : DEPLOY_FAILED;
-				if (this.isPausedToConnect(folder, attempt, status)) {
-					return new Tried(false, true, status);
-				}
-				continue;
-			}
-
-			// Merged, then the code kept, else taken back
+			// Merged, then the code kept, which starts the pipeline, else taken back
 			this.doing(KEEPING_CODE);
-			String before = git.commit(Git.MAIN);
-			git.switchTo(Git.MAIN);
-			try {
-				git.merge(releaseBranch, "Go live with the change " + id + "\n\n" + TRAILER + ": "
-						+ Stage.GOING_LIVE.id(), this.author(Person.OFFICEASSISTANT));
-			} catch (Git.GitException ex) {
-				git.switchTo(releaseBranch);
-				throw ex;
+			Live.Answer pushed;
+			if (!git.holds(releaseBranch, Git.MAIN)) {
+				String before = git.commit(Git.MAIN);
+				git.switchTo(Git.MAIN);
+				try {
+					git.merge(releaseBranch, "Go live with the change " + id + "\n\n" + TRAILER + ": "
+							+ Stage.GOING_LIVE.id(), this.author(Person.OFFICEASSISTANT));
+				} catch (Git.GitException ex) {
+					git.switchTo(releaseBranch);
+					throw ex;
+				}
+				pushed = this.live.push(folder);
+				if (!PUSHED.equals(pushed.status())) {
+					git.resetTo(before);
+					git.switchTo(releaseBranch);
+				}
+			} else {
+				// Merged by an earlier try, so kept already, unless that try paused
+				if (!Git.MAIN.equals(git.branch())) {
+					git.switchTo(Git.MAIN);
+				}
+				pushed = this.live.push(folder);
 			}
-			commitLive(git, deployed.address(), this.author(Person.OFFICEASSISTANT));
-			Live.Answer pushed = this.live.push(folder);
 			if (!PUSHED.equals(pushed.status())) {
-				git.resetTo(before);
-				git.switchTo(releaseBranch);
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
 				if (this.isPausedToConnect(folder, attempt, status)) {
 					return new Tried(false, true, status);
 				}
 				continue;
 			}
-			git.deleteBranch(releaseBranch);
-			administratorNeeded(folder, deployed.isAdministratorNeeded());
-			return new Tried(true, false, PASSED);
+
+			// Deployed by the pipeline
+			Live.Run run = this.follow(folder, git.commit(Git.MAIN), isRunAgain);
+			if (RUN_SUCCEEDED.equals(run.run())) {
+				this.wentLive(folder, git, releaseBranch);
+				return new Tried(true, false, PASSED);
+			}
+			if (NOT_CONNECTED.equals(run.run())) {
+				status = NOT_CONNECTED;
+				if (attempt < TRIES) {
+					// Waits on the release branch, which main holds, so carries on following
+					git.switchTo(releaseBranch);
+				}
+				if (this.isPausedToConnect(folder, attempt, status)) {
+					return new Tried(false, true, status);
+				}
+				continue;
+			}
+			status = IMAGE_NOT_FOUND.equals(run.run()) ? IMAGE_NOT_FOUND : DEPLOY_FAILED;
+			isRunAgain = true;
+		}
+
+		// Not live, so main kept matches what is live
+		if (git.holds(releaseBranch, Git.MAIN)) {
+			this.doing(UNDOING);
+			if (!Git.MAIN.equals(git.branch())) {
+				git.switchTo(Git.MAIN);
+			}
+			git.revertMerge(git.commit(Git.MAIN), "Undo going live with the change " + id
+					+ ", as it could not be deployed", this.author(Person.OFFICEASSISTANT));
+			Live.Answer undone = this.live.push(folder);
+			if (!PUSHED.equals(undone.status())) {
+				System.err.println("Undoing going live could not be kept: " + undone.status());
+			}
+			git.switchTo(releaseBranch);
 		}
 		return new Tried(false, false, status);
+	}
+
+	/**
+	 * Pauses going live for the person, before a try is used, keeping where it
+	 * carries on. Not connected opens AWS's sign in.
+	 *
+	 * @param reason Why, such as {@link #APPROVE_PIPELINE}.
+	 * @return {@link Tried}, paused, else as cancelled.
+	 */
+	private Tried waitFor(Path folder, int attempt, String status, String reason) throws IOException {
+		if (!this.pause(folder, new Paused(Stage.GOING_LIVE, attempt, status, reason))) {
+			return new Tried(false, false, status);
+		}
+		if (NOT_CONNECTED.equals(reason)) {
+			this.live.connect();
+		}
+		return new Tried(false, true, reason);
+	}
+
+	/**
+	 * How often the release pipeline's run is read.
+	 */
+	private volatile Duration runPoll = Duration.ofSeconds(5);
+
+	/**
+	 * How long a push may take to start the release pipeline, before it is
+	 * started by OfficeAssistant.
+	 */
+	private volatile Duration runStartWait = Duration.ofMinutes(1);
+
+	/**
+	 * Longest a run is followed, before it is taken as failed.
+	 */
+	static final Duration RUN_LONGEST = Duration.ofMinutes(45);
+
+	/**
+	 * Sets how the release pipeline's run is followed, so tests need not wait.
+	 *
+	 * @param poll      How often it is read.
+	 * @param startWait How long a push may take to start it.
+	 * @return <code>this</code>.
+	 */
+	Release following(Duration poll, Duration startWait) {
+		this.runPoll = poll;
+		this.runStartWait = startWait;
+		return this;
+	}
+
+	/**
+	 * Follows the release pipeline's run of a commit until it ends, showing
+	 * what it is doing. A run not started by the push is started.
+	 *
+	 * @param isRunAgain Whether to start a run, as the last failed.
+	 * @return {@link Live.Run} as it ended.
+	 */
+	private Live.Run follow(Path folder, String commit, boolean isRunAgain) throws InterruptedException {
+		this.doing(DEPLOY_STARTING);
+		long started = System.nanoTime();
+		boolean isStarted = false;
+		if (isRunAgain) {
+			Live.Run run = this.live.run(folder, commit, true);
+			if (NOT_CONNECTED.equals(run.run())) {
+				return run;
+			}
+			isStarted = true;
+		}
+		for (;;) {
+			Live.Run run = this.live.run(folder, commit, false);
+			Duration taken = Duration.ofNanos(System.nanoTime() - started);
+			if (RUN_RUNNING.equals(run.run())) {
+				this.doing(ACTION_CHECK_VERSION.equals(run.action()) ? DEPLOY_VERSION
+						: ACTION_DEPLOY.equals(run.action()) ? "deploy_application" : DEPLOY_STARTING);
+			} else if (RUN_NONE.equals(run.run())) {
+				if (!isStarted && (taken.compareTo(this.runStartWait) >= 0)) {
+					// Not started by the push, so started here
+					Live.Run start = this.live.run(folder, commit, true);
+					if (NOT_CONNECTED.equals(start.run())) {
+						return start;
+					}
+					isStarted = true;
+				}
+			} else {
+				return run;
+			}
+			if (taken.compareTo(RUN_LONGEST) >= 0) {
+				return new Live.Run(FAILED, null);
+			}
+			Thread.sleep(this.runPoll.toMillis());
+		}
+	}
+
+	/**
+	 * Gone live: where it is live committed on {@link Git#MAIN}, kept with the
+	 * next release, the release branch removed, and whether its first
+	 * administrator is needed found, the first time.
+	 */
+	private void wentLive(Path folder, Git git, String releaseBranch) throws Git.GitException, IOException {
+		Path administrator = folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE);
+		Deployed known = deployed(folder);
+		boolean isAsked = !Files.isRegularFile(administrator) || ((known != null) && known.isAdministratorNeeded());
+		Live.Answer deployed = this.live.deployed(folder, isAsked);
+		if (DEPLOYED.equals(deployed.status())) {
+			commitLive(git, deployed.address(), this.author(Person.OFFICEASSISTANT));
+			if (isAsked) {
+				administratorNeeded(folder, deployed.isAdministratorNeeded());
+			}
+		} else {
+			System.err.println("What was deployed could not be read: " + deployed.status());
+		}
+		git.deleteBranch(releaseBranch);
+	}
+
+	/**
+	 * <p>
+	 * Takes in {@link Git#MAIN} as kept in the person's AWS account, where an
+	 * upgrade, or the person on another computer, may have moved it on. Moved
+	 * on from what is here, {@link Git#MAIN} here is moved to it. Both moved on,
+	 * it is merged in, committed under OfficeAssistant.
+	 * <p>
+	 * Not connected, or nothing kept yet, {@link Git#MAIN} is left as it is.
+	 *
+	 * @param folder Folder of the project.
+	 * @return {@link #FETCHED} once taken in, {@link #MAIN_CONFLICT} when it
+	 *         could not be merged, leaving it as it was, else why it was not
+	 *         fetched, such as {@link #NOT_CONNECTED}.
+	 * @throws Git.GitException If Git fails.
+	 */
+	String takeKeptMain(Path folder) throws Git.GitException {
+		String fetched = this.live.fetch(folder);
+		if (!FETCHED.equals(fetched)) {
+			return fetched;
+		}
+		Git git = new Git(folder);
+		if (git.holds(KEPT_MAIN, Git.MAIN)) {
+			return FETCHED; // nothing new
+		}
+		boolean isOnMain = Git.MAIN.equals(git.branch());
+		if (git.holds(Git.MAIN, KEPT_MAIN)) {
+			if (isOnMain) {
+				git.resetTo(KEPT_MAIN);
+			} else {
+				git.forward(Git.MAIN, KEPT_MAIN);
+			}
+			return FETCHED;
+		}
+		String on = git.branch();
+		if (!isOnMain) {
+			git.switchTo(Git.MAIN);
+		}
+		try {
+			git.merge(KEPT_MAIN, "Take in main as kept in AWS", this.author(Person.OFFICEASSISTANT));
+		} catch (Git.GitException ex) {
+			return MAIN_CONFLICT;
+		} finally {
+			if (!isOnMain) {
+				git.switchTo(on);
+			}
+		}
+		return FETCHED;
+	}
+
+	/**
+	 * Takes in {@link Git#MAIN} as kept in the person's AWS account before a
+	 * change starts, as {@link #takeKeptMain(Path)}, so the change starts from
+	 * it. Anything that stops it leaves {@link Git#MAIN} as it is.
+	 *
+	 * @param folder Folder of the project, on {@link Git#MAIN}.
+	 */
+	public void pullMain(Path folder) {
+		try {
+			String status = this.takeKeptMain(folder);
+			if (!FETCHED.equals(status) && !NOT_FOUND.equals(status) && !NOT_SET_UP.equals(status)) {
+				System.err.println("main as kept in AWS was not taken in: " + status);
+			}
+		} catch (Git.GitException | RuntimeException ex) {
+			System.err.println("main as kept in AWS was not taken in: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Takes a newer {@link Git#MAIN} into the change as its release starts, as
+	 * {@link #takeKeptMain(Path)}, merged in under OfficeAssistant, so no commit
+	 * of the person's is rewritten, and the release is made from it.
+	 *
+	 * @return <code>null</code> once taken in, or nothing to take in, else
+	 *         {@link #MAIN_CONFLICT}.
+	 */
+	private String takeKeptMainInto(Path folder, Git git, String id) throws Git.GitException {
+		if (MAIN_CONFLICT.equals(this.takeKeptMain(folder))) {
+			return MAIN_CONFLICT;
+		}
+		String changeBranch = Change.BRANCH + id;
+		if (git.holds(Git.MAIN, changeBranch)) {
+			return null;
+		}
+		if (!changeBranch.equals(git.branch())) {
+			git.switchTo(changeBranch);
+		}
+		try {
+			git.merge(Git.MAIN, "Take in main, which moved on while the change " + id + " was made",
+					this.author(Person.OFFICEASSISTANT));
+		} catch (Git.GitException ex) {
+			return MAIN_CONFLICT;
+		}
+		return null;
 	}
 
 	/**

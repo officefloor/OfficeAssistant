@@ -71,6 +71,7 @@ const RELEASE: Record<string, string> = {
   'tests/not_testing_change': 'The tests written did not test your change.',
   'tests/not_checked': 'The tests written could not be run to show they test your change.',
   'tests/check_failed': 'The tests written for your change did not pass.',
+  'tests/main_conflict': 'Your code kept in your AWS account changed while you made your change, in a way that could not be joined with it.',
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
   'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
@@ -83,7 +84,9 @@ const RELEASE: Record<string, string> = {
   'security/check_failed': 'Your change did not pass its tests once made safe.',
   'security/quality_failed': 'Your change, once made safe, did not meet the rules for good code.',
   'review/too_many_fixes': 'Your fixes changed too much to go live safely.',
-  'going_live/deploy_failed': 'Your application could not be put on AWS.',
+  'going_live/deploy_failed': 'Your application could not be put on AWS, so it stays as it was.',
+  'going_live/image_not_found': 'AWS could not find what it needs to put this version of your application live, so it stays as it was.',
+  'going_live/set_up_failed': 'The release pipeline could not be set up in your AWS account.',
   'going_live/push_failed': 'Your code could not be kept in your AWS account.',
   'going_live/not_connected': 'AWS was not connected.',
   'review/check_failed': 'Your fix did not pass its tests.',
@@ -120,7 +123,17 @@ const PAUSED: Record<string, string> = {
     + 'Upgrading costs nothing by itself, and any credits you have are kept. Your application still uses '
     + "CloudFront's free price plan. Once upgraded, press Continue release.",
   no_free_plan_left: "Your AWS account already has 3 applications on CloudFront's free price plan, the most AWS allows. "
-    + 'Remove one you no longer need, then press Continue release.'
+    + 'Remove one you no longer need, then press Continue release.',
+  approve_pipeline: 'Before your application goes live, a release pipeline is set up in your AWS account. '
+    + 'From then on, AWS puts your application live by itself each time its code is kept there, '
+    + "and it may only make and change your application's own parts. "
+    + 'Each time your application goes live costs about one or two US cents, so most months well under a dollar. '
+    + 'Press Approve and go live to set it up.',
+  upgrade_pipeline: 'This OfficeAssistant has a newer release pipeline for your AWS account. '
+    + "It may still only make and change your application's own parts, and costs the same. "
+    + 'Press Upgrade and go live to upgrade it.',
+  operations_newer: "Your application's release pipeline was set up by a newer OfficeAssistant, so this one leaves it as it is. "
+    + 'Start OfficeAssistant again to update it, then press Carry on.'
 };
 
 // Paused for the person to do something in AWS, so carrying on says what they did
@@ -130,6 +143,10 @@ const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
 export function carryOnWords(status: unknown): string {
   if (status === 'free_account_plan') {
     return "Continue release, once I've upgraded";
+  } else if (status === 'approve_pipeline') {
+    return 'Approve and go live';
+  } else if (status === 'upgrade_pipeline') {
+    return 'Upgrade and go live';
   }
   return typeof status === 'string' && PAUSED_FOR_AWS.has(status) ? 'Continue release' : 'Carry on';
 }

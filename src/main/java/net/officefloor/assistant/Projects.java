@@ -141,7 +141,7 @@ public class Projects {
 			Change change = new Change(Questions.of(), Person.of(), () -> {
 				AiStatus status = AiStatusLogic.getAiStatusFrom(AiClient.getAiUrl());
 				return status.available ? status.provider : null;
-			}, Clock.systemUTC());
+			}, Clock.systemUTC()).pullWith((project) -> Release.get().pullMain(project));
 			// The application runs in the MCP server, so is stopped before it
 			// moves to another project, and started for the person to try after
 			McpFolder mcp = McpProcess.of();

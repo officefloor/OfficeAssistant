@@ -343,6 +343,7 @@ public class ReleaseTest {
 					}
 				}, this.after::incrementAndGet, this.captured::add);
 		release.busyWait(Duration.ofMillis(10));
+		release.following(Duration.ofMillis(1), Duration.ZERO);
 		return release;
 	}
 
@@ -1437,7 +1438,8 @@ public class ReleaseTest {
 	}
 
 	/**
-	 * Stands in for going live on AWS.
+	 * Stands in for going live on AWS: the operations stack, where the code is
+	 * kept, and the release pipeline's runs.
 	 */
 	private static class StandInLive implements Release.Live {
 
@@ -1445,11 +1447,37 @@ public class ReleaseTest {
 
 		private volatile Boolean regionChosen = null;
 
-		private final List<String> deploys = new ArrayList<>(), pushes = new ArrayList<>();
+		/**
+		 * Status of the operations stack, and what setting it up answers.
+		 */
+		private volatile String operations = Release.OPERATIONS_CURRENT, setUpAnswers = Release.SET_UP;
 
-		private final List<String> deployed = new ArrayList<>(), pushed = new ArrayList<>();
+		private final java.util.concurrent.atomic.AtomicInteger setUps = new java.util.concurrent.atomic.AtomicInteger();
+
+		private final List<String> pushes = new ArrayList<>(), pushed = new ArrayList<>();
+
+		/**
+		 * Commit of main each push kept.
+		 */
+		private final List<String> kept = new ArrayList<>();
+
+		/**
+		 * How each run ends, and how it shows before it ends.
+		 */
+		private final List<String> runs = new ArrayList<>(), ran = new ArrayList<>();
+
+		private final List<Run> progress = new ArrayList<>();
+
+		private final java.util.concurrent.atomic.AtomicInteger starts = new java.util.concurrent.atomic.AtomicInteger();
+
+		private final List<Boolean> asked = new ArrayList<>();
 
 		private volatile boolean administratorNeeded = false;
+
+		/**
+		 * Commit main is kept at in AWS, else nothing kept.
+		 */
+		private volatile String keptMain = null;
 
 		private final java.util.concurrent.atomic.AtomicInteger connects = new java.util.concurrent.atomic.AtomicInteger();
 
@@ -1487,20 +1515,68 @@ public class ReleaseTest {
 		}
 
 		@Override
-		public Answer deploy(Path folder) {
-			String status = this.deploys.isEmpty() ? Release.DEPLOYED : this.deploys.remove(0);
-			this.deployed.add(status);
-			if (Release.NOT_CONNECTED.equals(status)) {
-				this.connected = false;
+		public Operations operations(Path folder) {
+			return new Operations(this.connected ? this.operations : Release.NOT_CONNECTED);
+		}
+
+		@Override
+		public String setUp(Path folder) {
+			this.setUps.incrementAndGet();
+			if (Release.SET_UP.equals(this.setUpAnswers)) {
+				this.operations = Release.OPERATIONS_CURRENT;
 			}
-			return new Answer(status, "https://live.example.com", this.administratorNeeded);
+			return this.setUpAnswers;
 		}
 
 		@Override
 		public Answer push(Path folder) {
 			String status = this.pushes.isEmpty() ? Release.PUSHED : this.pushes.remove(0);
 			this.pushed.add(status);
+			if (Release.PUSHED.equals(status)) {
+				try {
+					this.kept.add(new Git(folder).commit(Git.MAIN));
+				} catch (Git.GitException ex) {
+					throw new IllegalStateException(ex);
+				}
+			}
 			return new Answer(status, null);
+		}
+
+		@Override
+		public Run run(Path folder, String commit, boolean start) {
+			if (start) {
+				this.starts.incrementAndGet();
+				return new Run(Release.RUN_RUNNING, null);
+			}
+			if (!this.progress.isEmpty()) {
+				return this.progress.remove(0);
+			}
+			String status = this.runs.isEmpty() ? Release.RUN_SUCCEEDED : this.runs.remove(0);
+			this.ran.add(status);
+			if (Release.NOT_CONNECTED.equals(status)) {
+				this.connected = false;
+			}
+			return new Run(status, null);
+		}
+
+		@Override
+		public Answer deployed(Path folder, boolean isAsked) {
+			this.asked.add(isAsked);
+			return new Answer(Release.DEPLOYED, "https://live.example.com", isAsked && this.administratorNeeded);
+		}
+
+		@Override
+		public String fetch(Path folder) {
+			if (this.keptMain == null) {
+				return Release.NOT_SET_UP;
+			}
+			try {
+				Process process = new ProcessBuilder("git", "update-ref", Release.KEPT_MAIN, this.keptMain)
+						.directory(folder.toFile()).start();
+				return (process.waitFor() == 0) ? Release.FETCHED : Release.FAILED;
+			} catch (IOException | InterruptedException ex) {
+				throw new IllegalStateException(ex);
+			}
 		}
 	}
 
@@ -1519,7 +1595,7 @@ public class ReleaseTest {
 		assertEquals(Arrays.asList("going_live", "needs_aws", Release.NOT_CONNECTED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
-		assertTrue(live.deployed.isEmpty(), "Nothing deployed yet");
+		assertTrue(live.ran.isEmpty(), "Nothing deployed yet");
 		assertEquals(1, live.connects.get(), "AWS's sign in opened for the person");
 
 		// Connected, so the Region is asked the first time
@@ -1535,10 +1611,11 @@ public class ReleaseTest {
 		// Chosen, so it goes live
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
 		this.runCaptured();
-		assertEquals(List.of(Release.DEPLOYED), live.deployed);
 		assertEquals(List.of(Release.PUSHED), live.pushed);
+		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("main", this.git("branch", "--show-current").get(0));
-		// Merged, then where it is live committed
+		// Merged and kept, which the pipeline deployed, then where it is live committed here
+		assertEquals(this.git("rev-parse", "main~1").get(0), live.kept.get(0));
 		assertEquals(List.of("Live at https://live.example.com", "Go live with the change " + ID),
 				this.git("log", "-2", "--first-parent", "--format=%s"));
 		assertEquals(main, this.git("rev-parse", "HEAD~1^1").get(0));
@@ -1564,7 +1641,7 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("going_live", "paused", Release.FREE_ACCOUNT_PLAN, "1"),
 				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
-		assertTrue(live.deployed.isEmpty(), "Nothing deployed");
+		assertTrue(live.pushed.isEmpty(), "Nothing kept, so nothing deployed");
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
 
 		// Never checked again until the person says it is upgraded
@@ -1583,41 +1660,245 @@ public class ReleaseTest {
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(3, live.checks.get());
-		assertEquals(List.of(Release.DEPLOYED), live.deployed);
+		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
 	@Test
-	public void deployingShowsEachStepAndHowManyPartsAreMade() throws Exception {
+	public void followingShowsWhatThePipelineIsDoing() throws Exception {
 		List<Release.View> shown = new ArrayList<>();
 		StandInLive live = new StandInLive() {
 			@Override
-			public Answer deploy(Path folder, Deploying deploying) {
-				deploying.step("deploy_application");
+			public Run run(Path folder, String commit, boolean start) {
+				Run run = super.run(folder, commit, start);
 				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
-				deploying.parts(0, 12);
-				deploying.parts(5, 12);
-				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
-				deploying.step("deploy_application"); // the same step again keeps its parts
-				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
-				deploying.step("deploy_plan");
-				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT));
-				return this.deploy(folder);
+				return run;
 			}
 		};
 		live.regionChosen = true;
+		live.progress.addAll(List.of(new Release.Live.Run(Release.RUN_NONE, null),
+				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_CHECK_VERSION),
+				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY)));
 		this.release.live(live);
+		this.release.following(Duration.ofMillis(1), Duration.ofMinutes(1));
 		this.ready();
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 
-		assertEquals(Arrays.asList("deploy_application", "deploy_application", "deploy_application", "deploy_plan"),
-				shown.stream().map(Release.View::doing).toList());
-		assertEquals(Arrays.asList(null, new Release.Parts(5, 12), new Release.Parts(5, 12), null),
-				shown.stream().map(Release.View::parts).toList());
-		Release.View ended = this.release.view(this.project, PROJECT);
-		assertEquals("live", ended.outcome());
-		assertEquals(null, ended.parts(), "None once not running");
+		// Seen as it moves on, each shown after it is read
+		assertEquals(Arrays.asList(Release.DEPLOY_STARTING, Release.DEPLOY_STARTING, Release.DEPLOY_VERSION,
+				"deploy_application"), shown.stream().map(Release.View::doing).toList());
+		assertEquals(0, live.starts.get(), "Started by the push");
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void startsTheRunWhenThePushDidNot() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.progress.addAll(List.of(new Release.Live.Run(Release.RUN_NONE, null),
+				new Release.Live.Run(Release.RUN_NONE, null)));
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, live.starts.get(), "Started once");
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void approvesThePipelineBeforeItIsSetUp() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		this.release.live(live);
+		this.ready();
+
+		// Waits for the person, with nothing set up, kept or deployed
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.APPROVE_PIPELINE),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(0, live.setUps.get());
+		assertTrue(live.pushed.isEmpty());
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+
+		// Approved, so set up, then live
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, live.setUps.get());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void upgradesAnOlderPipelineOnceApproved() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_OLDER;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.UPGRADE_PIPELINE, this.release.view(this.project, PROJECT).status());
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, live.setUps.get());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void newerPipelineWaitsForOfficeAssistantToBeUpdated() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NEWER;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Arrays.asList("paused", Release.OPERATIONS_NEWER), Arrays.asList(
+				this.release.view(this.project, PROJECT).outcome(), this.release.view(this.project, PROJECT).status()));
+
+		// Never changed, so waits again until updated
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.OPERATIONS_NEWER, this.release.view(this.project, PROJECT).status());
+		assertEquals(0, live.setUps.get());
+		assertTrue(live.pushed.isEmpty());
+	}
+
+	@Test
+	public void pipelineNotSetUpGoesBack() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		live.setUpAnswers = Release.SET_UP_FAILED;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.SET_UP_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(live.pushed.isEmpty());
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void noBuildImageThriceGoesBack() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.addAll(List.of(Release.IMAGE_NOT_FOUND, Release.IMAGE_NOT_FOUND, Release.IMAGE_NOT_FOUND));
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Arrays.asList("went_back", Release.IMAGE_NOT_FOUND), Arrays.asList(
+				this.release.view(this.project, PROJECT).outcome(), this.release.view(this.project, PROJECT).status()));
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void deployFailingOnceTriesTheRunAgain() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.add(Release.DEPLOY_FAILED);
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(List.of(Release.DEPLOY_FAILED, Release.RUN_SUCCEEDED), live.ran);
+		assertEquals(1, live.starts.get());
+		assertEquals(1, this.git("rev-list", "--merges", "main").size(), "Merged once");
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void asksAboutTheAdministratorTheFirstTime() throws Exception {
+		StandInLive live = this.goneLive();
+		assertEquals(List.of(true), live.asked, "Asked the first time, with the full sign in");
+		assertFalse(Release.deployed(this.project).isAdministratorNeeded());
+	}
+
+	/**
+	 * Makes a commit on main, kept in AWS as an upgrade would, apart from main
+	 * here.
+	 *
+	 * @return The commit.
+	 */
+	private String keptInAws(String path, String content) throws Exception {
+		String on = this.git("branch", "--show-current").get(0);
+		this.git("stash", "--include-untracked", "--quiet");
+		this.git("switch", "--quiet", "--create", "upgrade", "main");
+		this.write(path, content);
+		this.commit("Upgrade");
+		String commit = this.git("rev-parse", "HEAD").get(0);
+		this.git("switch", "--quiet", on);
+		this.git("branch", "--quiet", "-D", "upgrade");
+		this.git("stash", "pop", "--quiet");
+		return commit;
+	}
+
+	@Test
+	public void takesInMainKeptInAwsAsTheReleaseStarts() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.keptMain = this.keptInAws("UPGRADE.md", "Upgraded\n");
+		this.release.live(live);
+		this.ready();
+
+		// main moved on to it, and merged into the change, so released from it
+		assertEquals(live.keptMain, this.git("rev-parse", "main").get(0));
+		assertTrue(this.git("log", "--format=%s", "change/" + ID)
+				.contains("Take in main, which moved on while the change " + ID + " was made"));
+		assertEquals(live.keptMain, this.git("merge-base", "main", "release/" + ID).get(0));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals("Upgraded\n", this.read("UPGRADE.md"));
+	}
+
+	@Test
+	public void mainKeptInAwsThatCanNotBeTakenInGoesBack() throws Exception {
+		StandInLive live = new StandInLive();
+		live.keptMain = this.keptInAws("pom.xml", "<project><!-- upgraded --></project>\n");
+		this.release.live(live);
+		String change = this.git("rev-parse", "change/" + ID).get(0);
+		this.ai = (instruction) -> new Release.Turn(null, "Done.");
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("tests", "went_back", Release.MAIN_CONFLICT),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.instructions.isEmpty(), "Nothing asked of the AI");
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Keep what was tried of the change " + ID + " before its release"),
+				this.git("log", "-1", "--format=%s"));
+		assertEquals(change, this.git("rev-parse", "change/" + ID + "~1").get(0), "Left as it was");
+		assertTrue(this.git("status", "--porcelain").isEmpty());
+	}
+
+	@Test
+	public void pullMainMovesMainForward() throws Exception {
+		StandInLive live = new StandInLive();
+		live.keptMain = this.keptInAws("UPGRADE.md", "Upgraded\n");
+		this.release.live(live);
+		this.git("stash", "--include-untracked", "--quiet");
+		this.git("switch", "--quiet", "main");
+		this.release.pullMain(this.project);
+		assertEquals(live.keptMain, this.git("rev-parse", "main").get(0));
+		assertEquals("Upgraded\n", this.read("UPGRADE.md"));
+
+		// Nothing new, so nothing changes
+		this.release.pullMain(this.project);
+		assertEquals(live.keptMain, this.git("rev-parse", "main").get(0));
+
+		// Nothing kept, so main is left as it is
+		live.keptMain = null;
+		this.release.pullMain(this.project);
+		assertEquals(List.of("Upgrade"), this.git("log", "-1", "--format=%s", "main"));
 	}
 
 	@Test
@@ -1693,7 +1974,7 @@ public class ReleaseTest {
 	public void sessionEndingPausesUntilConnectedAgain() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
-		live.deploys.add(Release.NOT_CONNECTED);
+		live.runs.add(Release.NOT_CONNECTED);
 		this.release.live(live);
 		this.ready();
 		this.release.start(this.project, PROJECT);
@@ -1701,6 +1982,9 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("going_live", "paused", Release.NOT_CONNECTED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		// Kept already, so waits on the release branch main holds
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals("going_live", Release.reached(new Git(this.project)).stage().id());
 		assertEquals("paused", this.release.view(this.project, PROJECT).outcome(), "Waits while not connected");
 		assertEquals(1, live.connects.get(), "AWS's sign in opened again");
 		assertTrue(this.captured.isEmpty());
@@ -1710,7 +1994,9 @@ public class ReleaseTest {
 		view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("running", "2"), Arrays.asList(view.outcome(), String.valueOf(view.attempt())));
 		this.runCaptured();
-		assertEquals(List.of(Release.NOT_CONNECTED, Release.DEPLOYED), live.deployed);
+		assertEquals(List.of(Release.NOT_CONNECTED, Release.RUN_SUCCEEDED), live.ran);
+		assertEquals(0, live.starts.get(), "The pipeline already ran it");
+		assertEquals(1, this.git("rev-list", "--merges", "main").size(), "Merged once");
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
@@ -1727,7 +2013,8 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("going_live", "went_back", Release.PUSH_FAILED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertEquals(3, live.deployed.size(), "Three tries");
+		assertEquals(3, live.pushed.size(), "Three tries");
+		assertTrue(live.ran.isEmpty(), "Nothing kept, so nothing deployed");
 		assertEquals(main, this.git("rev-parse", "main").get(0), "main taken back");
 		this.assertTakenBack();
 	}
@@ -1736,15 +2023,23 @@ public class ReleaseTest {
 	public void deployFailingThriceGoesBack() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
-		live.deploys.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
+		live.runs.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
 		this.release.live(live);
 		this.ready();
+		String main = this.git("rev-parse", "main^{tree}").get(0);
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("going_live", "went_back", Release.DEPLOY_FAILED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertTrue(live.pushed.isEmpty(), "Never kept what was not deployed");
+		assertEquals(3, live.ran.size(), "Three tries");
+		assertEquals(2, live.starts.get(), "Run again for each try after the first");
+
+		// Undone on main, and kept, so what is kept matches what is live
+		assertEquals(List.of("Undo going live with the change " + ID + ", as it could not be deployed"),
+				this.git("log", "-1", "--format=%s", "main"));
+		assertEquals(main, this.git("rev-parse", "main^{tree}").get(0));
+		assertEquals(this.git("rev-parse", "main").get(0), live.kept.get(live.kept.size() - 1));
 		this.assertTakenBack();
 	}
 

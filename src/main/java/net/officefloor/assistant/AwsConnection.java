@@ -585,6 +585,58 @@ public class AwsConnection {
 	}
 
 	/**
+	 * Profile of the narrow sign in, taking the operations stack's narrow role
+	 * with the person's session, the default profile.
+	 */
+	public static final String NARROW_PROFILE = "officeassistant-narrow";
+
+	/**
+	 * Readies the narrow sign in OfficeAssistant uses day to day: a profile
+	 * taking the role with the person's session. The AWS SDK takes the role for
+	 * an hour, the most AWS allows a role taken from another role's session, and
+	 * takes it again before the hour ends, as the session renews itself with its
+	 * refresh token, so it lasts as long as the session. Nothing more is kept.
+	 *
+	 * @param role ARN of the narrow role.
+	 * @throws IOException If fails to write.
+	 */
+	public synchronized void narrow(String role) throws IOException {
+		writeNarrow(this.getConfigFile(), role, this.region.id());
+	}
+
+	/**
+	 * Writes the narrow profile into the configuration, replacing any there,
+	 * keeping all else.
+	 *
+	 * @param config File of the configuration.
+	 * @param role   ARN of the narrow role.
+	 * @param region Region of the sign in, where the role is taken.
+	 * @throws IOException If fails to write.
+	 */
+	static void writeNarrow(Path config, String role, String region) throws IOException {
+		if ((role == null) || !role.matches("arn:aws:iam::\\d{12}:role/[\\w+=,.@/-]+")) {
+			throw new IOException("Not a role: " + role);
+		}
+		List<String> lines = Files.isRegularFile(config) ? Files.readAllLines(config, StandardCharsets.UTF_8)
+				: new ArrayList<>();
+		List<String> written = new ArrayList<>();
+		boolean isNarrow = false;
+		for (String line : lines) {
+			String trimmed = line.trim();
+			if (trimmed.startsWith("[")) {
+				isNarrow = ("[profile " + NARROW_PROFILE + "]").equals(trimmed.replaceAll("\\s+", " "));
+			}
+			if (!isNarrow) {
+				written.add(line);
+			}
+		}
+		written.addAll(List.of("[profile " + NARROW_PROFILE + "]", "role_arn = " + role, "source_profile = default",
+				"duration_seconds = 3600", "region = " + region));
+		Files.createDirectories(config.getParent());
+		Files.write(config, written, StandardCharsets.UTF_8);
+	}
+
+	/**
 	 * Disconnects: asks AWS to end the session, then forgets it.
 	 */
 	public void disconnect() {
