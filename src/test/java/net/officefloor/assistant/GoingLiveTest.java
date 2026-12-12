@@ -20,7 +20,8 @@ public class GoingLiveTest {
 		GoingLive live = new GoingLive(() -> false);
 		assertFalse(live.isConnected());
 		assertEquals(new Release.Live.Operations(Release.NOT_CONNECTED), live.operations(folder));
-		assertEquals(new Release.Live.SetUp(Release.NOT_CONNECTED, null), live.setUp(folder));
+		assertEquals(new Release.Live.SetUp(Release.NOT_CONNECTED, null), live.setUp(folder, (done, of) -> {
+		}));
 		assertEquals(Release.NOT_INVESTIGATING, live.investigate(folder));
 		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null), live.push(folder));
 		assertEquals(new Release.Live.Run(Release.NOT_CONNECTED, null), live.run(folder, "abc", false));
@@ -33,11 +34,18 @@ public class GoingLiveTest {
 		// No project, so failed, never thrown
 		GoingLive live = new GoingLive(() -> true);
 		assertEquals(new Release.Live.Operations(Release.FAILED), live.operations(folder));
-		assertEquals(Release.SET_UP_FAILED, live.setUp(folder).status());
+		assertEquals(Release.SET_UP_FAILED, live.setUp(folder, (done, of) -> {
+		}).status());
 		assertEquals(Release.PUSH_FAILED, live.push(folder).status());
 		assertEquals(new Release.Live.Run(Release.FAILED, null), live.run(folder, "abc", true));
 		assertEquals(Release.FAILED, live.deployed(folder, false).status());
 		assertEquals(Release.FAILED, live.fetch(folder));
+	}
+
+	@Test
+	public void partsMadeAreRead() {
+		assertEquals(new Release.Parts(3, 14), GoingLive.parts("Made 3 of 14 parts of shop-operations"));
+		assertEquals(null, GoingLive.parts("Creating shop-operations"));
 	}
 
 }

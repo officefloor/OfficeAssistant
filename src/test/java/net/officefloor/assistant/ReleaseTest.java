@@ -1545,7 +1545,7 @@ public class ReleaseTest {
 		}
 
 		@Override
-		public SetUp setUp(Path folder) {
+		public SetUp setUp(Path folder, Release.Made made) {
 			this.setUps.incrementAndGet();
 			String status = this.setUpAnswers.isEmpty() ? Release.SET_UP : this.setUpAnswers.remove(0);
 			if (Release.SET_UP.equals(status)) {
@@ -1810,6 +1810,8 @@ public class ReleaseTest {
 		assertEquals(1, live.investigations.get());
 		assertEquals(Release.investigateInstruction(ID, "Repository: Repository named shop already exists", true),
 				this.instructions.get(this.instructions.size() - 1));
+		assertTrue(this.instructions.get(this.instructions.size() - 1).contains(Release.KEEP_CODE),
+				"Never has the person delete their code");
 		assertTrue(live.pushed.isEmpty());
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0), "Release kept");
 
@@ -2150,6 +2152,7 @@ public class ReleaseTest {
 				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
 		String instruction = this.instructions.get(this.instructions.size() - 1);
 		assertEquals(Release.lookIntoInstruction(ID, 1, Release.DEPLOY_FAILED, null, false), instruction);
+		assertTrue(instruction.contains(Release.KEEP_CODE), "Never has the person delete their code");
 		assertTrue(view.said().contains("Looked into it."), "The person sees what it found");
 		assertFalse(Files.exists(this.project.resolve(Release.WORK_FOLDER).resolve(Release.GOING_LIVE_FILE)));
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));

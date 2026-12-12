@@ -365,6 +365,21 @@ public class Release {
 	}
 
 	/**
+	 * Told how many of the parts AWS is making are made, so the page shows it
+	 * is moving on.
+	 */
+	public interface Made {
+
+		/**
+		 * Told how many of the parts are made.
+		 *
+		 * @param done Parts made.
+		 * @param of   Parts to make.
+		 */
+		void parts(int done, int of);
+	}
+
+	/**
 	 * What is being done while OfficeAssistant checks what the AI did.
 	 */
 	public static final String CHECKING = "checking";
@@ -752,9 +767,10 @@ public class Release {
 		 * the person's full sign in, once the person approves it.
 		 *
 		 * @param folder Folder of the project.
+		 * @param made   Told how many of the parts AWS is making are made.
 		 * @return {@link SetUp}.
 		 */
-		SetUp setUp(Path folder);
+		SetUp setUp(Path folder, Made made);
 
 		/**
 		 * Opens the AI's AWS console, signed in read only, at the operations
@@ -884,7 +900,7 @@ public class Release {
 			}
 
 			@Override
-			public SetUp setUp(Path folder) {
+			public SetUp setUp(Path folder, Made made) {
 				return new SetUp(SET_UP, null);
 			}
 
@@ -2845,7 +2861,7 @@ public class Release {
 		if (NOT_CONNECTED.equals(operations) || OPERATIONS_NEWER.equals(operations)) {
 			return this.waitFor(folder, from, status, operations);
 		} else if (OPERATIONS_NONE.equals(operations) || OPERATIONS_OLDER.equals(operations)) {
-			Live.SetUp setUp = this.live.setUp(folder);
+			Live.SetUp setUp = this.live.setUp(folder, this::parts);
 			if (NOT_CONNECTED.equals(setUp.status()) || OPERATIONS_NEWER.equals(setUp.status())) {
 				return this.waitFor(folder, from, status, setUp.status());
 			} else if (!SET_UP.equals(setUp.status())) {
@@ -3044,7 +3060,7 @@ public class Release {
 						? "Look into why with the tools named web.aws_console_, your own AWS console, signed in read"
 								+ " only, such as the pipeline's run and its build's log."
 						: "Your AWS console is not there, so decide from what you know.")
-				+ " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
+				+ " " + KEEP_CODE + " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
 				+ WORK_FOLDER + "/" + GOING_LIVE_FILE + " in the project, holding {\"reason\":\"<reason>\"}, the"
 				+ " reason being " + IN_AWS + " when something in the person's AWS account must change, telling them"
 				+ " in plain words, step by step, what to change in the web window, where they are signed in as their"
@@ -3053,6 +3069,16 @@ public class Release {
 				+ " or " + HICCUP + " when trying again may work, such as AWS being busy, or when you can not tell. "
 				+ NARRATE;
 	}
+
+	/**
+	 * Guards the person's code and data while the AI looks into AWS: its read only
+	 * sign in can not decrypt, so it never takes a key it is denied for one lost,
+	 * and it never has the person delete where their code or data is kept.
+	 */
+	static final String KEEP_CODE = "Your console's role is denied decrypting, so you can not see the code or data,"
+			+ " and an error that a key can not be used is that, never a lost key. Never tell the person to delete"
+			+ " the CodeCommit repository, or anything else holding their code or data, as it may be kept nowhere"
+			+ " else.";
 
 	/**
 	 * The release pipeline could not be set up, so the AI looks into why, in the
@@ -3095,7 +3121,7 @@ public class Release {
 								+ " read only, which opens at the release pipeline's stack. Look wherever you need,"
 								+ " such as the stack's events and what it names."
 						: "Your AWS console is not there, so work it out from what AWS says.")
-				+ " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
+				+ " " + KEEP_CODE + " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
 				+ " words and step by step, what to change in the web window, which OfficeAssistant opened at the"
 				+ " same stack, where they are signed in as their administrator, and that once done they press Try again on OfficeAssistant's page. If nothing in"
 				+ " AWS needs changing, such as AWS being busy, tell them to press Try again. " + NARRATE;

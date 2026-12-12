@@ -284,14 +284,20 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
-	public SetUp setUp(Path folder) {
+	public SetUp setUp(Path folder, Release.Made made) {
 		if (!this.isConnected()) {
 			return new SetUp(Release.NOT_CONNECTED, null);
 		}
 		Map<String, String> properties = new java.util.HashMap<>(this.properties);
 		properties.put("officebuild.setUp", "true");
 		OfficeBuildTools.Outcome outcome = run(folder, "Setting up the release pipeline",
-				(tools) -> tools.operations(null, properties, GoingLive::progress));
+				(tools) -> tools.operations(null, properties, (message) -> {
+					progress(message);
+					Release.Parts parts = parts(message);
+					if (parts != null) {
+						made.parts(parts.done(), parts.of());
+					}
+				}));
 		if ((outcome != null) && outcome.isSuccess()) {
 			return this.readyNarrow(outcome) ? new SetUp(Release.SET_UP, null)
 					: new SetUp(Release.SET_UP_FAILED, "The release pipeline was set up, but OfficeAssistant could not"
@@ -481,6 +487,26 @@ public class GoingLive implements Release.Live {
 			System.err.println("The first administrator could not be added: " + ex.getMessage());
 			return Release.FAILED;
 		}
+	}
+
+	/**
+	 * How OfficeBuild tells how many of a stack's parts are made.
+	 */
+	private static final java.util.regex.Pattern PARTS = java.util.regex.Pattern
+			.compile("Made (\\d+) of (\\d+) parts of .+");
+
+	/**
+	 * Obtains how many parts are made, from what OfficeBuild says.
+	 *
+	 * @param message What OfficeBuild says.
+	 * @return {@link Release.Parts}, or <code>null</code> when it does not tell
+	 *         parts.
+	 */
+	static Release.Parts parts(String message) {
+		java.util.regex.Matcher matcher = PARTS.matcher(message);
+		return matcher.matches()
+				? new Release.Parts(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)))
+				: null;
 	}
 
 	/**
