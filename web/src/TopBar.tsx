@@ -12,7 +12,8 @@ import {
   startProject,
   type Folder
 } from './api';
-import { awsWords } from './aws';
+import { awsSignInAs, awsWords } from './aws';
+import { AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
 import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
 import { useProjects } from './Welcome';
@@ -190,13 +191,20 @@ function AwsSection() {
   return (
     <section className="aws" aria-label="AWS">
       <h3>{state === 'connected' ? 'AWS connected' : 'AWS'}</h3>
-      <p className={state === 'failed' || state === 'ended' ? 'problem' : 'detail'}>{awsWords(aws.data)}</p>
+      {state === 'root' && !aws.data.administrator ? (
+        <AwsAdministrator />
+      ) : (
+        <p className={state === 'failed' || state === 'ended' || state === 'root' ? 'problem' : 'detail'}>
+          {awsWords(aws.data)}
+        </p>
+      )}
+      {awsSignInAs(aws.data) && <p className="detail">{awsSignInAs(aws.data)}</p>}
       {state === 'connecting' && (
         <div className="progress-track" role="progressbar" aria-label="Waiting for you to sign in to AWS">
           <div className="progress-fill" />
         </div>
       )}
-      {state === 'connected' ? (
+      {state === 'connected' || state === 'root' ? (
         <button type="button" className="secondary" disabled={disconnect.isPending} onClick={() => disconnect.mutate()}>
           {disconnect.isPending ? 'Disconnecting…' : 'Disconnect'}
         </button>

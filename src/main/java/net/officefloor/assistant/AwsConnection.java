@@ -114,19 +114,48 @@ public class AwsConnection {
 	/**
 	 * What the page is told of the connection.
 	 *
-	 * @param state     <code>not_connected</code>, <code>connecting</code>,
-	 *                  <code>connected</code>, <code>ended</code> once AWS's
-	 *                  session ends, or <code>failed</code>.
-	 * @param reason    Why it failed: <code>cancelled</code>,
-	 *                  <code>no_permission</code> or <code>failed</code>.
-	 * @param account   Account connected to.
-	 * @param principal Who signed in, as AWS names them.
+	 * @param state         <code>not_connected</code>, <code>connecting</code>,
+	 *                      <code>connected</code>, <code>root</code> when
+	 *                      connected as the account's root user, which can do
+	 *                      nothing but make the person's administrator,
+	 *                      <code>ended</code> once AWS's session ends, or
+	 *                      <code>failed</code>.
+	 * @param reason        Why it failed: <code>cancelled</code>,
+	 *                      <code>no_permission</code> or <code>failed</code>.
+	 * @param account       Account connected to.
+	 * @param principal     Who signed in, as AWS names them.
+	 * @param administrator The administrator made from the root sign in, and its
+	 *                      account, to connect again as, until connected as
+	 *                      other than root. Otherwise <code>null</code>.
 	 */
-	public record View(String state, String reason, String account, String principal) {
+	public record View(String state, String reason, String account, String principal, Made administrator) {
 
 		static View of(String state) {
-			return new View(state, null, null, null);
+			return new View(state, null, null, null, null);
 		}
+
+		View with(Made administrator) {
+			return new View(this.state, this.reason, this.account, this.principal, administrator);
+		}
+	}
+
+	/**
+	 * The administrator made from a root sign in.
+	 *
+	 * @param username User name.
+	 * @param account  Account it is in.
+	 */
+	public record Made(String username, String account) {
+	}
+
+	/**
+	 * Indicates whether who signed in is an account's root user.
+	 *
+	 * @param principal Who signed in, as an ARN.
+	 * @return <code>true</code> if root.
+	 */
+	static boolean isRoot(String principal) {
+		return (principal != null) && principal.matches("arn:aws[\\w-]*:iam::\\d{12}:root");
 	}
 
 	/**
@@ -196,6 +225,12 @@ public class AwsConnection {
 	 * Why the last connecting failed, until connecting again.
 	 */
 	private String failure = null;
+
+	/**
+	 * The administrator made from the root sign in, until connected as other
+	 * than root.
+	 */
+	private Made administrator = null;
 
 	/**
 	 * Credentials of the session, refreshed as needed.
@@ -321,6 +356,32 @@ public class AwsConnection {
 	 * @return {@link View}.
 	 */
 	public synchronized View view() {
+		View view = this.viewOfSession();
+		if (this.administrator != null) {
+			if ("connected".equals(view.state())) {
+				// Connected as other than root, so done with
+				this.administrator = null;
+			} else {
+				return view.with(this.administrator);
+			}
+		}
+		return view;
+	}
+
+	/**
+	 * Remembers the administrator made from the root sign in, so the page says
+	 * who to connect again as.
+	 *
+	 * @param administrator {@link Made}.
+	 */
+	public synchronized void administratorMade(Made administrator) {
+		this.administrator = administrator;
+	}
+
+	/**
+	 * Obtains the view of the session alone.
+	 */
+	private View viewOfSession() {
 
 		// Connecting until the web window comes back, or the person gives up
 		if (this.callback != null) {
@@ -330,7 +391,7 @@ public class AwsConnection {
 			this.stopListening();
 		}
 		if (this.failure != null) {
-			return new View("failed", this.failure, null, null);
+			return new View("failed", this.failure, null, null, null);
 		}
 
 		// Connected while AWS's session lasts
@@ -345,11 +406,11 @@ public class AwsConnection {
 			// AWS refusing answers as the service, such as 401 once expired, or
 			// wrapped by the SDK's refresh, such as 403
 			if (isRefused(ex)) {
-				return new View("ended", null, account, session);
+				return new View("ended", null, account, session, null);
 			}
 			// Not reached, so connected as far as known
 		}
-		return new View("connected", null, account, session);
+		return new View(isRoot(session) ? "root" : "connected", null, account, session, null);
 	}
 
 	/**

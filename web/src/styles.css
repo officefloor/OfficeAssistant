@@ -903,8 +903,10 @@ p.problem {
   flex-basis: 100%;
 }
 
-/* The first administrator of the live application */
-.first-administrator {
+/* The first administrator of the live application, and the person's AWS
+   administrator made from a root sign in */
+.first-administrator,
+.aws-administrator {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -912,15 +914,19 @@ p.problem {
 }
 
 .first-administrator > .detail,
-.first-administrator > .progress-track {
+.first-administrator > .progress-track,
+.aws-administrator > .detail,
+.aws-administrator > .progress-track {
   flex-basis: 100%;
 }
 
-.first-administrator input {
+.first-administrator input,
+.aws-administrator input {
   font: inherit;
   padding: 0.3rem 0.4rem;
 }
 
-.first-administrator > .problem {
+.first-administrator > .problem,
+.aws-administrator > .problem {
   color: var(--problem);
 }

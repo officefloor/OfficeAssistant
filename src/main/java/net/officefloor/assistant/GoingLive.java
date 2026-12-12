@@ -186,7 +186,9 @@ public class GoingLive implements Release.Live {
 	@Override
 	public void connect() {
 		try {
-			if (!"connecting".equals(AwsConnection.get().view().state())) {
+			// Connected as root, the person first makes their administrator
+			String state = AwsConnection.get().view().state();
+			if (!"connecting".equals(state) && !"root".equals(state)) {
 				AwsConnection.get().connect();
 			}
 		} catch (java.io.IOException | RuntimeException ex) {

@@ -1,9 +1,13 @@
 package net.officefloor.assistant;
 
 import java.io.IOException;
+import java.util.Map;
 
 import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Answers <code>/api/aws</code>: the person's connection to their AWS account.
@@ -11,6 +15,8 @@ import net.officefloor.server.http.ServerHttpConnection;
  * @author Daniel Sagenschneider
  */
 public class AwsLogic {
+
+	private static final JsonMapper mapper = JsonMapper.builder().build();
 
 	/**
 	 * Answers <code>GET /api/aws</code>.
@@ -32,6 +38,30 @@ public class AwsLogic {
 	public void connectAws(ServerHttpConnection connection) throws IOException {
 		AwsConnection.get().connect();
 		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/administrator</code>: connected as the
+	 * account's root user, the person chose their administrator's user name and
+	 * password, typed on the page, never seen by the AI. Answers the status, as
+	 * {@link AwsAdministrator#make(String, String)}.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to read or write.
+	 */
+	public void makeAdministrator(ServerHttpConnection connection) throws IOException {
+		String username;
+		String password;
+		try {
+			JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			username = body.path("username").asString("");
+			password = body.path("password").asString("");
+		} catch (JacksonException ex) {
+			username = "";
+			password = "";
+		}
+		String status = AwsAdministrator.get().make(username, password);
+		AiSessionLogic.writeJson(connection, 200, Map.of("status", status));
 	}
 
 	/**

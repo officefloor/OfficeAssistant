@@ -59,7 +59,14 @@ public class AwsConnectionTest {
 
 	private static final JsonMapper mapper = JsonMapper.builder().build();
 
-	private static final String PRINCIPAL = "arn:aws:iam::123456789012:root";
+	private static final String PRINCIPAL = "arn:aws:iam::123456789012:user/person";
+
+	private static final String ROOT = "arn:aws:iam::123456789012:root";
+
+	/**
+	 * Who AWS's sign in says signed in.
+	 */
+	private volatile String principal = PRINCIPAL;
 
 	@TempDir
 	Path home;
@@ -117,6 +124,47 @@ public class AwsConnectionTest {
 	}
 
 	@Test
+	public void rootIsKnown() {
+		assertTrue(AwsConnection.isRoot(ROOT));
+		assertTrue(AwsConnection.isRoot("arn:aws-cn:iam::123456789012:root"));
+		assertFalse(AwsConnection.isRoot(PRINCIPAL));
+		assertFalse(AwsConnection.isRoot("arn:aws:sts::123456789012:assumed-role/AccountFullAccessRole/person"));
+		assertFalse(AwsConnection.isRoot(null));
+	}
+
+	@Test
+	public void connectedAsRootOnlyMakesTheAdministrator() throws Exception {
+		this.principal = ROOT;
+		this.connection.connect();
+		Map<String, String> query = AwsConnection.query(URI.create(this.opened.get(0)).getRawQuery());
+		this.cameBack(query, "code=the-code&state=" + query.get("state"));
+		assertEquals(new AwsConnection.View("root", null, "123456789012", ROOT, null), this.connection.view());
+
+		// The administrator made, root's session ends, and the person connects again as it
+		AwsConnection.Made made = new AwsConnection.Made("person", "123456789012");
+		this.connection.administratorMade(made);
+		assertEquals(made, this.connection.view().administrator());
+		this.connection.disconnect();
+		assertEquals(AwsConnection.View.of("not_connected").with(made), this.connection.view());
+
+		// Root again, it is still said who to connect as
+		this.connection.connect();
+		query = AwsConnection.query(URI.create(this.opened.get(1)).getRawQuery());
+		this.cameBack(query, "code=the-code&state=" + query.get("state"));
+		assertEquals(new AwsConnection.View("root", null, "123456789012", ROOT, made), this.connection.view());
+
+		// As the administrator, it is done with
+		this.connection.disconnect();
+		this.principal = PRINCIPAL;
+		this.connection.connect();
+		query = AwsConnection.query(URI.create(this.opened.get(2)).getRawQuery());
+		this.cameBack(query, "code=the-code&state=" + query.get("state"));
+		assertEquals(new AwsConnection.View("connected", null, "123456789012", PRINCIPAL, null), this.connection.view());
+		this.connection.disconnect();
+		assertNull(this.connection.view().administrator());
+	}
+
+	@Test
 	public void connectsAsAwsLoginDoes() throws Exception {
 		this.connection.connect();
 		assertEquals("connecting", this.connection.view().state());
@@ -138,7 +186,7 @@ public class AwsConnectionTest {
 		String page = this.cameBack(query, "code=the-code&state=" + query.get("state"));
 		assertTrue(page.contains("Connected to AWS"), page);
 		assertEquals(List.of("authorization_code"), this.grants);
-		assertEquals(new AwsConnection.View("connected", null, "123456789012", PRINCIPAL), this.connection.view());
+		assertEquals(new AwsConnection.View("connected", null, "123456789012", PRINCIPAL, null), this.connection.view());
 
 		// Kept as aws login keeps it, for the owner only
 		assertEquals(List.of("[default]", "login_session = " + PRINCIPAL, "region = us-east-1"),
@@ -201,7 +249,7 @@ public class AwsConnectionTest {
 		this.expiresIn = 60;
 		this.sessionEnded = true;
 		this.signIn();
-		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL), this.connection.view());
+		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL, null), this.connection.view());
 	}
 
 	@Test
@@ -211,7 +259,7 @@ public class AwsConnectionTest {
 		this.sessionEnded = true;
 		this.endedStatus = 401;
 		this.signIn();
-		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL), this.connection.view());
+		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL, null), this.connection.view());
 	}
 
 	@Test
@@ -228,7 +276,7 @@ public class AwsConnectionTest {
 		Map<String, String> query = AwsConnection.query(URI.create(this.opened.get(0)).getRawQuery());
 		String page = this.cameBack(query, "error=access_denied&state=" + query.get("state"));
 		assertTrue(page.contains("AWS was not connected"), page);
-		assertEquals(new AwsConnection.View("failed", "cancelled", null, null), this.connection.view());
+		assertEquals(new AwsConnection.View("failed", "cancelled", null, null, null), this.connection.view());
 		assertTrue(this.grants.isEmpty());
 
 		// Tried again
@@ -242,7 +290,7 @@ public class AwsConnectionTest {
 		this.connection.connect();
 		Map<String, String> query = AwsConnection.query(URI.create(this.opened.get(0)).getRawQuery());
 		this.cameBack(query, "code=the-code&state=" + query.get("state"));
-		assertEquals(new AwsConnection.View("failed", "no_permission", null, null), this.connection.view());
+		assertEquals(new AwsConnection.View("failed", "no_permission", null, null, null), this.connection.view());
 		assertNull(this.connection.getLoginSession(), "Nothing kept");
 	}
 
@@ -425,7 +473,7 @@ public class AwsConnectionTest {
 	private String tokens(String accessKeyId, String refreshToken) {
 		String identity = Base64.getUrlEncoder().withoutPadding().encodeToString("{\"alg\":\"none\"}".getBytes())
 				+ "." + Base64.getUrlEncoder().withoutPadding()
-						.encodeToString(("{\"sub\":\"" + PRINCIPAL + "\"}").getBytes(StandardCharsets.UTF_8))
+						.encodeToString(("{\"sub\":\"" + this.principal + "\"}").getBytes(StandardCharsets.UTF_8))
 				+ ".signature";
 		return "{\"accessToken\":{\"accessKeyId\":\"" + accessKeyId
 				+ "\",\"secretAccessKey\":\"secret\",\"sessionToken\":\"session\"},\"tokenType\":\"aws_sigv4\","

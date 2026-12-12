@@ -780,6 +780,64 @@ public class WebMcp {
 	}
 
 	/**
+	 * Forgets AWS's sign in in the web window, removing the cookies of AWS's
+	 * sites, so connecting again asks who signs in, rather than carrying on as
+	 * whoever signed in before. Every other site's sign in is kept.
+	 *
+	 * @param signIn Address of AWS's sign in, whose cookies are removed too, as
+	 *               the end to end tests' stand in is not on AWS's sites.
+	 * @return <code>true</code> if forgotten.
+	 */
+	public boolean forgetAwsSignIn(String signIn) {
+		if (!this.window.open()) {
+			return false;
+		}
+		// Playwright of its own, closed after, so the AI's is left as it was
+		ComponentServer playwright = null;
+		try {
+			Path output = Files.createTempDirectory("officeassistant-forget-");
+			playwright = ChildServer.start(NAME, PLAYWRIGHT,
+					List.of("--cdp-endpoint", this.window.getDebuggingAddress(), "--output-dir", output.toString()),
+					this.json);
+			JsonNode forgot = result(this.callPlaywright(playwright, "browser_run_code_unsafe",
+					Map.of("code", forgetAwsSignInCode(signIn)), null, (message) -> {
+					}));
+			return (forgot != null) && "forgotten".equals(forgot.asString(""));
+		} catch (Exception ex) {
+			System.err.println("The web window's AWS sign in could not be forgotten: " + ex.getMessage());
+			return false;
+		} finally {
+			if (playwright != null) {
+				playwright.close();
+			}
+		}
+	}
+
+	/**
+	 * Code removing the cookies of AWS's sites, and of the sign in's host.
+	 *
+	 * @param signIn Address of AWS's sign in.
+	 * @return Code for Playwright's <code>browser_run_code_unsafe</code>.
+	 */
+	static String forgetAwsSignInCode(String signIn) {
+		String host = "";
+		try {
+			String found = URI.create(signIn.strip()).getHost();
+			host = (found != null) ? found.toLowerCase(java.util.Locale.ROOT) : "";
+		} catch (RuntimeException ex) {
+			// Only AWS's sites
+		}
+		return "async (page) => { const host = " + quote(host) + ";"
+				+ " const isAws = (domain) => { const d = domain.replace(/^\\./, '').toLowerCase();"
+				+ " return d === 'aws.amazon.com' || d.endsWith('.aws.amazon.com') || d === 'amazon.com'"
+				+ " || d.endsWith('.amazonaws.com') || d === 'aws.com' || d.endsWith('.aws.com')"
+				+ " || (host !== '' && (d === host || host.endsWith('.' + d))); };"
+				+ " const context = page.context(); const kept = (await context.cookies()).filter((c) => !isAws(c.domain));"
+				+ " await context.clearCookies(); if (kept.length > 0) { await context.addCookies(kept); }"
+				+ " return 'forgotten'; }";
+	}
+
+	/**
 	 * Indicates whether an address is one of AWS's own sites.
 	 *
 	 * @param address Address.

@@ -1,0 +1,3 @@
+makeAdministrator:
+  class: net.officefloor.assistant.AwsLogic
+  method: makeAdministrator

@@ -548,12 +548,31 @@ export async function startRelease(largeWanted = false): Promise<LargeChange | n
 }
 
 export interface AwsConnection {
-  // not_connected, connecting, connected, ended once AWS's session ends, or failed
+  // not_connected, connecting, connected, root when signed in as the account's
+  // root user, which only makes the person's administrator, ended once AWS's
+  // session ends, or failed
   state: string;
   // Why it failed: cancelled, no_permission or failed
   reason: string | null;
   account: string | null;
   principal: string | null;
+  // The administrator made from the root sign in, to connect again as
+  administrator: { username: string; account: string | null } | null;
+}
+
+// Makes the person's AWS administrator, signed in as the account's root user,
+// with what they typed. Answers its fixed status: made, exists, weak_password,
+// invalid_name, not_root, not_connected or failed.
+export async function makeAwsAdministrator(username: string, password: string): Promise<string> {
+  const response = await fetch('/api/aws/administrator', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password })
+  });
+  if (!response.ok) {
+    return 'failed';
+  }
+  return ((await response.json()) as { status?: string }).status ?? 'failed';
 }
 
 export async function fetchAws(): Promise<AwsConnection> {

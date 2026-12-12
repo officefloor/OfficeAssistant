@@ -1,6 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { AdministratorRefused, addAdministrator, chooseRegion, connectAws, fetchAws, type Release } from './api';
+import {
+  AdministratorRefused,
+  addAdministrator,
+  chooseRegion,
+  connectAws,
+  fetchAws,
+  makeAwsAdministrator,
+  type Release
+} from './api';
+import { awsAdministratorRefused, awsSignInAs, awsWords } from './aws';
 import { administratorRefused, needsAws, AWS_SETUP_VIDEO } from './failures';
 import { regionName, suggestRegion } from './regions';
 
@@ -13,8 +22,12 @@ export function ConnectAws() {
     mutationFn: connectAws,
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ['aws'] })
   });
+  if (aws?.state === 'root') {
+    return <AwsAdministrator />;
+  }
   return (
     <div className="connect-aws">
+      {aws && awsSignInAs(aws) && <p className="detail">{awsSignInAs(aws)}</p>}
       <div className="progress-track" role="progressbar" aria-label="Waiting for you to sign in to AWS">
         <div className="progress-fill" />
       </div>
@@ -23,6 +36,79 @@ export function ConnectAws() {
         Open AWS's sign in again
       </button>
     </div>
+  );
+}
+
+// Signed in as the account's root user, AWS lets no tool take a role, so
+// OfficeAssistant makes the person an administrator with the user name and
+// password they choose, typed here, never seen by the AI. Then they connect
+// again as it.
+export function AwsAdministrator() {
+  const queryClient = useQueryClient();
+  const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 }).data;
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [again, setAgain] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+  const make = useMutation({
+    mutationFn: () => makeAwsAdministrator(username.trim(), password),
+    onSuccess: (status) => {
+      if (status === 'made') {
+        setPassword('');
+        setAgain('');
+      } else {
+        setProblem(awsAdministratorRefused(status));
+      }
+      void queryClient.invalidateQueries({ queryKey: ['aws'] });
+    },
+    onError: () => setProblem(awsAdministratorRefused('failed'))
+  });
+  if (aws?.administrator) {
+    // Signed in as the owner again, after the administrator was made
+    return <p className="detail problem">{awsWords(aws)}</p>;
+  }
+  const submit = () => {
+    if (password !== again) {
+      setProblem('The passwords differ. Type them again.');
+      return;
+    }
+    setProblem(null);
+    make.mutate();
+  };
+  return (
+    <form
+      className="aws-administrator"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      {aws && <p className="detail">{awsWords(aws)}</p>}
+      <p className="detail">Only you see them. Keep the password somewhere safe, such as a password manager.</p>
+      <label>
+        User name <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" />
+      </label>
+      <label>
+        Password{' '}
+        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+      </label>
+      <label>
+        Password again{' '}
+        <input type="password" value={again} onChange={(event) => setAgain(event.target.value)} autoComplete="new-password" />
+      </label>
+      <button type="submit" disabled={make.isPending}>
+        Make my administrator
+      </button>
+      {make.isPending && (
+        <>
+          <p className="detail">Making your administrator in your AWS account…</p>
+          <div className="progress-track" role="progressbar" aria-label="Making your administrator">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {problem && <p className="detail problem">{problem}</p>}
+    </form>
   );
 }
 
