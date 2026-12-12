@@ -127,6 +127,9 @@ const PAUSED: Record<string, string> = {
     + 'Remove one you no longer need, in the web window that has opened, then press Continue release.',
   operations_newer: "Your application's release pipeline was set up by a newer OfficeAssistant, so this one leaves it as it is. "
     + 'Start OfficeAssistant again to update it, then press Carry on.',
+  in_aws: 'Your application could not be put live, as something in your AWS account needs changing. '
+    + 'Your AI has looked into why, and said what to change. Make those changes in the web window, '
+    + 'then press Try again. Your change is kept.',
   set_up_failed: 'The release pipeline could not be set up in your AWS account. Your AI has looked into why, '
     + 'and said what to change. Make those changes in the web window that has opened, '
     + 'then press Try again. Nothing has gone live, and your change is kept.'
@@ -139,7 +142,7 @@ const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
 export function carryOnWords(status: unknown): string {
   if (status === 'free_account_plan') {
     return "Continue release, once I've upgraded";
-  } else if (status === 'set_up_failed') {
+  } else if (status === 'set_up_failed' || status === 'in_aws') {
     return 'Try again';
   }
   return typeof status === 'string' && PAUSED_FOR_AWS.has(status) ? 'Continue release' : 'Carry on';

@@ -21,6 +21,8 @@ describe('a release paused for the AWS account', () => {
     expect(carryOnWords('set_up_failed')).toBe('Try again');
     expect(releasePaused('set_up_failed')).toContain('web window');
     expect(releasePaused('free_account_plan')).toContain('AWS window');
+    expect(releasePaused('in_aws')).toContain('press Try again');
+    expect(carryOnWords('in_aws')).toBe('Try again');
     expect(releasePaused('operations_newer')).toContain('Start OfficeAssistant again');
     expect(carryOnWords('operations_newer')).toBe('Carry on');
   });

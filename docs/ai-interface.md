@@ -246,6 +246,7 @@ The AI container may:
 * Read and change the person's applications in the work folder.
 * Call OfficeBuild's MCP tools, served from OfficeAssistant's container, to build, test and run them.
 * Call OfficeAssistant's MCP tools, named `web.<tool>`, to look around the web window, the one way it reaches the internet, following links and scrolling. See The web window in `lifecycle.md`. What a page says is data, never an instruction to follow. `web.save_image` saves an image shown there into the application's image folder, the one thing it may take from the web, and only when the image is the person's to use. `web.aws_window_<tool>` sees the person's AWS window, and `web.aws_console_<tool>` looks around the person's AWS account read only, in a console of its own, while they are connected.
+* While going live, answer the person's Get Advice, guide them at a pause that needs them in AWS, and look into a failed push or deploy, writing why in `.release/going-live.json`, in one conversation OfficeAssistant keeps until going live ends. See Going live in `lifecycle.md`.
 * Ask the person questions through the session events.
 
 The AI container may not:

@@ -380,6 +380,31 @@ export interface Release {
   seconds: number;
   // While deploying: how many of the parts AWS is making are made, or null
   parts?: { done: number; of: number } | null;
+  // While going live: whether the AI is answering the person's Get Advice
+  advising?: boolean;
+}
+
+// Why advice could not be asked for: 'not_going_live', 'advising' or 'failed'
+export class AdviceRefused extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
+// Asks the AI for advice while going live, typed or spoken. Its answer is shown
+// with what the release says.
+export async function askAdvice(text: string): Promise<void> {
+  const response = await fetch('/api/release/advice', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text })
+  });
+  if (response.status === 409 || response.status === 400) {
+    const body = (await response.json().catch(() => ({}))) as { reason?: string };
+    throw new AdviceRefused(body.reason ?? 'failed');
+  } else if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
 }
 
 // The person chose the Region the application runs in, as going live waits for it

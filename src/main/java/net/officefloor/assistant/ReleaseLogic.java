@@ -172,6 +172,42 @@ public class ReleaseLogic {
 	}
 
 	/**
+	 * Most characters of advice asked for.
+	 */
+	static final int MAX_ADVICE = 4000;
+
+	/**
+	 * Answers <code>POST /api/release/advice</code>: the person asks the AI for
+	 * advice while going live, <code>{"text":"..."}</code>, typed or spoken.
+	 * Answers <code>202</code> once asked, the AI's answer then shown with what
+	 * the release says, else <code>409</code> with the fixed reason
+	 * <code>not_going_live</code> or <code>advising</code>, or <code>400</code>
+	 * with <code>failed</code> when nothing is asked.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void askAdvice(ServerHttpConnection connection) throws IOException {
+		String project = Projects.get().getActive();
+		String text;
+		try {
+			text = mapper.readTree(connection.getRequest().getEntity().readAllBytes()).path("text").asString("");
+		} catch (JacksonException ex) {
+			text = "";
+		}
+		if (text.isBlank() || (text.length() > MAX_ADVICE)) {
+			AiSessionLogic.writeJson(connection, 400, Map.of("reason", "failed"));
+			return;
+		}
+		String refused = (project == null) ? Release.NOT_GOING_LIVE : Release.get().advise(project, text);
+		if (refused != null) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", refused));
+			return;
+		}
+		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+	}
+
+	/**
 	 * Answers <code>GET /api/release/live</code>: where the application is live,
 	 * <code>{"address":"https://..."}</code>, or <code>404</code> when not
 	 * known.

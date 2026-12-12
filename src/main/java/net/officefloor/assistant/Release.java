@@ -301,7 +301,26 @@ public class Release {
 	 *                made, or <code>null</code>.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
-			String doing, List<String> said, long seconds, Parts parts) {
+			String doing, List<String> said, long seconds, Parts parts, boolean advising) {
+
+		/**
+		 * Instantiate, not advising.
+		 *
+		 * @param run     Number of the run.
+		 * @param stage   {@link Stage} in lower case, or <code>null</code>.
+		 * @param attempt Try of the stage.
+		 * @param outcome {@link Outcome} in lower case.
+		 * @param status  Fixed status, or <code>null</code>.
+		 * @param message What the AI last said, or <code>null</code>.
+		 * @param doing   What is being done, or <code>null</code>.
+		 * @param said    All the AI said in the latest run.
+		 * @param seconds Seconds this try has taken.
+		 * @param parts   {@link Parts} being made, or <code>null</code>.
+		 */
+		public View(long run, String stage, int attempt, String outcome, String status, String message,
+				String doing, List<String> said, long seconds, Parts parts) {
+			this(run, stage, attempt, outcome, status, message, doing, said, seconds, parts, false);
+		}
 
 		/**
 		 * Instantiate, with no parts being made.
@@ -529,6 +548,39 @@ public class Release {
 	public static final String NOT_INVESTIGATING = "not_investigating";
 
 	/**
+	 * What is being done while the AI guides the person at a pause that needs
+	 * them in AWS.
+	 */
+	public static final String GUIDING = "guiding";
+
+	/**
+	 * What is being done while the AI looks into why a push or deploy failed.
+	 */
+	public static final String LOOKING_INTO = "looking_into";
+
+	/**
+	 * Pause: the AI found something in the person's AWS account stopped the push
+	 * or deploy, which they change, then Try again, not counting a try.
+	 */
+	public static final String IN_AWS = "in_aws";
+
+	/**
+	 * The AI's reason: a fault in the change, so it goes back at once.
+	 */
+	public static final String IN_CHANGE = "in_change";
+
+	/**
+	 * The AI's reason: trying again may work, such as AWS being busy.
+	 */
+	public static final String HICCUP = "hiccup";
+
+	/**
+	 * File in {@link #WORK_FOLDER} where the AI writes why a push or deploy
+	 * failed, as <code>{"reason":"in_aws"}</code>.
+	 */
+	public static final String GOING_LIVE_FILE = "going-live.json";
+
+	/**
 	 * Waiting for the release pipeline to start.
 	 */
 	public static final String DEPLOY_STARTING = "deploy_starting";
@@ -718,6 +770,19 @@ public class Release {
 		}
 
 		/**
+		 * Readies the AI's AWS console, signed in read only, at the release
+		 * pipeline, to look into why a push or deploy failed. The person's
+		 * windows are left as they are.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link #INVESTIGATING}, or {@link #NOT_INVESTIGATING} when the
+		 *         console is not there.
+		 */
+		default String lookInto(Path folder) {
+			return NOT_INVESTIGATING;
+		}
+
+		/**
 		 * Ends investigating, closing the AWS console window.
 		 */
 		default void endInvestigation() {
@@ -892,6 +957,26 @@ public class Release {
 		 * Ends the turn under way, if any, as the person cancelled.
 		 */
 		default void cancel() {
+		}
+
+		/**
+		 * Asks the AI for the person's advice while going live, in one session
+		 * kept until {@link #endAdvice()}, so it follows on, returning once its
+		 * turn ends.
+		 *
+		 * @param project     Project worked on.
+		 * @param instruction Instruction, holding what the person asked.
+		 * @param activity    {@link Activity}.
+		 * @return {@link Turn}.
+		 */
+		default Turn advise(String project, String instruction, Activity activity) {
+			return this.turn(project, instruction, activity);
+		}
+
+		/**
+		 * Ends the session of advice, as going live ended.
+		 */
+		default void endAdvice() {
 		}
 	}
 
@@ -1201,7 +1286,7 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED);
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -1994,7 +2079,8 @@ public class Release {
 							boolean same = project.equals(this.project) && (this.outcome == Outcome.NEEDS_AWS);
 							return new View(same ? this.run : 0, Stage.GOING_LIVE.id(), 0,
 									Outcome.NEEDS_AWS.name().toLowerCase(Locale.ROOT), needs,
-									same ? this.message : null);
+									same ? this.message : null, null, same ? List.copyOf(this.saidInRun) : List.of(), 0,
+									null, same && this.advising);
 						}
 						run = this.begin(folder, project, reached.id(), reached.stage());
 					}
@@ -2022,7 +2108,7 @@ public class Release {
 				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message, isRunning ? this.doing : null,
 				List.copyOf(this.saidInRun),
 				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0,
-				isRunning ? this.parts : null);
+				isRunning ? this.parts : null, this.advising);
 	}
 
 	/**
@@ -2387,6 +2473,123 @@ public class Release {
 		this.stage = stage;
 		this.attempt = 0;
 		this.status = status;
+		if ((stage != Stage.GOING_LIVE) || !ADVISABLE.contains(outcome)) {
+			// Going live ended, so its advice does
+			this.ai.endAdvice();
+		}
+	}
+
+	/**
+	 * Outcomes of going live where the person may ask for advice.
+	 */
+	static final java.util.Set<Outcome> ADVISABLE = java.util.EnumSet.of(Outcome.RUNNING, Outcome.PAUSED,
+			Outcome.NEEDS_AWS);
+
+	/**
+	 * Status: advice is asked for only while going live.
+	 */
+	public static final String NOT_GOING_LIVE = "not_going_live";
+
+	/**
+	 * Status: the AI is still advising, so is asked again once it answers.
+	 */
+	public static final String ADVISING = "advising";
+
+	/**
+	 * Whether the AI is advising the person.
+	 */
+	private boolean advising = false;
+
+	/**
+	 * <p>
+	 * Asks the AI for advice while going live, such as how to sign in to AWS or
+	 * what a pause means. It answers in one conversation for the whole of going
+	 * live, shown with what it says along the way. Nothing it says changes the
+	 * release, which carries on or waits as before.
+	 *
+	 * @param project Project being released.
+	 * @param asked   What the person asked, typed or spoken.
+	 * @return <code>null</code> once asked, else {@link #NOT_GOING_LIVE} or
+	 *         {@link #ADVISING}.
+	 */
+	public String advise(String project, String asked) {
+		String instruction;
+		synchronized (this) {
+			if (!project.equals(this.project) || (this.stage != Stage.GOING_LIVE)
+					|| !ADVISABLE.contains(this.outcome)) {
+				return NOT_GOING_LIVE;
+			} else if (this.advising) {
+				return ADVISING;
+			}
+			this.advising = true;
+			instruction = adviceInstruction(asked, this.outcome.name().toLowerCase(Locale.ROOT), this.status,
+					(this.outcome == Outcome.RUNNING) ? this.doing : null);
+		}
+		Activity shown = new Activity() {
+
+			private boolean said = false;
+
+			@Override
+			public void tool(String name) {
+				// The release's own work is shown, not the advice's
+			}
+
+			@Override
+			public void said(String text) {
+				if ((text != null) && !text.isBlank()) {
+					this.said = true;
+					synchronized (Release.this) {
+						Release.this.record(text);
+					}
+				}
+			}
+		};
+		Thread advising = new Thread(() -> {
+			try {
+				Turn turn = this.ai.advise(project, instruction, shown);
+				synchronized (this) {
+					if ((turn.said() != null) && !turn.said().isBlank()
+							&& !this.saidInRun.contains(turn.said().strip())) {
+						this.record(turn.said());
+					} else if ((turn.reason() != null) && ((turn.said() == null) || turn.said().isBlank())) {
+						this.record(ADVICE_FAILED);
+					}
+				}
+			} finally {
+				synchronized (this) {
+					this.advising = false;
+				}
+			}
+		}, "Advising the person");
+		advising.setDaemon(true);
+		advising.start();
+		return null;
+	}
+
+	/**
+	 * Shown when the AI could not answer, such as being signed out.
+	 */
+	static final String ADVICE_FAILED = "Your AI could not answer just now. Ask again in a moment.";
+
+	/**
+	 * Obtains the instruction asking the AI for advice while going live.
+	 *
+	 * @param asked   What the person asked.
+	 * @param outcome How going live is, such as <code>paused</code>.
+	 * @param status  Its fixed status, or <code>null</code>.
+	 * @param doing   What it is doing, or <code>null</code>.
+	 * @return Instruction.
+	 */
+	static String adviceInstruction(String asked, String outcome, String status, String doing) {
+		return "The person asks for your advice while their change goes live, in their AWS account. Going live is "
+				+ outcome + ((status != null) ? ", with the status " + status : "")
+				+ ((doing != null) ? ", doing " + doing : "") + ". It carries on or waits by itself, and nothing"
+				+ " you say changes it. Answer them in plain words, as they may know nothing of AWS. To see what they"
+				+ " see, use the tools named web.aws_window_ for the AWS window, where they sign in as the account's"
+				+ " root user, and web.browser_snapshot and web.browser_take_screenshot for the web window, where"
+				+ " they sign in as their administrator. Look around their account yourself with the tools named"
+				+ " web.aws_console_, rather than asking them to. Change nothing in the project, and nothing in AWS:"
+				+ " tell them step by step what to do, and in which window. They ask:\n" + asked.strip();
 	}
 
 	/**
@@ -2627,6 +2830,7 @@ public class Release {
 			String account = this.live.checkAccount();
 			if (account != null) {
 				this.live.showAccount(account);
+				this.guide(project, accountInstruction(account));
 				return this.waitFor(folder, from, status, account);
 			}
 		}
@@ -2634,7 +2838,7 @@ public class Release {
 		// The release pipeline, set up or upgraded with nothing asked, as it costs
 		// little, or again once the person changed what the AI found was needed
 		this.doing(SETTING_UP);
-		if (SET_UP_FAILED.equals(carriedOn)) {
+		if (SET_UP_FAILED.equals(carriedOn) || IN_AWS.equals(carriedOn)) {
 			this.live.endInvestigation();
 		}
 		String operations = this.live.operations(folder).status();
@@ -2651,7 +2855,8 @@ public class Release {
 			return new Tried(false, false, SET_UP_FAILED);
 		}
 
-		boolean isRunAgain = false;
+		// Tried again once the person changed what failed the deploy, so runs again
+		boolean isRunAgain = IN_AWS.equals(carriedOn) && git.holds(releaseBranch, Git.MAIN);
 		for (int attempt = from; attempt <= TRIES; attempt++) {
 			if (this.isCancelled()) {
 				break;
@@ -2687,6 +2892,13 @@ public class Release {
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
 				if (this.isPausedToConnect(folder, attempt, status)) {
 					return new Tried(false, true, status);
+				} else if (PUSH_FAILED.equals(status)) {
+					String reason = this.lookInto(folder, project, id, attempt, status, null);
+					if (IN_AWS.equals(reason)) {
+						return this.waitFor(folder, attempt, status, IN_AWS);
+					} else if (IN_CHANGE.equals(reason)) {
+						break;
+					}
 				}
 				continue;
 			}
@@ -2710,6 +2922,14 @@ public class Release {
 			}
 			status = IMAGE_NOT_FOUND.equals(run.run()) ? IMAGE_NOT_FOUND : DEPLOY_FAILED;
 			isRunAgain = true;
+			String reason = this.lookInto(folder, project, id, attempt, status, run.action());
+			if (IN_AWS.equals(reason)) {
+				// Waits on the release branch, which main holds, so runs again once carried on
+				git.switchTo(releaseBranch);
+				return this.waitFor(folder, attempt, status, IN_AWS);
+			} else if (IN_CHANGE.equals(reason)) {
+				break;
+			}
 		}
 
 		// Not live, so main kept matches what is live
@@ -2730,6 +2950,111 @@ public class Release {
 	}
 
 	/**
+	 * Has the AI guide the person at a pause that needs them in AWS, in the
+	 * conversation of advice, so asking for more follows on.
+	 */
+	private void guide(String project, String instruction) {
+		if (!this.isCancelled()) {
+			this.doing(GUIDING);
+			Turn turn = this.ai.advise(project, instruction, this.activity);
+			this.said(turn.said());
+		}
+	}
+
+	/**
+	 * Obtains the instruction to guide the person at a pause for their AWS
+	 * account.
+	 *
+	 * @param account {@link #FREE_ACCOUNT_PLAN} or {@link #NO_FREE_PLAN_LEFT}.
+	 * @return Instruction.
+	 */
+	static String accountInstruction(String account) {
+		String why = FREE_ACCOUNT_PLAN.equals(account)
+				? "the person's AWS account is on AWS's Free plan, so the application can not go live yet. They move it"
+						+ " to the Paid plan in Billing and Cost Management, with Upgrade plan, which only the account's"
+						+ " root user may do, so OfficeAssistant opened the AWS window there, where they sign in with the"
+						+ " email address they made the account with. Upgrading costs nothing by itself, and any credits"
+						+ " are kept. See the AWS window with the tools named web.aws_window_."
+				: "the person's AWS account already has 3 applications on CloudFront's free price plan, the most AWS"
+						+ " allows. They remove one they no longer need, in CloudFront, which OfficeAssistant opened in"
+						+ " the web window, where they are signed in as their administrator. Look at their"
+						+ " distributions yourself with the tools named web.aws_console_, to say which are which.";
+		return "Going live paused, as " + why + " Tell them in plain words, step by step, what to do, and that once"
+				+ " done they press Continue release on OfficeAssistant's page. If you told them before, say it"
+				+ " briefly. Change nothing in the project, and nothing in AWS. " + NARRATE;
+	}
+
+	/**
+	 * A push or deploy failed, so the AI looks into why, in its read only
+	 * console, and writes its reason in {@link #GOING_LIVE_FILE}.
+	 *
+	 * @return {@link #IN_AWS}, {@link #IN_CHANGE}, {@link #HICCUP}, or
+	 *         <code>null</code> when not known.
+	 */
+	private String lookInto(Path folder, String project, String id, int attempt, String status, String action)
+			throws IOException {
+		if (this.isCancelled()) {
+			return null;
+		}
+		this.doing(LOOKING_INTO);
+		Path file = folder.resolve(WORK_FOLDER).resolve(GOING_LIVE_FILE);
+		Files.deleteIfExists(file);
+		boolean isConsole = INVESTIGATING.equals(this.live.lookInto(folder));
+		try {
+			Turn turn = this.ai.advise(project, lookIntoInstruction(id, attempt, status, action, isConsole),
+					this.activity);
+			this.said(turn.said());
+			String reason = Files.exists(file)
+					? mapper.readTree(Files.readString(file)).path("reason").asString("")
+					: "";
+			reason = Set.of(IN_AWS, IN_CHANGE, HICCUP).contains(reason) ? reason : null;
+			if (!IN_AWS.equals(reason)) {
+				// Kept open only while the person changes what the AI found
+				this.live.endInvestigation();
+			}
+			return reason;
+		} catch (Exception ex) {
+			this.live.endInvestigation();
+			return null;
+		} finally {
+			Files.deleteIfExists(file);
+		}
+	}
+
+	/**
+	 * Obtains the instruction to look into why a push or deploy failed.
+	 *
+	 * @param id        Identifier of the change.
+	 * @param attempt   Try that failed.
+	 * @param status    {@link #PUSH_FAILED}, {@link #DEPLOY_FAILED} or
+	 *                  {@link #IMAGE_NOT_FOUND}.
+	 * @param action    The release pipeline's action that failed, or
+	 *                  <code>null</code>.
+	 * @param isConsole Whether the AI's AWS console is there.
+	 * @return Instruction.
+	 */
+	static String lookIntoInstruction(String id, int attempt, String status, String action, boolean isConsole) {
+		String what = PUSH_FAILED.equals(status)
+				? "Keeping the code in the person's AWS account, in CodeCommit, failed"
+				: "The release pipeline's run in the person's AWS account failed"
+						+ ((action != null) ? ", at its action " + action : "")
+						+ (IMAGE_NOT_FOUND.equals(status) ? ", as the build image of its version was not found" : "");
+		return "Release the change " + id + ": going live. " + what + ", on try " + attempt + " of " + TRIES + ".\n"
+				+ (isConsole
+						? "Look into why with the tools named web.aws_console_, your own AWS console, signed in read"
+								+ " only, such as the pipeline's run and its build's log."
+						: "Your AWS console is not there, so decide from what you know.")
+				+ " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
+				+ WORK_FOLDER + "/" + GOING_LIVE_FILE + " in the project, holding {\"reason\":\"<reason>\"}, the"
+				+ " reason being " + IN_AWS + " when something in the person's AWS account must change, telling them"
+				+ " in plain words, step by step, what to change in the web window, where they are signed in as their"
+				+ " administrator, and that they then press Try again; " + IN_CHANGE + " when the change itself is at"
+				+ " fault, such as the application failing to start in AWS, saying what, so it goes back to be fixed;"
+				+ " or " + HICCUP + " when trying again may work, such as AWS being busy, or when you can not tell. "
+				+ NARRATE;
+	}
+
+	/**
 	 * The release pipeline could not be set up, so the AI looks into why, in the
 	 * AWS console window signed in read only, and tells the person what to
 	 * change in their own AWS window. Going live then waits for the person to try
@@ -2740,7 +3065,7 @@ public class Release {
 		this.doing(INVESTIGATING);
 		String looking = this.live.investigate(folder);
 		if (!this.isCancelled()) {
-			Turn turn = this.ai.turn(project, investigateInstruction(id, failure, INVESTIGATING.equals(looking)),
+			Turn turn = this.ai.advise(project, investigateInstruction(id, failure, INVESTIGATING.equals(looking)),
 					this.activity);
 			this.said(turn.said());
 		}

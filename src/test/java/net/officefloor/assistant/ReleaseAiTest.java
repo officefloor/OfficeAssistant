@@ -135,6 +135,60 @@ public class ReleaseAiTest {
 
 
 	@Test
+	public void advisesInOneConversation() {
+		List<String> asked = new CopyOnWriteArrayList<>();
+		java.util.concurrent.atomic.AtomicInteger sessions = new java.util.concurrent.atomic.AtomicInteger();
+		this.server.removeContext("/api/sessions");
+		this.server.createContext("/api/sessions", (exchange) -> {
+			String path = exchange.getRequestURI().getPath();
+			String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+			String after = exchange.getRequestHeaders().getFirst("Last-Event-ID");
+			if ("POST".equals(exchange.getRequestMethod()) && path.equals("/api/sessions")) {
+				sessions.incrementAndGet();
+				send(exchange, 201, "application/json", "{\"id\":\"" + SESSION + "\"}");
+			} else if ("POST".equals(exchange.getRequestMethod()) && path.endsWith("/messages")) {
+				asked.add(body);
+				send(exchange, 202, "application/json", "");
+			} else if (path.endsWith("/events")) {
+				// Each turn's events follow on from the last
+				StringBuilder events = new StringBuilder();
+				for (int turn = 1; turn <= asked.size(); turn++) {
+					events.append(event(turn * 2 - 1, "message", "{\"text\":\"Answer " + turn + "\"}"))
+							.append(event(turn * 2, "done", "{}"));
+				}
+				String all = events.toString();
+				if (after != null) {
+					int from = all.indexOf("id: " + (Long.parseLong(after) + 1) + "\n");
+					all = (from < 0) ? "" : all.substring(from);
+				}
+				send(exchange, 200, "text/event-stream", all);
+			} else {
+				if ("DELETE".equals(exchange.getRequestMethod())) {
+					this.ended = true;
+				}
+				send(exchange, 204, "application/json", "");
+			}
+		});
+		ReleaseAi ai = new ReleaseAi(this.url, () -> false);
+		Release.Activity none = new Release.Activity() {
+
+			@Override
+			public void tool(String name) {
+			}
+
+			@Override
+			public void said(String text) {
+			}
+		};
+		assertEquals(new Release.Turn(null, "Answer 1"), ai.advise("cake-orders", "First", none));
+		assertEquals(new Release.Turn(null, "Answer 2"), ai.advise("cake-orders", "Second", none), "Only its own answer");
+		assertEquals(1, sessions.get(), "One conversation");
+		assertFalse(this.ended, "Kept for the next question");
+		ai.endAdvice();
+		assertTrue(this.ended, "Ended as going live ends");
+	}
+
+	@Test
 	public void endsTheTurnOfAnAiThatGoesSilent() {
 		ReleaseAi.silence = java.time.Duration.ofMillis(500);
 		this.hold = true;

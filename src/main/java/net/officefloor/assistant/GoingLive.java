@@ -351,6 +351,23 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public String lookInto(Path folder) {
+		if (!this.isConnected() || !this.properties.isEmpty()) {
+			// AWS Emulator has no console
+			return Release.NOT_INVESTIGATING;
+		}
+		try {
+			net.officefloor.build.mcp.Project project = net.officefloor.build.mcp.Project.find(folder);
+			ConsoleWindow console = ConsoleWindow.get();
+			console.openOn(AwsConsole.pipelinePage(project.getRegion(), project.getApplication()));
+			return console.isReady() ? Release.INVESTIGATING : Release.NOT_INVESTIGATING;
+		} catch (Exception ex) {
+			System.err.println("The release pipeline could not be shown: " + ex.getMessage());
+			return Release.NOT_INVESTIGATING;
+		}
+	}
+
+	@Override
 	public void endInvestigation() {
 		ConsoleWindow.get().openOn(null);
 	}

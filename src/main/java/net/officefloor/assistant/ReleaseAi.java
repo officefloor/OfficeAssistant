@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
 
@@ -22,6 +23,11 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>
  * The person is not asked while the change is released, so a question the AI
  * asks is answered for them, telling it to decide.
+ * <p>
+ * Advice the person asks for while going live is one conversation, kept until
+ * going live ends, so the AI follows on. Turns are taken one at a time, so
+ * advice waits for a turn of the release's under way, and the release's for
+ * the advice.
  * <p>
  * An AI that says and does nothing for {@link #SILENCE}, while no tests run,
  * has its turn ended as {@link #SILENT}, so the release never waits on it
@@ -92,6 +98,28 @@ public class ReleaseAi implements Release.Ai {
 	private volatile String current = null;
 
 	/**
+	 * Takes the turns one at a time, in the order asked.
+	 */
+	private final ReentrantLock turns = new ReentrantLock(true);
+
+	/**
+	 * Identifier of the session of advice while going live, or
+	 * <code>null</code>.
+	 */
+	private volatile String advice = null;
+
+	/**
+	 * Project of the session of advice.
+	 */
+	private String adviceProject = null;
+
+	/**
+	 * Identifier of the last event read in the session of advice, so the next
+	 * turn reads only its own.
+	 */
+	private long adviceLast = 0;
+
+	/**
 	 * Indicates whether the application's tools are working, such as running
 	 * its tests, so the AI is not silent while it waits on them.
 	 */
@@ -136,17 +164,78 @@ public class ReleaseAi implements Release.Ai {
 
 	@Override
 	public Release.Turn turn(String project, String instruction, Release.Activity activity) {
-		String id;
+		this.turns.lock();
+		try {
+			String id = this.start(project);
+			if (id == null) {
+				return new Release.Turn(FAILED, null);
+			}
+			try {
+				return this.send(id, instruction, activity);
+			} finally {
+				this.end(id);
+			}
+		} finally {
+			this.turns.unlock();
+		}
+	}
+
+	@Override
+	public Release.Turn advise(String project, String instruction, Release.Activity activity) {
+		this.turns.lock();
+		try {
+			if ((this.advice != null) && !project.equals(this.adviceProject)) {
+				this.endAdvice();
+			}
+			if (this.advice == null) {
+				this.advice = this.start(project);
+				this.adviceProject = project;
+				this.adviceLast = 0;
+				if (this.advice == null) {
+					return new Release.Turn(FAILED, null);
+				}
+			}
+			Release.Turn turn = this.send(this.advice, instruction, activity);
+			if ((turn.reason() != null) && !"signed_out".equals(turn.reason())) {
+				// Its session may be gone, so the next advice starts another
+				this.endAdvice();
+			}
+			return turn;
+		} finally {
+			this.turns.unlock();
+		}
+	}
+
+	@Override
+	public void endAdvice() {
+		String id = this.advice;
+		this.advice = null;
+		this.adviceProject = null;
+		if (id != null) {
+			this.end(id);
+		}
+	}
+
+	/**
+	 * Starts a session.
+	 *
+	 * @return Identifier of the session, or <code>null</code> if not started.
+	 */
+	private String start(String project) {
 		try {
 			HttpResponse<byte[]> started = AiClient.send(this.aiUrl, "POST", "/api/sessions",
 					json(Map.of("application", project)), "application/json", TIMEOUT);
-			id = (started.statusCode() == 201) ? mapper.readTree(started.body()).path("id").asString("") : "";
-			if (!SESSION_ID.matcher(id).matches()) {
-				return new Release.Turn(FAILED, null);
-			}
+			String id = (started.statusCode() == 201) ? mapper.readTree(started.body()).path("id").asString("") : "";
+			return SESSION_ID.matcher(id).matches() ? id : null;
 		} catch (Exception ex) {
-			return new Release.Turn(FAILED, null);
+			return null;
 		}
+	}
+
+	/**
+	 * Sends the instruction in the session, following it until the turn ends.
+	 */
+	private Release.Turn send(String id, String instruction, Release.Activity activity) {
 		this.current = id;
 		try {
 			HttpResponse<byte[]> sent = AiClient.send(this.aiUrl, "POST", "/api/sessions/" + id + "/messages",
@@ -161,11 +250,17 @@ public class ReleaseAi implements Release.Ai {
 			return new Release.Turn(FAILED, null);
 		} finally {
 			this.current = null;
-			try {
-				AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
-			} catch (Exception ex) {
-				// Ended once the AI container next ends sessions
-			}
+		}
+	}
+
+	/**
+	 * Ends a session.
+	 */
+	private void end(String id) {
+		try {
+			AiClient.send(this.aiUrl, "DELETE", "/api/sessions/" + id, null, null, TIMEOUT);
+		} catch (Exception ex) {
+			// Ended once the AI container next ends sessions
 		}
 	}
 
@@ -189,6 +284,10 @@ public class ReleaseAi implements Release.Ai {
 	 */
 	private Release.Turn follow(String id, Release.Activity activity) throws InterruptedException {
 		Events events = new Events(id, activity);
+		boolean isAdvice = id.equals(this.advice);
+		if (isAdvice) {
+			events.last = this.adviceLast;
+		}
 		AtomicBoolean silent = new AtomicBoolean(false);
 		AtomicReference<InputStream> reading = new AtomicReference<>();
 		Thread watching = new Thread(() -> this.watch(id, events, silent, reading), "Watching the AI's turn");
@@ -199,6 +298,9 @@ public class ReleaseAi implements Release.Ai {
 			return silent.get() ? new Release.Turn(SILENT, events.said) : turn;
 		} finally {
 			watching.interrupt();
+			if (isAdvice) {
+				this.adviceLast = events.last;
+			}
 		}
 	}
 

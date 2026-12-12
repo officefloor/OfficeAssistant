@@ -111,6 +111,18 @@ public class AwsConsole {
 				+ "#/stacks?filteringText=" + encode(stack) + "&filteringStatus=active&viewNested=true";
 	}
 
+	/**
+	 * Obtains the console's page of a release pipeline's runs.
+	 *
+	 * @param region   Region.
+	 * @param pipeline Name of the pipeline.
+	 * @return Address of the page.
+	 */
+	public static String pipelinePage(String region, String pipeline) {
+		return "https://" + region + ".console.aws.amazon.com/codesuite/codepipeline/pipelines/" + encode(pipeline)
+				+ "/executions?region=" + region;
+	}
+
 	private static String encode(String value) {
 		return URLEncoder.encode(value, StandardCharsets.UTF_8);
 	}

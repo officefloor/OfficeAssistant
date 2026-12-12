@@ -27,7 +27,9 @@ import {
   VoiceProblem,
   type AiEvent,
   type Change,
-  fetchLive
+  fetchLive,
+  askAdvice,
+  AdviceRefused,
 } from './api';
 import { ConnectAws, FirstAdministrator, GoingLive } from './GoingLive';
 import {
@@ -185,6 +187,8 @@ const RELEASE_DOING: Record<string, string> = {
   keeping_code: 'Keeping your code safe in your AWS account, which starts putting it live…',
   setting_up: 'Getting the release pipeline in your AWS account ready. The first time this can take a few minutes…',
   investigating: 'The release pipeline could not be set up, so your AI is looking into why in your AWS account, without changing anything…',
+  guiding: 'Your AI is getting ready to show you what to do in AWS…',
+  looking_into: 'That try did not work, so your AI is looking into why in your AWS account, without changing anything…',
   deploy_starting: 'Waiting for AWS to start putting your application live…',
   deploy_version: 'AWS is checking it has what it needs to put your application live…',
   undoing: 'Your application could not be put live, so putting your code kept in AWS back as it was…'
@@ -427,6 +431,10 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   const releasing = stage === 'releasing' || releaseUnderWay || pressingRelease;
   // Ready to go live: the person tries it a last time, asks for fixes, or goes live
   const finalReview = stage === 'releasing' && release?.outcome === 'ready' && release.stage === 'review' && !pressingRelease;
+  // Going live, so the box asks the AI for advice, and Cancel release is beside it
+  const goingLive = stage === 'releasing' && release?.stage === 'going_live'
+    && (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'needs_aws');
+  const [asking, setAsking] = useState(false);
   const review = useQuery({
     queryKey: ['review', release?.run],
     queryFn: fetchReview,
@@ -908,9 +916,38 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
     following.current = true;
   };
 
+  // Asks the AI for advice while going live, shown as said, its answer coming
+  // with what the release says
+  const advise = async (text: string) => {
+    showSaid(text);
+    setPrompt('');
+    hush();
+    setProblem(null);
+    setAsking(true);
+    try {
+      await askAdvice(text);
+      await queryClient.invalidateQueries({ queryKey: ['release'] });
+    } catch (failure) {
+      setPrompt(text);
+      setProblem(failure instanceof AdviceRefused && failure.reason === 'advising'
+        ? 'Your AI is still answering. Ask again once it has.'
+        : 'Your AI could not be asked just now. Try again.');
+    } finally {
+      if (mounted.current) {
+        setAsking(false);
+      }
+    }
+  };
+
   // Sends the prompt, shown as said, emptying the box as a message does. While
   // the AI waits on a question, it is the person's own answer to it.
   const submit = async (text: string, shown = false) => {
+    if (goingLive && !question) {
+      if (text) {
+        await advise(text);
+      }
+      return;
+    }
     if (question && text) {
       await answer(text);
       return;
@@ -1005,7 +1042,9 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   // Nothing can be sent: no conversation yet, the AI is working and asks
   // nothing, carried words are being sent, or the change is being released
   // A prompt in final review is a fix, so it is allowed
-  const blocked = !sessionId || (turn && !question) || carried !== null || (releasing && !finalReview);
+  // While going live, the box asks the AI for advice, one question at a time
+  const blocked = !sessionId || (turn && !question) || carried !== null
+    || (releasing && !finalReview && !goingLive) || (goingLive && (release?.advising === true || asking));
   // Released only once the change has built and runs, with nothing under way
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
   const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
@@ -1168,7 +1207,11 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             }
           }}
           placeholder={
-            question ? 'Type your own answer.' : 'For example, add a page where customers can book a time.'
+            question
+              ? 'Type your own answer.'
+              : goingLive
+                ? 'Ask your AI for help with going live, such as how to sign in to AWS.'
+                : 'For example, add a page where customers can book a time.'
           }
           aria-label="Your prompt"
           disabled={blocked || voice !== 'idle'}
@@ -1186,7 +1229,7 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             disabled={!speaking && (blocked || voice !== 'idle' || (sending && !prompt.trim()))}
           >
             {sending ? <SendMark /> : <MicrophoneMark />}
-            <span>{sending ? 'Send' : 'Speak'}</span>
+            <span>{goingLive && !speaking ? 'Get Advice' : sending ? 'Send' : 'Speak'}</span>
           </button>
         </div>
         <div className="voice" aria-live="polite">
@@ -1206,6 +1249,14 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             </>
           )}
           {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
+          {goingLive && (asking || release?.advising) && voice === 'idle' && (
+            <>
+              <p className="detail">Your AI is looking into your question…</p>
+              <div className="progress-track" role="progressbar" aria-label="Your AI is answering">
+                <div className="progress-fill" />
+              </div>
+            </>
+          )}
         </div>
         {problem && <p className="problem">{problem}</p>}
         {web?.takeOver ? (

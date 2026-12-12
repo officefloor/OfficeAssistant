@@ -121,6 +121,11 @@ public class ReleaseTest {
 	private final List<String> instructions = new ArrayList<>();
 
 	/**
+	 * Times the conversation of advice was ended.
+	 */
+	private final java.util.concurrent.atomic.AtomicInteger adviceEnded = new java.util.concurrent.atomic.AtomicInteger();
+
+	/**
 	 * Does each turn of the AI, from its instruction.
 	 */
 	private Function<String, Release.Turn> ai;
@@ -295,6 +300,11 @@ public class ReleaseTest {
 			@Override
 			public void cancel() {
 				ReleaseTest.this.aiCancelled.incrementAndGet();
+			}
+
+			@Override
+			public void endAdvice() {
+				ReleaseTest.this.adviceEnded.incrementAndGet();
 			}
 		};
 		Release.Checker checker = new Release.Checker() {
@@ -2109,6 +2119,115 @@ public class ReleaseTest {
 		assertEquals(main, this.git("rev-parse", "main^{tree}").get(0));
 		assertEquals(this.git("rev-parse", "main").get(0), live.kept.get(live.kept.size() - 1));
 		this.assertTakenBack();
+	}
+
+	/**
+	 * Has the AI give its reason when asked to look into a failed try.
+	 */
+	private void lookedIntoAs(String reason) {
+		this.ai = (instruction) -> {
+			if (instruction.contains(Release.GOING_LIVE_FILE)) {
+				this.write(Release.WORK_FOLDER + "/" + Release.GOING_LIVE_FILE, "{\"reason\":\"" + reason + "\"}");
+				return new Release.Turn(null, "Looked into it.");
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+	}
+
+	@Test
+	public void deployFailingInAwsPausesWithoutUsingATry() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.add(Release.DEPLOY_FAILED);
+		this.release.live(live);
+		this.ready();
+		this.lookedIntoAs(Release.IN_AWS);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.IN_AWS, "1"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		String instruction = this.instructions.get(this.instructions.size() - 1);
+		assertEquals(Release.lookIntoInstruction(ID, 1, Release.DEPLOY_FAILED, null, false), instruction);
+		assertTrue(view.said().contains("Looked into it."), "The person sees what it found");
+		assertFalse(Files.exists(this.project.resolve(Release.WORK_FOLDER).resolve(Release.GOING_LIVE_FILE)));
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+
+		// Changed in AWS, so tried again, still the first try
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(List.of(Release.DEPLOY_FAILED, Release.RUN_SUCCEEDED), live.ran);
+		assertEquals(1, live.starts.get(), "Run again, as the failed run is of the same commit");
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertTrue(this.adviceEnded.get() > 0, "The advice ends as going live does");
+	}
+
+	@Test
+	public void deployFailingInTheChangeGoesBackAtOnce() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.add(Release.DEPLOY_FAILED);
+		this.release.live(live);
+		this.ready();
+		this.lookedIntoAs(Release.IN_CHANGE);
+		String main = this.git("rev-parse", "main^{tree}").get(0);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.DEPLOY_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(1, live.ran.size(), "No more tries");
+		assertEquals(main, this.git("rev-parse", "main^{tree}").get(0), "Undone on main");
+	}
+
+	@Test
+	public void pushFailingInAwsPauses() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.pushes.add(Release.PUSH_FAILED);
+		this.release.live(live);
+		this.ready();
+		this.lookedIntoAs(Release.IN_AWS);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Arrays.asList("paused", Release.IN_AWS), Arrays.asList(
+				this.release.view(this.project, PROJECT).outcome(), this.release.view(this.project, PROJECT).status()));
+		assertTrue(this.instructions.get(this.instructions.size() - 1).contains("Keeping the code"));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void advisesWhileGoingLive() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.accounts.add(Release.FREE_ACCOUNT_PLAN);
+		this.release.live(live);
+		assertEquals(Release.NOT_GOING_LIVE, this.release.advise(PROJECT, "How do I sign in?"), "Not yet going live");
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+
+		// The AI guided the person by itself at the pause
+		assertEquals(Release.accountInstruction(Release.FREE_ACCOUNT_PLAN),
+				this.instructions.get(this.instructions.size() - 1));
+
+		// Then follows on with their question
+		this.ai = (instruction) -> new Release.Turn(null, "Press Upgrade plan, at the top of Billing.");
+		assertNull(this.release.advise(PROJECT, "Where is the upgrade button?"));
+		long waited = System.currentTimeMillis();
+		while (this.release.view(this.project, PROJECT).advising()) {
+			assertTrue(System.currentTimeMillis() - waited < 10_000, "Answered");
+			Thread.sleep(10);
+		}
+		assertEquals(Release.adviceInstruction("Where is the upgrade button?", "paused", Release.FREE_ACCOUNT_PLAN,
+				null), this.instructions.get(this.instructions.size() - 1));
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertTrue(view.said().contains("Press Upgrade plan, at the top of Billing."), String.valueOf(view.said()));
+		assertEquals(Arrays.asList("paused", Release.FREE_ACCOUNT_PLAN), Arrays.asList(view.outcome(), view.status()),
+				"Advice changes nothing");
 	}
 
 	@Test
