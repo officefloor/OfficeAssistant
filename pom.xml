@@ -45,7 +45,7 @@
 		<!-- OfficeBuild's MCP server and tools, from Maven Central, or the local repository when built locally -->
 		<officebuild-version>1.0.0-SNAPSHOT</officebuild-version>
 		<!-- The AWS SDK, as OfficeBuild uses it -->
-		<aws-sdk-version>2.59.10</aws-sdk-version>
+		<aws-sdk-version>2.60.2</aws-sdk-version>
 		<compiler-version>3.16.0</compiler-version>
 		<surefire-version>3.6.1</surefire-version>
 		<jar-version>3.5.1</jar-version>
