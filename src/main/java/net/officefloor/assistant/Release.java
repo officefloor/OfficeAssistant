@@ -3069,7 +3069,7 @@ public class Release {
 						? "Look into why with the tools named web.aws_console_, your own AWS console, signed in read"
 								+ " only, such as the pipeline's run and its build's log."
 						: "Your AWS console is not there, so decide from what you know.")
-				+ " " + KEEP_CODE + " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
+				+ " " + KEEP_CODE + " " + SNAPSHOT_BUILD_IMAGE + " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
 				+ WORK_FOLDER + "/" + GOING_LIVE_FILE + " in the project, holding {\"reason\":\"<reason>\"}, the"
 				+ " reason being " + IN_AWS + " when something in the person's AWS account must change, telling them"
 				+ " in plain words, step by step, what to change in the web window, where they are signed in as their"
@@ -3088,6 +3088,18 @@ public class Release {
 			+ " and an error that a key can not be used is that, never a lost key. Never tell the person to delete"
 			+ " the CodeCommit repository, or anything else holding their code or data, as it may be kept nowhere"
 			+ " else.";
+
+	/**
+	 * A package of OfficeFloor's own, in a development version, not found while
+	 * the pipeline builds, is its build image being older than the project, only
+	 * ever while OfficeAssistant is developed, as published versions are fetched.
+	 */
+	static final String SNAPSHOT_BUILD_IMAGE = "A package of OfficeFloor's own, named @officefloor/ or"
+			+ " net.officefloor, in a version ending -SNAPSHOT, not found while building, is never the change"
+			+ " or the platform's version: the release pipeline's build image holds such packages, and is older"
+			+ " than the project. It happens only while OfficeAssistant itself is developed. The reason is "
+			+ IN_AWS + ", telling the person to push the build image again, with build-image/push.sh and the"
+			+ " Region, in OfficeBuild, then press Try again.";
 
 	/**
 	 * The release pipeline could not be set up, so the AI looks into why, in the

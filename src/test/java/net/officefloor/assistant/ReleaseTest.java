@@ -2211,6 +2211,7 @@ public class ReleaseTest {
 		String instruction = this.instructions.get(this.instructions.size() - 1);
 		assertEquals(Release.lookIntoInstruction(ID, 1, Release.DEPLOY_FAILED, null, false), instruction);
 		assertTrue(instruction.contains(Release.KEEP_CODE), "Never has the person delete their code");
+		assertTrue(instruction.contains(Release.SNAPSHOT_BUILD_IMAGE), "A missing development package is the build image");
 		assertTrue(view.said().contains("Looked into it."), "The person sees what it found");
 		assertFalse(Files.exists(this.project.resolve(Release.WORK_FOLDER).resolve(Release.GOING_LIVE_FILE)));
 		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
