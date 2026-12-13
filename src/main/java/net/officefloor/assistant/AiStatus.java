@@ -88,11 +88,6 @@ public class AiStatus {
 	public final boolean ready;
 
 	/**
-	 * Image of the agent, as a data URI or address.
-	 */
-	public final String image;
-
-	/**
 	 * Models the person may choose.
 	 */
 	public final List<AiModel> models;
@@ -111,11 +106,10 @@ public class AiStatus {
 	 * @param modelName        Plain name of the model.
 	 * @param authMode         How the provider is paid for.
 	 * @param ready            Whether the AI is ready.
-	 * @param image            Image of the agent.
 	 * @param models           Models the person may choose.
 	 */
 	public AiStatus(boolean available, String message, String interfaceVersion, String provider, String name,
-			String signInHint, String model, String modelName, String authMode, boolean ready, String image,
+			String signInHint, String model, String modelName, String authMode, boolean ready,
 			List<AiModel> models) {
 		this.available = available;
 		this.message = message;
@@ -127,7 +121,6 @@ public class AiStatus {
 		this.modelName = modelName;
 		this.authMode = authMode;
 		this.ready = ready;
-		this.image = image;
 		this.models = models;
 	}
 
@@ -138,6 +131,6 @@ public class AiStatus {
 	 * @return {@link AiStatus}.
 	 */
 	public static AiStatus unavailable(String message) {
-		return new AiStatus(false, message, null, null, null, null, null, null, null, false, null, List.of());
+		return new AiStatus(false, message, null, null, null, null, null, null, null, false, List.of());
 	}
 }

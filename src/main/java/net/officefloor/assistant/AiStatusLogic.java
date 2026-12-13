@@ -76,7 +76,7 @@ public class AiStatusLogic {
 			return new AiStatus(true, null, node.path("interface").asString(), node.path("provider").asString(),
 					node.path("name").asString(), node.path("signInHint").asString(), node.path("model").asString(),
 					node.path("modelName").asString(), node.path("authMode").asString(),
-					node.path("ready").asBoolean(), node.path("image").asString(), models);
+					node.path("ready").asBoolean(), models);
 		} catch (Exception ex) {
 			return AiStatus.unavailable("OfficeAssistant is not working as it should. Start it again.");
 		}

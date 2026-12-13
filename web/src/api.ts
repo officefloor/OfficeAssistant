@@ -35,7 +35,6 @@ export interface AiStatus {
   model: string | null;
   modelName: string | null;
   models: AiModel[];
-  image: string | null;
   authMode: 'api_key' | 'account' | null;
   ready: boolean;
 }

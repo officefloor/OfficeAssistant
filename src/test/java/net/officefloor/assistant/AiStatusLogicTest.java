@@ -21,7 +21,7 @@ public class AiStatusLogicTest {
 	private static final String STATUS = "{\"interface\":\"1\",\"provider\":\"claude\",\"name\":\"Claude\","
 			+ "\"signInHint\":\"Sign in with your Claude account.\","
 			+ "\"model\":\"claude-opus-5-5\",\"modelName\":\"Claude Opus 5.5\",\"authMode\":\"account\","
-			+ "\"ready\":true,\"image\":\"data:image/svg+xml;base64,AAA\","
+			+ "\"ready\":true,"
 			+ "\"models\":[{\"id\":\"claude-opus-5-5\",\"name\":\"Claude Opus 5.5\"},"
 			+ "{\"id\":\"claude-sonnet-5-5\",\"name\":\"Claude Sonnet 5.5\"}]}";
 
@@ -38,7 +38,6 @@ public class AiStatusLogicTest {
 		assertEquals("Claude Opus 5.5", status.modelName);
 		assertEquals("account", status.authMode);
 		assertTrue(status.ready);
-		assertEquals("data:image/svg+xml;base64,AAA", status.image);
 		assertEquals(2, status.models.size());
 		assertEquals("claude-sonnet-5-5", status.models.get(1).id);
 		assertEquals("Claude Sonnet 5.5", status.models.get(1).name);
