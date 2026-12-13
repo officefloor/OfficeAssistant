@@ -48,9 +48,9 @@ Answers whether the agent is ready, and which AI the person is using.
 }
 ```
 
-`name` is the friendly name the person sees, such as `Claude` or `Gemini`.
+`name` is the provider's friendly name, such as `Claude` or `Gemini`. OfficeAssistant credits it as "Powered by Claude" under its own AI Agent name and icon, so OfficeAssistant never appears to be the provider's product.
 `signInHint` is one plain sentence telling the person how to sign in, such as `Add a Google AI Studio API key.`
-`image` is the AI's picture, as a data URI or an address. OfficeAssistant shows it beside the name.
+`image` is the AI's picture, as a data URI or an address. OfficeAssistant does not show it, as it shows its own icon.
 `model` and `modelName` name the model in use.
 `models` lists the models the person may choose.
 `authMode` is `api_key` or `account`, so the person knows how the provider is paid for.
@@ -77,7 +77,7 @@ A container that is not signed in answers `ready: false`.
 }
 ```
 
-OfficeAssistant shows the AI's name and picture, and whether it is signed in. While not ready it shows a sign in button.
+OfficeAssistant shows its AI Agent name and icon, "Powered by" the provider's name, and whether it is signed in. While not ready it shows a sign in button.
 The model stays out of the way. When signed in, the person clicks the AI's picture in the top bar to see the model and how the provider is paid for.
 If `models` lists more than one model, the same menu lets the person choose another model.
 OfficeAssistant never opens or proxies the sign in page, and never handles the credentials.

@@ -223,7 +223,7 @@ Reading stops when the person presses Speak, sends another prompt or turns the t
 The browser remembers the choice.
 OfficeAssistant checks the browser has the feature and at least one voice. Without both, the toggle is greyed and cannot be turned on, and hovering over it says reading aloud is not supported in this browser.
 
-The AI's name and picture sit in the top bar. Clicking the picture shows the model in use, and lets the person change it.
+OfficeAssistant's AI Agent name and icon sit in the top bar. Clicking them shows "Powered by" the provider, such as "Powered by Claude", and the model in use, and lets the person change it. OfficeAssistant never shows the provider's own picture, so it never appears to be the provider's product.
 The settings button beside it shows OfficeAssistant's checks, such as its version and whether its folders can be written.
 Nothing in the settings can be changed yet.
 
@@ -311,9 +311,9 @@ People get their Maven repository in `~/.officefloor/m2`, so components are down
 
 The first version has the welcome page, the status API, OfficeBuild's MCP server and command line tools in the image, and the image that starts the server and the xpra display for the application's window.
 OfficeBuild's MCP server listens on 7879 on the Docker network, where the AI container reaches it.
-While the AI is not signed in, the AI panel shows its name and picture and sign in state, with a Sign in button.
+While the AI is not signed in, the AI panel shows the AI Agent name and icon, "Powered by" the provider, and the sign in state, with a Sign in button.
 The button asks the AI container to show its own sign in window.
-When signed in, the AI's picture sits in the top bar. Clicking it shows the model and lets the person change it.
+When signed in, the AI Agent icon sits in the top bar. Clicking it shows "Powered by" the provider and the model, and lets the person change it.
 The page then shows prompts on the left and the AI's answers in a rolling window on the right.
 OfficeAssistant's checks are in the settings menu in the top bar.
 OfficeAssistant opens in the person's own browser.

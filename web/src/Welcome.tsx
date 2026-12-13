@@ -9,6 +9,7 @@ import {
   startChange,
   type Projects
 } from './api';
+import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
 import { changeFailure } from './failures';
 import type { Entry } from './Workspace';
 import { projectFailure } from './projects';
@@ -93,14 +94,11 @@ function AiCard() {
       {ai.isSuccess && ai.data.available && (
         <>
           <div className="ai-identity">
-            {ai.data.image ? (
-              <img className="ai-avatar" src={ai.data.image} alt="" />
-            ) : (
-              <span className="ai-avatar agent-avatar-fallback" aria-hidden="true">
-                {(ai.data.name ?? 'A').slice(0, 1)}
-              </span>
-            )}
-            <p className="ai-name">{ai.data.name ?? 'OfficeAssistant'}</p>
+            <AgentIcon className="ai-avatar" />
+            <div>
+              <p className="ai-name">{AGENT_NAME}</p>
+              {poweredBy(ai.data.name) && <p className="ai-powered">{poweredBy(ai.data.name)}</p>}
+            </div>
           </div>
           <p className={ai.data.ready ? 'ai-state ok' : 'ai-state problem'}>
             <span className="mark" aria-hidden="true">{ai.data.ready ? '✓' : '!'}</span>

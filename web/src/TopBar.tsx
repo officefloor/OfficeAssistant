@@ -13,6 +13,7 @@ import {
   type Folder
 } from './api';
 import { awsSignInAs, awsWords } from './aws';
+import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
 import { AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
 import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
@@ -42,7 +43,7 @@ function AgentMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) 
     return null;
   }
 
-  const name = ai.data.name ?? 'Your AI';
+  const credit = poweredBy(ai.data.name);
   return (
     <div className="agent">
       <button
@@ -52,16 +53,13 @@ function AgentMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) 
         aria-haspopup="dialog"
         onClick={onToggle}
       >
-        {ai.data.image ? (
-          <img className="agent-avatar" src={ai.data.image} alt="" />
-        ) : (
-          <span className="agent-avatar agent-avatar-fallback" aria-hidden="true">{name.slice(0, 1)}</span>
-        )}
-        <span className="agent-name">{name}</span>
+        <AgentIcon className="agent-avatar" />
+        <span className="agent-name">{AGENT_NAME}</span>
       </button>
       {open && (
-        <div className="agent-menu" role="dialog" aria-label={`${name} settings`}>
-          <p className="agent-menu-title">{name}</p>
+        <div className="agent-menu" role="dialog" aria-label={`${AGENT_NAME} settings`}>
+          <p className="agent-menu-title">{AGENT_NAME}</p>
+          {credit && <p className="agent-menu-powered">{credit}</p>}
           <p className="agent-menu-status">Signed in</p>
           <label htmlFor="agent-model">Model</label>
           <select
