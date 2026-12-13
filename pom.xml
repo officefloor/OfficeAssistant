@@ -49,7 +49,7 @@
 		<compiler-version>3.16.0</compiler-version>
 		<surefire-version>3.6.1</surefire-version>
 		<jar-version>3.5.1</jar-version>
-		<dependency-version>3.8.1</dependency-version>
+		<dependency-version>3.11.0</dependency-version>
 		<exec-version>3.8.0</exec-version>
 		<!-- Skips building the front end, such as when only the Java changed: -Dweb.skip -->
 		<web.skip>false</web.skip>
