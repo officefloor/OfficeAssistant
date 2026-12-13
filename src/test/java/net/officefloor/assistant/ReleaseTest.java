@@ -1571,6 +1571,9 @@ public class ReleaseTest {
 		public Answer push(Path folder) {
 			String status = this.pushes.isEmpty() ? Release.PUSHED : this.pushes.remove(0);
 			this.pushed.add(status);
+			if (Release.NOT_CONNECTED.equals(status)) {
+				this.connected = false;
+			}
 			if (Release.PUSHED.equals(status)) {
 				try {
 					this.kept.add(new Git(folder).commit(Git.MAIN));
@@ -2078,6 +2081,39 @@ public class ReleaseTest {
 		assertEquals(0, live.starts.get(), "The pipeline already ran it");
 		assertEquals(1, this.git("rev-list", "--merges", "main").size(), "Merged once");
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void notConnectedToKeepAgainPausesOnTheReleaseBranch() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.add(Release.NOT_CONNECTED);
+		live.pushes.addAll(List.of(Release.PUSHED, Release.NOT_CONNECTED));
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("paused", this.release.view(this.project, PROJECT).outcome());
+
+		// Connected again, but signed out as the code is kept again
+		live.connected = true;
+		this.release.view(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.NOT_CONNECTED, "3"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		assertEquals(List.of(Release.PUSHED, Release.NOT_CONNECTED), live.pushed);
+
+		// Waits on the release branch main holds, so found again after a restart
+		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals("going_live", Release.reached(new Git(this.project)).stage().id());
+
+		// Connected again, so it carries on and goes live
+		live.connected = true;
+		this.release.view(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(1, this.git("rev-list", "--merges", "main").size(), "Merged once");
 	}
 
 	@Test

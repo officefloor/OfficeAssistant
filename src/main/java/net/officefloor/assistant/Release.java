@@ -2906,6 +2906,10 @@ public class Release {
 			}
 			if (!PUSHED.equals(pushed.status())) {
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
+				if (!releaseBranch.equals(git.branch())) {
+					// Waits on the release branch, which main holds, so is found again after a restart
+					git.switchTo(releaseBranch);
+				}
 				if (this.isPausedToConnect(folder, attempt, status)) {
 					return new Tried(false, true, status);
 				} else if (PUSH_FAILED.equals(status)) {
