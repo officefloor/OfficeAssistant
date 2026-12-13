@@ -241,7 +241,17 @@ export function partsMade(parts: { done: number; of: number } | null | undefined
   if (!parts || parts.of <= 0) {
     return '';
   }
-  return ` ${parts.done} of ${parts.of} parts done.`;
+  return `${parts.done} of ${parts.of} parts made`;
+}
+
+// How far the progress bar is filled for the parts made, as a percentage, or
+// null when no parts are told, so the bar keeps sliding back and forth. A
+// sliver shows before the first part, so the bar is seen to be under way.
+export function partsFilled(parts: { done: number; of: number } | null | undefined): number | null {
+  if (!parts || parts.of <= 0) {
+    return null;
+  }
+  return Math.max(3, Math.min(100, (100 * parts.done) / parts.of));
 }
 
 // The live application's address to open, only ever a web address over HTTPS,

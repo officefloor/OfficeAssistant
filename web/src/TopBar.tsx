@@ -6,6 +6,7 @@ import {
   disconnectAws,
   fetchAiStatus,
   fetchAws,
+  fetchLive,
   fetchStatus,
   ProjectRefused,
   setAiModel,
@@ -14,6 +15,7 @@ import {
 } from './api';
 import { awsSignInAs, awsWords } from './aws';
 import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
+import { liveLink } from './failures';
 import { AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
 import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
@@ -216,6 +218,35 @@ function AwsSection() {
   );
 }
 
+function LiveMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+    </svg>
+  );
+}
+
+// The live application, as everyone sees it, apart from developing and releasing
+function LiveSection() {
+  const live = useQuery({ queryKey: ['live'], queryFn: fetchLive, refetchInterval: 10000 }).data;
+  const address = liveLink(live?.address);
+  if (!address) {
+    return null;
+  }
+  return (
+    <section className="live" aria-label="Your live application">
+      <h3>Your live application</h3>
+      <p className="detail">Open it in a new tab, as everyone sees it.</p>
+      <a className="live-link" href={address} target="_blank" rel="noopener noreferrer">
+        <LiveMark />
+        <span>Open live application</span>
+      </a>
+      <p className="detail live-address">{new URL(address).host}</p>
+    </section>
+  );
+}
+
 function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
   const readAloud = useReadAloud();
@@ -253,6 +284,7 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
             />
             Read answers aloud
           </label>
+          <LiveSection />
           <AwsSection />
           <h3>OfficeAssistant is running</h3>
           {status.isPending && (

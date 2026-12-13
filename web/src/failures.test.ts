@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { carryOnWords, liveLink, partsMade, releasePaused, showsAwsSetup } from './failures';
+import { carryOnWords, liveLink, partsFilled, partsMade, releasePaused, showsAwsSetup } from './failures';
 
 describe('a release paused for the AWS account', () => {
   it('says to upgrade to the Paid plan, then continue', () => {
@@ -35,14 +35,22 @@ describe('a release paused for the AWS account', () => {
 
 describe('the parts AWS is making', () => {
   it('says how many are done, so a long wait is seen moving on', () => {
-    expect(partsMade({ done: 5, of: 12 })).toBe(' 5 of 12 parts done.');
-    expect(partsMade({ done: 0, of: 4 })).toBe(' 0 of 4 parts done.');
+    expect(partsMade({ done: 5, of: 12 })).toBe('5 of 12 parts made');
+    expect(partsMade({ done: 0, of: 4 })).toBe('0 of 4 parts made');
   });
 
   it('says nothing when none are told', () => {
     expect(partsMade(null)).toBe('');
     expect(partsMade(undefined)).toBe('');
     expect(partsMade({ done: 0, of: 0 })).toBe('');
+  });
+
+  it('fills the progress bar for the parts made', () => {
+    expect(partsFilled({ done: 13, of: 13 })).toBe(100);
+    expect(partsFilled({ done: 1, of: 4 })).toBe(25);
+    expect(partsFilled({ done: 0, of: 13 })).toBe(3);
+    expect(partsFilled(null)).toBeNull();
+    expect(partsFilled({ done: 0, of: 0 })).toBeNull();
   });
 });
 

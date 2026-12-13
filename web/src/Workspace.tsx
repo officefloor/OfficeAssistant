@@ -49,8 +49,8 @@ import {
   releaseRefused,
   noTestsReason,
   turnFailure,
-  partsMade,
-  liveLink
+  partsFilled,
+  partsMade
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -121,15 +121,6 @@ function WebMark() {
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z" />
-    </svg>
-  );
-}
-
-function LiveMark() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 4h6v6M20 4l-9 9" />
-      <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
     </svg>
   );
 }
@@ -1051,6 +1042,8 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   // Cancelled from where Release was, while running or paused
   const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
+  // While AWS makes a stack's parts, the bar fills as they are made
+  const filled = partsFilled(release?.parts);
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
   const sending = speaking || !recordable || prompt.trim() !== '';
@@ -1132,7 +1125,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
               </p>
               {release?.outcome === 'running' && release.status !== 'busy' && (
                 <p className="detail release-doing">
-                  {releaseDoing(release.doing)}{partsMade(release.parts)} {clock(release.seconds)}
+                  {releaseDoing(release.doing)} {clock(release.seconds)}
+                </p>
+              )}
+              {release?.outcome === 'running' && filled !== null && (
+                <p className="parts-made" aria-live="polite">
+                  {partsMade(release.parts)}
                 </p>
               )}
               {release?.status === 'busy' ? (
@@ -1144,9 +1142,16 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
                   <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>
                 )
               )}
-              <div className="progress-track" role="progressbar" aria-label="Getting your change ready to go live">
-                <div className="progress-fill" />
-              </div>
+              {release?.outcome === 'running' && filled !== null && release.parts ? (
+                <div className="progress-track" role="progressbar" aria-label="Parts made in AWS"
+                  aria-valuemin={0} aria-valuemax={release.parts.of} aria-valuenow={release.parts.done}>
+                  <div className="progress-fill progress-made" style={{ width: `${filled}%` }} />
+                </div>
+              ) : (
+                <div className="progress-track" role="progressbar" aria-label="Getting your change ready to go live">
+                  <div className="progress-fill" />
+                </div>
+              )}
             </div>
           )}
           {finalReview && (
@@ -1336,18 +1341,6 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
             <WebMark />
             <span>Browse the web</span>
           </button>
-          {liveLink(live?.address) && (
-            <a
-              className="foot-button"
-              href={liveLink(live?.address) as string}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="Open your live application in a new tab, as everyone sees it."
-            >
-              <LiveMark />
-              <span>Open Live</span>
-            </a>
-          )}
           {releaseCancellable && !confirmingCancel && release?.outcome === 'paused' && (
             <button
               type="button"

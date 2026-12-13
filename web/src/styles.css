@@ -709,6 +709,19 @@ p.problem {
   animation: stripes 1s linear infinite, slide 1.4s ease-in-out infinite alternate;
 }
 
+/* Filled to the parts made, its stripes still moving so it is seen to be under way */
+.progress-fill.progress-made {
+  animation: stripes 1s linear infinite;
+  transition: width 0.6s ease-out;
+}
+
+.parts-made {
+  margin: 0.5rem 0 0.4rem;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
 @keyframes stripes {
   from {
     background-position: 0 0;
@@ -881,6 +894,32 @@ p.problem {
   height: 100%;
   background: var(--ok);
   transition: width 0.4s ease;
+}
+
+.settings-menu .live {
+  margin: 1rem 0 0;
+}
+
+.settings-menu .live p {
+  margin: 0 0 0.5rem;
+}
+
+.settings-menu .live-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.settings-menu .live-link svg {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+
+.settings-menu .live-address {
+  margin-top: 0.35rem;
+  word-break: break-all;
 }
 
 .settings-menu .aws {
