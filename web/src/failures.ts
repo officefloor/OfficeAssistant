@@ -244,6 +244,32 @@ export function partsMade(parts: { done: number; of: number } | null | undefined
   return `${parts.done} of ${parts.of} parts made`;
 }
 
+// The release pipeline's steps in AWS, in order, so a long deploy is seen
+// moving from one to the next
+const PIPELINE_STEPS: Record<string, { step: number; words: string }> = {
+  deploy_starting: { step: 1, words: 'AWS is starting the release pipeline' },
+  deploy_version: { step: 2, words: 'AWS is checking it has what it needs' },
+  deploy_application: { step: 3, words: 'AWS is putting your application live' }
+};
+
+// The step of the release pipeline running, with the steps done before it, or
+// null when the pipeline is not running
+export function pipelineStep(doing: unknown): { done: number; of: number; words: string } | null {
+  if (typeof doing !== 'string' || !Object.hasOwn(PIPELINE_STEPS, doing)) {
+    return null;
+  }
+  const { step, words } = PIPELINE_STEPS[doing];
+  return { done: step - 1, of: 3, words: `Step ${step} of 3: ${words}` };
+}
+
+// Trying again, in words. Going live tries again after the person changed
+// something in AWS, or signed in again, so it never says the try failed.
+export function attemptWords(stage: string | null | undefined, attempt: number): string {
+  return stage === 'going_live'
+    ? `Putting it live again, try ${attempt} of 3.`
+    : `The last try did not pass, so trying again, ${attempt} of 3.`;
+}
+
 // How far the progress bar is filled for the parts made, as a percentage, or
 // null when no parts are told, so the bar keeps sliding back and forth. A
 // sliver shows before the first part, so the bar is seen to be under way.

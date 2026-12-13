@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { carryOnWords, liveLink, partsFilled, partsMade, releasePaused, showsAwsSetup } from './failures';
+import {
+  attemptWords,
+  carryOnWords,
+  liveLink,
+  partsFilled,
+  partsMade,
+  pipelineStep,
+  releasePaused,
+  showsAwsSetup
+} from './failures';
 
 describe('a release paused for the AWS account', () => {
   it('says to upgrade to the Paid plan, then continue', () => {
@@ -51,6 +60,24 @@ describe('the parts AWS is making', () => {
     expect(partsFilled({ done: 0, of: 13 })).toBe(3);
     expect(partsFilled(null)).toBeNull();
     expect(partsFilled({ done: 0, of: 0 })).toBeNull();
+  });
+});
+
+describe('the release pipeline in AWS', () => {
+  it('tells each step, with those done before it', () => {
+    expect(pipelineStep('deploy_starting')).toEqual({ done: 0, of: 3, words: 'Step 1 of 3: AWS is starting the release pipeline' });
+    expect(pipelineStep('deploy_version')?.done).toBe(1);
+    expect(pipelineStep('deploy_application')).toEqual({ done: 2, of: 3, words: 'Step 3 of 3: AWS is putting your application live' });
+  });
+
+  it('says nothing when the pipeline is not running', () => {
+    expect(pipelineStep('setting_up')).toBeNull();
+    expect(pipelineStep(null)).toBeNull();
+  });
+
+  it('never says going live failed when trying again', () => {
+    expect(attemptWords('going_live', 2)).toBe('Putting it live again, try 2 of 3.');
+    expect(attemptWords('tests', 2)).toContain('did not pass');
   });
 });
 

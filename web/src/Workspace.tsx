@@ -49,8 +49,10 @@ import {
   releaseRefused,
   noTestsReason,
   turnFailure,
+  attemptWords,
   partsFilled,
-  partsMade
+  partsMade,
+  pipelineStep
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -1042,8 +1044,13 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
   // Cancelled from where Release was, while running or paused
   const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
-  // While AWS makes a stack's parts, the bar fills as they are made
-  const filled = partsFilled(release?.parts);
+  // While AWS makes a stack's parts, the bar fills as they are made, and while
+  // its release pipeline runs, as each of its steps is done
+  const pipeline = pipelineStep(release?.doing);
+  const made = release?.parts && release.parts.of > 0
+    ? { ...release.parts, words: partsMade(release.parts) }
+    : pipeline;
+  const filled = release?.outcome === 'running' ? partsFilled(made) : null;
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
   const sending = speaking || !recordable || prompt.trim() !== '';
@@ -1128,9 +1135,9 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
                   {releaseDoing(release.doing)} {clock(release.seconds)}
                 </p>
               )}
-              {release?.outcome === 'running' && filled !== null && (
+              {filled !== null && made && (
                 <p className="parts-made" aria-live="polite">
-                  {partsMade(release.parts)}
+                  {made.words}
                 </p>
               )}
               {release?.status === 'busy' ? (
@@ -1139,12 +1146,12 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
                 <p className="detail">Your AI stopped answering for 5 minutes, so it was asked to carry on.</p>
               ) : (
                 release && release.attempt > 1 && (
-                  <p className="detail">The last try did not pass, so trying again, {release.attempt} of 3.</p>
+                  <p className="detail">{attemptWords(release.stage, release.attempt)}</p>
                 )
               )}
-              {release?.outcome === 'running' && filled !== null && release.parts ? (
-                <div className="progress-track" role="progressbar" aria-label="Parts made in AWS"
-                  aria-valuemin={0} aria-valuemax={release.parts.of} aria-valuenow={release.parts.done}>
+              {filled !== null && made ? (
+                <div className="progress-track" role="progressbar" aria-label={made.words}
+                  aria-valuemin={0} aria-valuemax={made.of} aria-valuenow={made.done}>
                   <div className="progress-fill progress-made" style={{ width: `${filled}%` }} />
                 </div>
               ) : (
