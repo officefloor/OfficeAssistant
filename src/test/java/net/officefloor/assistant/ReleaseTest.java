@@ -2162,6 +2162,28 @@ public class ReleaseTest {
 	/**
 	 * Has the AI give its reason when asked to look into a failed try.
 	 */
+	@Test
+	public void pipelineMadeAgainAfterADeployFailedRunsByItself() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.add(Release.DEPLOY_FAILED);
+		this.release.live(live);
+		this.ready();
+		this.lookedIntoAs(Release.IN_AWS);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.IN_AWS, this.release.view(this.project, PROJECT).status());
+
+		// The person removed the pipeline, so it is made again, and runs main as kept
+		live.operations = Release.OPERATIONS_NONE;
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, live.setUps.get(), "Made again");
+		assertEquals(0, live.starts.get(), "Never a second run behind the one the pipeline started");
+		assertEquals(List.of(Release.DEPLOY_FAILED, Release.RUN_SUCCEEDED), live.ran);
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
 	private void lookedIntoAs(String reason) {
 		this.ai = (instruction) -> {
 			if (instruction.contains(Release.GOING_LIVE_FILE)) {

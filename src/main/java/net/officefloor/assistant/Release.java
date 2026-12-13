@@ -2851,6 +2851,9 @@ public class Release {
 			}
 		}
 
+		// The release pipeline, made now, runs main as kept by itself
+		boolean isPipelineMade = false;
+
 		// The release pipeline, set up or upgraded with nothing asked, as it costs
 		// little, or again once the person changed what the AI found was needed
 		this.doing(SETTING_UP);
@@ -2861,6 +2864,7 @@ public class Release {
 		if (NOT_CONNECTED.equals(operations) || OPERATIONS_NEWER.equals(operations)) {
 			return this.waitFor(folder, from, status, operations);
 		} else if (OPERATIONS_NONE.equals(operations) || OPERATIONS_OLDER.equals(operations)) {
+			isPipelineMade = OPERATIONS_NONE.equals(operations);
 			Live.SetUp setUp = this.live.setUp(folder, this::parts);
 			if (NOT_CONNECTED.equals(setUp.status()) || OPERATIONS_NEWER.equals(setUp.status())) {
 				return this.waitFor(folder, from, status, setUp.status());
@@ -2871,8 +2875,9 @@ public class Release {
 			return new Tried(false, false, SET_UP_FAILED);
 		}
 
-		// Tried again once the person changed what failed the deploy, so runs again
-		boolean isRunAgain = IN_AWS.equals(carriedOn) && git.holds(releaseBranch, Git.MAIN);
+		// Tried again once the person changed what failed the deploy, so runs again,
+		// unless the pipeline was made again, as it then runs by itself
+		boolean isRunAgain = IN_AWS.equals(carriedOn) && git.holds(releaseBranch, Git.MAIN) && !isPipelineMade;
 		for (int attempt = from; attempt <= TRIES; attempt++) {
 			if (this.isCancelled()) {
 				break;
