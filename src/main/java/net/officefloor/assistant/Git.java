@@ -656,19 +656,21 @@ public class Git {
 
 	/**
 	 * Writes what changed between two revisions, as one diff, leaving out
-	 * folders.
+	 * paths.
 	 *
 	 * @param file     File written.
 	 * @param from     Revision before.
 	 * @param to       Revision after.
-	 * @param excluded Folders left out.
+	 * @param excluded Paths left out, as Git's pathspecs, such as
+	 *                 <code>tests</code> or
+	 *                 <code>:(glob)**&#47;pnpm-lock.yaml</code>.
 	 * @throws GitException If fails.
 	 */
 	public void diff(Path file, String from, String to, String... excluded) throws GitException {
 		List<String> command = new ArrayList<>(
 				List.of("diff", "--no-color", "--output=" + file.toAbsolutePath(), from, to, "--", "."));
-		for (String folder : excluded) {
-			command.add(":(exclude)" + folder);
+		for (String path : excluded) {
+			command.add(path.startsWith(":(") ? ":(exclude," + path.substring(2) : ":(exclude)" + path);
 		}
 		this.run("write the diff", command.toArray(String[]::new));
 	}

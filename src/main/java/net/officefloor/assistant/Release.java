@@ -1331,6 +1331,11 @@ public class Release {
 			":(glob)**/yarn.lock" };
 
 	/**
+	 * Names of the lock files, which the tools write.
+	 */
+	private static final Set<String> LOCK_FILE_NAMES = Set.of("pnpm-lock.yaml", "package-lock.json", "yarn.lock");
+
+	/**
 	 * Outcomes of an attack.
 	 */
 	public static final Set<String> ATTACK_OUTCOMES = Set.of("refused", "allowed", "issue");
@@ -4385,6 +4390,11 @@ public class Release {
 	 * <code>seed</code> and the change's folder as the tests stage left them,
 	 * and the prototype's whole change written as one diff, which Git ignores.
 	 * <p>
+	 * The lock files the prototype changed are taken as they are, and left out
+	 * of the diff. The tools wrote them, and the AI remaking the change can drop
+	 * a line of one, such as a package's integrity, which the deploy then can
+	 * not find.
+	 * <p>
 	 * A later try only puts back the tests, so the AI's work is kept.
 	 */
 	private void prepareCleanCode(Git git, Path folder, String id, boolean first)
@@ -4398,7 +4408,9 @@ public class Release {
 		String base = git.mergeBase(Git.MAIN, changeBranch);
 		Path work = folder.resolve(WORK_FOLDER);
 		Files.createDirectories(work);
-		git.diff(work.resolve(DIFF_FILE), base, changeBranch, Change.CHANGES, TESTS, SEED);
+		List<String> excluded = new ArrayList<>(List.of(Change.CHANGES, TESTS, SEED));
+		excluded.addAll(List.of(LOCK_FILES));
+		git.diff(work.resolve(DIFF_FILE), base, changeBranch, excluded.toArray(String[]::new));
 		if (!releaseBranch.equals(git.branch())) {
 			if (!git.hasBranch(releaseBranch) || !id.equals(holder(git, releaseBranch))
 					|| !base.equals(git.commit(releaseBranch + "~1"))) {
@@ -4408,6 +4420,12 @@ public class Release {
 			git.switchTo(releaseBranch);
 		}
 		git.takeFrom(changeBranch, TESTS, SEED, Change.CHANGES + "/" + id);
+		String[] locks = git.changedBetween(base, changeBranch).stream()
+				.filter((path) -> LOCK_FILE_NAMES.contains(path.substring(path.lastIndexOf('/') + 1)))
+				.toArray(String[]::new);
+		if (locks.length > 0) {
+			git.takeFrom(changeBranch, locks);
+		}
 		Change.writeSection(folder, Change.releasingSection(id));
 	}
 

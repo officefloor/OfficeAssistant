@@ -552,6 +552,43 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void takesTheLockFilesAsThePrototypeLeftThem() throws Exception {
+		// Lock files on main, then the prototype's tools change one and remove another
+		this.git("switch", "--quiet", "main");
+		this.write("web/pnpm-lock.yaml", "integrity: before\n");
+		this.write("package-lock.json", "{}\n");
+		this.commit("Lock files");
+		this.git("switch", "--quiet", "change/" + ID);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "--quiet", "--no-edit",
+				"main");
+		this.write("web/pnpm-lock.yaml", "integrity: republished\n");
+		Files.delete(this.project.resolve("package-lock.json"));
+		this.write("tests/pnpm-lock.yaml", "integrity: added\n");
+		this.commit("Prompt 0003");
+
+		this.ai = (instruction) -> {
+			if (instruction.contains("the clean code stage")) {
+				// Taken as the tools wrote them, so left out of what is made again
+				String diff = this.read(".release/prototype.diff");
+				assertTrue(diff.contains("+<project><!-- orders --></project>"), diff);
+				assertFalse(diff.contains("lock"), diff);
+				assertEquals("integrity: republished\n", this.read("web/pnpm-lock.yaml"));
+				assertFalse(Files.exists(this.project.resolve("package-lock.json")), "Removed by the prototype");
+				assertEquals("integrity: added\n", this.read("tests/pnpm-lock.yaml"));
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("review", view.stage());
+		assertEquals("ready", view.outcome());
+		assertEquals(List.of(), this.git("diff", "change/" + ID, "HEAD", "--", "web/pnpm-lock.yaml",
+				"package-lock.json"), "Committed with the change made again cleanly");
+	}
+
+	@Test
 	public void measuresTheChange() throws Exception {
 		// The prototype changed one line of the pom.xml, and the usage is not counted
 		assertEquals(new Release.Size(2, ReleaseSettings.DEFAULT_WARN_LINES), this.release.size(new Git(this.project)));
