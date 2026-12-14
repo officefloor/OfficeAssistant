@@ -239,6 +239,68 @@ public class Git {
 	}
 
 	/**
+	 * Merges a branch into the branch the project is on, leaving any conflict
+	 * as Git marks it in the files, for the AI to join, and the merge open until
+	 * its next commit. Merged cleanly, it is committed.
+	 *
+	 * @param branch  Branch to merge.
+	 * @param message Message of the merge.
+	 * @param author  {@link Author}.
+	 * @return <code>true</code> if merged cleanly, <code>false</code> if left
+	 *         open with conflicts.
+	 * @throws GitException If fails other than by a conflict, leaving it as it
+	 *                      was.
+	 */
+	public boolean mergeLeavingConflicts(String branch, String message, Author author) throws GitException {
+		Map<String, String> as = Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
+				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email());
+		try {
+			this.run("merge " + branch, as, "merge", "--quiet", "--no-ff", "--no-edit", "--message", message, branch);
+			return true;
+		} catch (GitException ex) {
+			if (this.isMerging() && !this.conflicted().isEmpty()) {
+				return false;
+			}
+			try {
+				this.run("abort the merge", "merge", "--abort");
+			} catch (GitException ignored) {
+				// Nothing to abort
+			}
+			throw ex;
+		}
+	}
+
+	/**
+	 * Indicates whether a merge is open, waiting for its commit.
+	 *
+	 * @return <code>true</code> if merging.
+	 */
+	public boolean isMerging() {
+		try {
+			this.run("check for a merge", "rev-parse", "--quiet", "--verify", "MERGE_HEAD");
+			return true;
+		} catch (GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Lists the files a merge left in conflict, until they are added.
+	 *
+	 * @return Paths, relative to the project.
+	 * @throws GitException If fails.
+	 */
+	public List<String> conflicted() throws GitException {
+		List<String> paths = new ArrayList<>();
+		for (String line : this.run("list the conflicts", "diff", "--name-only", "--diff-filter=U").split("\\R")) {
+			if (!line.isBlank()) {
+				paths.add(line.strip());
+			}
+		}
+		return paths;
+	}
+
+	/**
 	 * Obtains the branch the project is on.
 	 *
 	 * @return Branch, or <code>null</code> if not on one.

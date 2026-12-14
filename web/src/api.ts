@@ -221,6 +221,8 @@ export interface Change {
   id: string | null;
   // Its requirements are taken with nothing yet built from them
   building?: boolean;
+  // main moved on in a way that could not be joined with it by itself, so the AI joins them
+  joining?: boolean;
 }
 
 // The person's application, run for them to try after each turn

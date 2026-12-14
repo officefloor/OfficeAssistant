@@ -107,8 +107,23 @@ public class Change {
 	 * @param building Whether its requirements are taken with nothing yet
 	 *                 built from them, so OfficeAssistant starts the first
 	 *                 build.
+	 * @param joining  Whether {@link Git#MAIN} moved on in a way that could not
+	 *                 be joined with the change by itself, so OfficeAssistant has
+	 *                 the AI join them, with {@link #joiningPrompt(Path)}.
 	 */
-	public record View(String stage, String id, boolean building) {
+	public record View(String stage, String id, boolean building, boolean joining) {
+
+		/**
+		 * Instantiate, while nothing waits to be joined.
+		 *
+		 * @param stage    {@link Stage}, in lower case.
+		 * @param id       Identifier of the change under way, or
+		 *                 <code>null</code>.
+		 * @param building Whether nothing is yet built from its requirements.
+		 */
+		public View(String stage, String id, boolean building) {
+			this(stage, id, building, false);
+		}
 
 		/**
 		 * Instantiate, while nothing waits to be built.
@@ -117,7 +132,7 @@ public class Change {
 		 * @param id    Identifier of the change under way, or <code>null</code>.
 		 */
 		public View(String stage, String id) {
-			this(stage, id, false);
+			this(stage, id, false, false);
 		}
 	}
 
@@ -299,6 +314,22 @@ public class Change {
 		return this;
 	}
 
+	private volatile java.util.function.Consumer<Path> push = (folder) -> {
+		// Nothing kept elsewhere
+	};
+
+	/**
+	 * Keeps the prototype's branch elsewhere after each prompt is kept, so it
+	 * is not only on this computer.
+	 *
+	 * @param push Keeps it, never stopping the prompt being kept.
+	 * @return <code>this</code>.
+	 */
+	public Change pushWith(java.util.function.Consumer<Path> push) {
+		this.push = push;
+		return this;
+	}
+
 	/**
 	 * Instantiate.
 	 *
@@ -364,7 +395,8 @@ public class Change {
 				stage = released(git) ? Stage.GATHERING : Stage.NEW;
 			}
 			boolean building = (stage == Stage.PROTOTYPING) && FIRST_PROMPT.equals(lastPrompt(folder, id));
-			return new View(stage.name().toLowerCase(Locale.ROOT), id, building);
+			boolean joining = (stage == Stage.PROTOTYPING) && git.isMerging();
+			return new View(stage.name().toLowerCase(Locale.ROOT), id, building, joining);
 		} catch (Git.GitException | IOException ex) {
 			return null;
 		}
@@ -451,6 +483,11 @@ public class Change {
 				// change is being released
 				return null;
 			}
+			boolean joining = !reviewing && git.isMerging();
+			if (joining && isStillConflicted(git)) {
+				// Kept once every conflict is joined, so the merge stays open until then
+				return null;
+			}
 			String number = String.format(Locale.ROOT, "%04d",
 					Integer.parseInt(lastPrompt(folder, id)) + 1);
 
@@ -464,9 +501,81 @@ public class Change {
 			kept.put("response", prompt.response());
 			Files.writeString(folder.resolve(CHANGES).resolve(id).resolve(number + ".json"),
 					mapper.writerWithDefaultPrettyPrinter().writeValueAsString(kept) + "\n", StandardCharsets.UTF_8);
-			git.commitAll("Prompt " + number + " of the change " + id, this.author(this.provider.get()));
+			// Joining, the commit ends the merge of main, with what the AI joined
+			git.commitAll("Prompt " + number + " of the change " + id + (joining ? ", joining main" : ""),
+					this.author(this.provider.get()));
+			if (!reviewing) {
+				this.push.accept(folder);
+			}
 			return number;
 		} catch (Git.GitException | IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Indicates whether a file the merge of {@link Git#MAIN} left in conflict
+	 * still holds a mark Git left.
+	 */
+	private static boolean isStillConflicted(Git git) throws Git.GitException, IOException {
+		for (String path : git.conflicted()) {
+			Path file = git.folder().resolve(path);
+			if (Files.isRegularFile(file)) {
+				for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+					if (line.startsWith("<<<<<<< ") || line.startsWith(">>>>>>> ") || line.equals("=======")) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Obtains the fixed prompt having the AI join {@link Git#MAIN}, which moved
+	 * on while the change was made, with the change, then tell the person what
+	 * changed on it, so they try it with their change before releasing again.
+	 *
+	 * @param folder Folder of the project, with the merge open.
+	 * @return Prompt, or <code>null</code> when nothing is to be joined.
+	 */
+	public static String joiningPrompt(Path folder) {
+		Git git = new Git(folder);
+		try {
+			if (!git.isMerging()) {
+				return null;
+			}
+			List<String> conflicted = git.conflicted();
+			List<String> live = new ArrayList<>();
+			if (git.has("MERGE_HEAD", CHANGES)) {
+				List<String> here = git.has("HEAD", CHANGES) ? git.folders("HEAD", CHANGES) : List.of();
+				for (String change : git.folders("MERGE_HEAD", CHANGES)) {
+					if (ID.matcher(change).matches() && !here.contains(change)) {
+						live.add(CHANGES + "/" + change + "/" + Release.RELEASE_FILE);
+					}
+				}
+			}
+			StringBuilder prompt = new StringBuilder();
+			prompt.append("The application's main moved on while this change was made, as other changes went live,")
+					.append(" in a way that could not be joined with this change by itself. Join them now.\n\n")
+					.append("Git marked where in each of these files:");
+			for (String path : conflicted) {
+				prompt.append("\n- ").append(path);
+			}
+			prompt.append("\n\nIn each, keep both what main now has and what this change does, then remove every")
+					.append(" mark Git left: the lines starting <<<<<<<, ======= and >>>>>>>. Then build the")
+					.append(" application, so it runs with both.\n\n");
+			if (!live.isEmpty()) {
+				prompt.append("What went live on main is described in:");
+				for (String path : live) {
+					prompt.append("\n- ").append(path);
+				}
+				prompt.append("\n\n");
+			}
+			prompt.append("Then tell the person, in plain words, what changed on main, and what to try in the")
+					.append(" application, so they see their change works with it before pressing Release again.");
+			return prompt.toString();
+		} catch (Git.GitException ex) {
 			return null;
 		}
 	}

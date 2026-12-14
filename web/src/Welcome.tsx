@@ -167,6 +167,7 @@ export function Welcome() {
         key={`${active}/${change?.id ?? ''}/${building ? 'building' : 'asking'}`}
         stage={change?.stage ?? null}
         firstBuild={change?.stage === 'prototyping' && change.building === true}
+        joining={change?.stage === 'prototyping' && change.joining === true}
         carried={change?.stage === 'released' ? null : carried}
         onCarried={() => setCarried(null)}
         earlier={continues ? shown.current.entries : []}

@@ -203,6 +203,23 @@ public class Release {
 		NOT_REVIEWED,
 
 		/**
+		 * {@link Git#MAIN} is still being joined with the change, so the person
+		 * tries it first.
+		 */
+		JOINING,
+
+		/**
+		 * What went live is being taken in, so the release starts once it is.
+		 */
+		SYNCING,
+
+		/**
+		 * The code is kept in AWS, so the person connects first, for the latest
+		 * code to be taken in before releasing. AWS's sign in is opened.
+		 */
+		NOT_CONNECTED,
+
+		/**
 		 * Git could not read the project.
 		 */
 		FAILED
@@ -548,6 +565,13 @@ public class Release {
 	 * could not be taken into the change.
 	 */
 	public static final String MAIN_CONFLICT = "main_conflict";
+
+	/**
+	 * {@link Git#MAIN} moved on in a way that could not be joined with the
+	 * change by itself, so the release goes back, with the merge left open for
+	 * the AI to join, and the person tries it before releasing again.
+	 */
+	public static final String JOINING_MAIN = "joining_main";
 
 	/**
 	 * Setting up the release pipeline in the person's AWS account.
@@ -902,6 +926,20 @@ public class Release {
 		 *         {@link #PUSH_FAILED}.
 		 */
 		Answer push(Path folder, String branch);
+
+		/**
+		 * Pushes a prototype's branch to where the code is kept, in the narrow
+		 * sign in, replacing what is kept of it, as only this computer works on
+		 * it and going back rewrites it.
+		 *
+		 * @param folder Folder of the project.
+		 * @param branch Branch of the prototype.
+		 * @return {@link Answer}, {@link #PUSHED}, {@link #NOT_CONNECTED} or
+		 *         {@link #PUSH_FAILED}.
+		 */
+		default Answer pushPrototype(Path folder, String branch) {
+			return this.push(folder, branch);
+		}
 
 		/**
 		 * Deletes a branch from where the code is kept, in the narrow sign in,
@@ -1981,6 +2019,17 @@ public class Release {
 							Change.CHANGES + "/" + id + "/" + Change.REQUIREMENTS_FILE)) {
 						return Status.NOT_PROTOTYPING;
 					}
+					if (this.syncing) {
+						return Status.SYNCING;
+					}
+					if (git.isMerging()) {
+						return Status.JOINING;
+					}
+					if ((pipeline(git) != null) && !this.live.isConnected()) {
+						// The latest code is taken in first, as another may have released
+						this.live.connect();
+						return Status.NOT_CONNECTED;
+					}
 					if (!isLargeWanted && size(git).isLarge()) {
 						return Status.LARGE_CHANGE;
 					}
@@ -2680,10 +2729,10 @@ public class Release {
 				git.commitAll("Keep what was tried of the change " + id + " before its release",
 						this.author(Person.OFFICEASSISTANT));
 			}
-			if ((stage == Stage.TESTS) && !carryOn
-					&& MAIN_CONFLICT.equals(this.takeKeptMainInto(folder, git, id))) {
-				// Moved on in a way that can not be taken in here
-				this.finish(folder, Outcome.WENT_BACK, Stage.TESTS, MAIN_CONFLICT);
+			String taken = ((stage == Stage.TESTS) && !carryOn) ? this.takeKeptMainInto(folder, git, id) : null;
+			if (taken != null) {
+				// Moved on in a way that is joined in prototyping first, or can not be
+				this.finish(folder, Outcome.WENT_BACK, Stage.TESTS, taken);
 				return;
 			}
 			for (; (stage != Stage.REVIEW) && (stage != Stage.GOING_LIVE)
@@ -3434,12 +3483,167 @@ public class Release {
 	}
 
 	/**
+	 * Whether what went live is being taken into the prototype, so nothing
+	 * else changes the project meanwhile.
+	 */
+	private volatile boolean syncing = false;
+
+	/**
+	 * Projects whose prototype took in what went live since OfficeAssistant
+	 * started.
+	 */
+	private final java.util.Set<Path> synced = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+	/**
+	 * When each project was last looked at to take in what went live, as it is
+	 * asked each time the page reads the projects.
+	 */
+	private final Map<Path, Long> syncLooked = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * How often a project is looked at to take in what went live.
+	 */
+	private volatile Duration syncEvery = Duration.ofSeconds(30);
+
+	/**
+	 * Sets how often a project is looked at to take in what went live, so
+	 * tests need not wait.
+	 *
+	 * @param every How often.
+	 * @return <code>this</code>.
+	 */
+	Release syncingEvery(Duration every) {
+		this.syncEvery = every;
+		return this;
+	}
+
+	/**
+	 * <p>
+	 * Takes in what went live, by anyone, into the change being prototyped,
+	 * once after OfficeAssistant starts, as soon as AWS is connected, so the
+	 * person tries their change with it. Asked often, it does nothing until
+	 * then.
+	 * <p>
+	 * Only a project whose code is kept in AWS, being prototyped, not being
+	 * released, nor joining, and while no AI turn is under way. {@link Git#MAIN}
+	 * here only moves forward, as switching branches would lose what is not
+	 * committed. Merged cleanly, the application is started again with it.
+	 * Conflicting, the merge is left open, so the AI joins them, as when the
+	 * release starts.
+	 *
+	 * @param folder Folder of the project worked on, or <code>null</code>.
+	 * @param isBusy Whether an AI turn is under way.
+	 */
+	public void syncPrototype(Path folder, java.util.function.BooleanSupplier isBusy) {
+		if ((folder == null) || this.synced.contains(folder) || !this.live.isConnected()
+				|| isBusy.getAsBoolean()) {
+			return;
+		}
+		long now = System.nanoTime();
+		Long looked = this.syncLooked.get(folder);
+		if ((looked != null) && ((now - looked) < this.syncEvery.toNanos())) {
+			return;
+		}
+		this.syncLooked.put(folder, now);
+		synchronized (this) {
+			if (this.running || this.syncing || !this.isPrototypeToSync(folder)) {
+				return;
+			}
+			this.synced.add(folder);
+			this.syncing = true;
+		}
+		this.executor.execute(() -> {
+			try {
+				this.takeInto(folder, isBusy);
+			} finally {
+				this.syncing = false;
+			}
+		});
+	}
+
+	/**
+	 * Indicates whether a project is being prototyped, with its code kept in
+	 * AWS, and nothing joining.
+	 */
+	private boolean isPrototypeToSync(Path folder) {
+		Git git = new Git(folder);
+		try {
+			return git.isRepository() && (pipeline(git) != null) && (reached(git) == null)
+					&& (Change.changeId(git.branch()) != null) && !git.isMerging();
+		} catch (Git.GitException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Takes what went live into the prototype.
+	 */
+	private void takeInto(Path folder, java.util.function.BooleanSupplier isBusy) {
+		Git git = new Git(folder);
+		try {
+			String fetched = this.live.fetch(folder);
+			if (FETCHED.equals(fetched) && !git.holds(KEPT_MAIN, Git.MAIN)) {
+				if (!git.holds(Git.MAIN, KEPT_MAIN)) {
+					// Both moved on, so joined as the release starts, where nothing is lost
+					System.err.println("main as kept in AWS and here both moved on, so is taken in at release");
+					return;
+				}
+				git.forward(Git.MAIN, KEPT_MAIN);
+			}
+			String changeBranch = git.branch();
+			if ((Change.changeId(changeBranch) == null) || git.holds(Git.MAIN, changeBranch)) {
+				return;
+			}
+			if (isBusy.getAsBoolean()) {
+				// Taken in next time it is asked
+				this.synced.remove(folder);
+				return;
+			}
+			if (git.mergeLeavingConflicts(Git.MAIN, "Take in main, which moved on while the change "
+					+ Change.changeId(changeBranch) + " was made", this.author(Person.OFFICEASSISTANT))) {
+				// The person tries their change with what went live
+				this.started();
+			}
+		} catch (Git.GitException | RuntimeException ex) {
+			System.err.println("What went live was not taken into the prototype: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Keeps the prototype's branch where the code is kept, once its code is
+	 * kept in AWS and AWS is connected, so it is not only on this computer.
+	 * Kept in the background, never stopping the person, and tried again with
+	 * the next prompt should it fail.
+	 *
+	 * @param folder Folder of the project.
+	 */
+	public void pushPrototype(Path folder) {
+		Git git = new Git(folder);
+		String branch;
+		try {
+			branch = git.branch();
+			if ((Change.changeId(branch) == null) || (pipeline(git) == null) || !this.live.isConnected()) {
+				return;
+			}
+		} catch (Git.GitException ex) {
+			return;
+		}
+		this.executor.execute(() -> {
+			Live.Answer pushed = this.live.pushPrototype(folder, branch);
+			if (!PUSHED.equals(pushed.status())) {
+				System.err.println("The prototype could not be kept in AWS: " + pushed.status());
+			}
+		});
+	}
+
+	/**
 	 * Takes a newer {@link Git#MAIN} into the change as its release starts, as
 	 * {@link #takeKeptMain(Path)}, merged in under OfficeAssistant, so no commit
 	 * of the person's is rewritten, and the release is made from it.
 	 *
-	 * @return <code>null</code> once taken in, or nothing to take in, else
-	 *         {@link #MAIN_CONFLICT}.
+	 * @return <code>null</code> once taken in, or nothing to take in,
+	 *         {@link #JOINING_MAIN} when it conflicts with the change, left open
+	 *         for the AI to join, else {@link #MAIN_CONFLICT}.
 	 */
 	private String takeKeptMainInto(Path folder, Git git, String id) throws Git.GitException {
 		if (MAIN_CONFLICT.equals(this.takeKeptMain(folder))) {
@@ -3453,8 +3657,11 @@ public class Release {
 			git.switchTo(changeBranch);
 		}
 		try {
-			git.merge(Git.MAIN, "Take in main, which moved on while the change " + id + " was made",
-					this.author(Person.OFFICEASSISTANT));
+			if (!git.mergeLeavingConflicts(Git.MAIN, "Take in main, which moved on while the change " + id
+					+ " was made", this.author(Person.OFFICEASSISTANT))) {
+				// Left open, so the AI joins them in prototyping, and the person tries it
+				return JOINING_MAIN;
+			}
 		} catch (Git.GitException ex) {
 			return MAIN_CONFLICT;
 		}

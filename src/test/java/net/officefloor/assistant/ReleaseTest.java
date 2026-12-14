@@ -1613,6 +1613,17 @@ public class ReleaseTest {
 			}
 		}
 
+		/**
+		 * Prototype branches kept, with their commit.
+		 */
+		private final List<String> prototypes = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		@Override
+		public Answer pushPrototype(Path folder, String branch) {
+			this.prototypes.add(branch + "@" + this.keep(folder, branch).address());
+			return new Answer(Release.PUSHED, null);
+		}
+
 		@Override
 		public String deleteBranch(Path folder, String branch) {
 			this.deleted.add(branch);
@@ -1982,23 +1993,161 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void mainKeptInAwsThatCanNotBeTakenInGoesBack() throws Exception {
+	public void mainKeptInAwsThatCanNotBeTakenInIsJoinedByTheAi() throws Exception {
 		StandInLive live = new StandInLive();
 		live.keptMain = this.keptInAws("pom.xml", "<project><!-- upgraded --></project>\n");
 		this.release.live(live);
-		String change = this.git("rev-parse", "change/" + ID).get(0);
 		this.ai = (instruction) -> new Release.Turn(null, "Done.");
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		Release.View view = this.release.view(this.project, PROJECT);
-		assertEquals(Arrays.asList("tests", "went_back", Release.MAIN_CONFLICT),
+		assertEquals(Arrays.asList("tests", "went_back", Release.JOINING_MAIN),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertTrue(this.instructions.isEmpty(), "Nothing asked of the AI");
+		assertTrue(this.instructions.isEmpty(), "Nothing asked of the release's AI");
+
+		// Back to prototyping, with the merge of main left open where it conflicts
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
-		assertEquals(List.of("Keep what was tried of the change " + ID + " before its release"),
+		Git git = new Git(this.project);
+		assertTrue(git.isMerging());
+		assertEquals(List.of("pom.xml"), git.conflicted());
+		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				Clock.systemUTC());
+		assertEquals(new Change.View("prototyping", ID, false, true), change.view(this.project));
+
+		// The AI is asked to join them, then say what changed for the person to try
+		String prompt = Change.joiningPrompt(this.project);
+		assertTrue(prompt.contains("\n- pom.xml"), prompt);
+		assertTrue(prompt.contains("tell the person, in plain words, what changed on main"), prompt);
+
+		// Not released until joined and tried
+		assertEquals(Release.Status.JOINING, this.release.start(this.project, PROJECT));
+
+		// Marks left, so not kept, and still joining
+		assertNull(change.keepPrompt(this.project, new Change.Prompt(Instant.now(), prompt, "Partly.")));
+		assertTrue(git.isMerging());
+
+		// Joined, so kept as a prompt, ending the merge
+		this.write("pom.xml", "<project><!-- orders --><!-- upgraded --></project>\n");
+		assertEquals("0003", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), prompt, "Joined.")));
+		assertFalse(git.isMerging());
+		assertEquals(List.of("Prompt 0003 of the change " + ID + ", joining main"),
 				this.git("log", "-1", "--format=%s"));
-		assertEquals(change, this.git("rev-parse", "change/" + ID + "~1").get(0), "Left as it was");
+		assertEquals(live.keptMain, this.git("rev-parse", "HEAD^2").get(0), "main taken in");
+		assertEquals(new Change.View("prototyping", ID, false, false), change.view(this.project));
 		assertTrue(this.git("status", "--porcelain").isEmpty());
+	}
+
+	/**
+	 * Keeps the code in AWS, as once the release pipeline is set up.
+	 */
+	private void pipelineOnMain() throws Exception {
+		boolean changed = !this.git("status", "--porcelain").isEmpty();
+		if (changed) {
+			this.git("stash", "--include-untracked", "--quiet");
+		}
+		this.git("switch", "--quiet", "main");
+		this.write(Release.PIPELINE_FILE,
+				"{\"version\":1,\"region\":\"eu-west-2\",\"repository\":\"shop\",\"operations\":1}\n");
+		this.git("add", Release.PIPELINE_FILE);
+		this.commit("Keep the code and its release pipeline in eu-west-2");
+		this.git("switch", "--quiet", "change/" + ID);
+		if (changed) {
+			this.git("stash", "pop", "--quiet");
+		}
+	}
+
+	@Test
+	public void prototypeKeptInAwsAfterEachPrompt() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		Change change = new Change(null, Person.of("jsmith", "Jo Smith", "assistant"), () -> "claude",
+				Clock.systemUTC()).pushWith(this.release::pushPrototype);
+
+		// Not kept in AWS yet, so only here
+		this.write("Orders.java", "orders\n");
+		assertEquals("0003", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "Orders.", "Done.")));
+		this.runCaptured();
+		assertTrue(live.prototypes.isEmpty());
+
+		// Kept in AWS, so each prompt's commit is kept there too
+		this.pipelineOnMain();
+		this.write("Orders.java", "orders, sorted\n");
+		assertEquals("0004", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "Sort.", "Done.")));
+		this.runCaptured();
+		assertEquals(List.of("change/" + ID + "@" + this.git("rev-parse", "HEAD").get(0)), live.prototypes);
+
+		// Not connected, so kept with a later prompt
+		live.connected = false;
+		this.write("Orders.java", "orders, sorted again\n");
+		assertEquals("0005", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "Again.", "Done.")));
+		this.runCaptured();
+		assertEquals(1, live.prototypes.size());
+	}
+
+	@Test
+	public void prototypeTakesInWhatWentLiveOnceConnected() throws Exception {
+		StandInLive live = new StandInLive();
+		live.connected = false;
+		this.release.live(live).syncingEvery(Duration.ZERO);
+		this.pipelineOnMain();
+		live.keptMain = this.keptInAws("UPGRADE.md", "Upgraded\n");
+		String change = this.git("rev-parse", "HEAD").get(0);
+		int started = this.after.get();
+
+		// Not connected, then busy, so nothing yet
+		this.release.syncPrototype(this.project, () -> false);
+		live.connected = true;
+		this.release.syncPrototype(this.project, () -> true);
+		this.runCaptured();
+		assertEquals(change, this.git("rev-parse", "HEAD").get(0));
+
+		// Connected and not busy, so taken in, and the application started again with it
+		this.release.syncPrototype(this.project, () -> false);
+		this.runCaptured();
+		assertEquals(live.keptMain, this.git("rev-parse", "main").get(0));
+		assertEquals(List.of("Take in main, which moved on while the change " + ID + " was made"),
+				this.git("log", "-1", "--format=%s"));
+		assertEquals(change, this.git("rev-parse", "HEAD^1").get(0));
+		assertEquals("Upgraded\n", this.read("UPGRADE.md"));
+		assertEquals(started + 1, this.after.get());
+
+		// Once only after starting
+		live.keptMain = this.keptInAws("UPGRADE.md", "Upgraded again\n");
+		this.release.syncPrototype(this.project, () -> false);
+		this.runCaptured();
+		assertEquals("Upgraded\n", this.read("UPGRADE.md"));
+	}
+
+	@Test
+	public void prototypeLeftJoiningWhenWhatWentLiveConflicts() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live).syncingEvery(Duration.ZERO);
+		this.pipelineOnMain();
+		live.keptMain = this.keptInAws("pom.xml", "<project><!-- upgraded --></project>\n");
+		this.release.syncPrototype(this.project, () -> false);
+		this.runCaptured();
+		Git git = new Git(this.project);
+		assertTrue(git.isMerging(), "Left for the AI to join");
+		assertEquals(List.of("pom.xml"), git.conflicted());
+		assertEquals(Release.Status.JOINING, this.release.start(this.project, PROJECT));
+	}
+
+	@Test
+	public void codeKeptInAwsConnectsBeforeReleasing() throws Exception {
+		StandInLive live = new StandInLive();
+		live.connected = false;
+		this.release.live(live);
+		this.pipelineOnMain();
+
+		// Connected first, so the latest code is taken in
+		assertEquals(Release.Status.NOT_CONNECTED, this.release.start(this.project, PROJECT));
+		assertEquals(1, live.connects.get(), "AWS's sign in opened");
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0), "Still prototyping");
+
+		// Connected, so it starts
+		live.connected = true;
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		this.runCaptured();
 	}
 
 	@Test

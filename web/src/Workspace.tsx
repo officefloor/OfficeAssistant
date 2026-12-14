@@ -286,6 +286,8 @@ interface WorkspaceProps {
   stage: Change['stage'] | null;
   // The requirements are taken with nothing yet built, so the AI is asked to build them
   firstBuild?: boolean;
+  // main moved on in a way that could not be joined with the change by itself, so the AI joins them
+  joining?: boolean;
   // What the person asked for after a release, to send once this conversation starts
   carried: string | null;
   onCarried: () => void;
@@ -298,7 +300,7 @@ interface WorkspaceProps {
   onStartChange: (text: string) => Promise<void>;
 }
 
-export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEntries, onStartChange }: WorkspaceProps) {
+export function Workspace({ stage, firstBuild, joining, carried, onCarried, earlier, onEntries, onStartChange }: WorkspaceProps) {
   const queryClient = useQueryClient();
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [entries, setEntries] = useState<Entry[]>(earlier);
@@ -752,10 +754,18 @@ export function Workspace({ stage, firstBuild, carried, onCarried, earlier, onEn
       // Already shown as said, in the conversation before the change started
       onCarried();
       void submit(carried, true);
-    } else if (sessionId && (stage === 'new' || stage === 'gathering' || firstBuild)) {
+    } else if (sessionId && !joining && (stage === 'new' || stage === 'gathering' || firstBuild)) {
       void openConversation();
     }
   }, [sessionId]);
+
+  // Back to prototyping as main could not be joined by itself, so the AI joins
+  // them, then says what changed for the person to try
+  useEffect(() => {
+    if (sessionId && joining) {
+      void openConversation();
+    }
+  }, [sessionId, joining]);
 
   useEffect(() => {
     onEntries(entries);

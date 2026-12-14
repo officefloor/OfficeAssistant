@@ -415,6 +415,23 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public Answer pushPrototype(Path folder, String branch) {
+		if (!this.isConnected()) {
+			return new Answer(Release.NOT_CONNECTED, null);
+		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.branch", branch);
+		properties.put("officebuild.force", "true");
+		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the prototype",
+				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
+		if ((outcome != null) && outcome.isSuccess()) {
+			return new Answer(Release.PUSHED, null);
+		}
+		System.err.println("The prototype's " + branch + " could not be kept: " + message(outcome));
+		return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.PUSH_FAILED, null);
+	}
+
+	@Override
 	public String deleteBranch(Path folder, String branch) {
 		if (!this.isConnected()) {
 			return Release.NOT_CONNECTED;

@@ -72,6 +72,7 @@ const RELEASE: Record<string, string> = {
   'tests/not_checked': 'The tests written could not be run to show they test your change.',
   'tests/check_failed': 'The tests written for your change did not pass.',
   'tests/main_conflict': 'Your code kept in your AWS account changed while you made your change, in a way that could not be joined with it.',
+  'tests/joining_main': 'Other changes went live while you made yours, and could not be joined with it by themselves. Your AI is joining them now, then tells you what changed, so you can try your change with them.',
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
   'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
@@ -108,6 +109,10 @@ const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, 
 export function releaseFailure(stage: unknown, status: unknown): string {
   const key = `${String(stage)}/${String(status)}`;
   const why = Object.hasOwn(RELEASE, key) ? RELEASE[key] : 'Your change could not be made ready to go live.';
+  if (key === 'tests/joining_main') {
+    // Nothing of the change was lost, and the person tries it with what went live
+    return `${why} Once you have tried it, press Release again.`;
+  }
   return `${why} ${isReviewed(stage) ? REVIEW_BACK : RELEASE_BACK}`;
 }
 
@@ -218,6 +223,16 @@ export function releaseRefused(reason: unknown): string {
   }
   if (reason === 'not_reviewed') {
     return 'Your fix is still being made or checked. Press Looks good, release once it is ready.';
+  }
+  if (reason === 'syncing') {
+    return 'What went live meanwhile is being brought into your change. Press Release again in a moment.';
+  }
+  if (reason === 'joining') {
+    return 'Your AI is still joining your change with what went live. Try it once it is done, then press Release again.';
+  }
+  if (reason === 'not_connected') {
+    return 'Your code is kept in AWS, so the latest of it is brought in before releasing. '
+      + 'A window has opened for you to sign in to AWS. Once you are signed in, press Release again.';
   }
   return 'Your change could not be released. Try again.';
 }

@@ -7,6 +7,7 @@ import java.io.InputStreamReader;
 import java.net.URLDecoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -175,6 +176,32 @@ public class AiSessionLogic {
 	 * Indicates whether the change's requirements are taken with nothing yet
 	 * built from them.
 	 */
+	/**
+	 * Obtains the prompt joining {@link Git#MAIN} with the change being
+	 * prototyped, when it moved on in a way that could not be joined by itself.
+	 *
+	 * @return Prompt, or <code>null</code> when nothing is to be joined.
+	 */
+	private static String joining() {
+		try {
+			Change.View change = Projects.get().view().change();
+			Path folder = Projects.get().activeFolder();
+			return ((change != null) && change.joining() && (folder != null)) ? Change.joiningPrompt(folder) : null;
+		} catch (RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Indicates whether the AI is working on a turn in any conversation, so
+	 * nothing changes the project under it.
+	 *
+	 * @return <code>true</code> if a turn is under way.
+	 */
+	public static boolean isAnyTurnRunning() {
+		return sessions.values().stream().anyMatch(AiSession::isTurning);
+	}
+
 	private static boolean isBuilding() {
 		try {
 			Change.View change = Projects.get().view().change();
@@ -196,9 +223,12 @@ public class AiSessionLogic {
 		JsonNode body = readBody(connection);
 		String id = text(body, "session");
 		boolean opening = (body != null) && body.path("opening").isBoolean() && body.path("opening").booleanValue();
-		// Opened once the requirements are taken, the AI builds them
-		boolean building = opening && isBuilding();
-		String prompt = building ? Change.BUILDING : opening ? Change.OPENING : text(body, "text");
+		// Opened once the requirements are taken, the AI builds them, or joins
+		// main, which moved on, with the change
+		String joining = opening ? joining() : null;
+		boolean building = opening && ((joining != null) || isBuilding());
+		String prompt = (joining != null) ? joining
+				: building ? Change.BUILDING : opening ? Change.OPENING : text(body, "text");
 		AiSession session = session(connection, id);
 		if (session == null) {
 			return;
@@ -455,6 +485,16 @@ public class AiSessionLogic {
 			this.given = given;
 			this.opening = false;
 			this.response.setLength(0);
+		}
+
+		/**
+		 * Indicates whether a turn is under way.
+		 *
+		 * @return <code>true</code> while the AI works on a prompt, or opens the
+		 *         conversation.
+		 */
+		synchronized boolean isTurning() {
+			return (this.prompt != null) || this.opening;
 		}
 
 		/**

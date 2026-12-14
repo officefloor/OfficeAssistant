@@ -44,6 +44,8 @@ public class ProjectsLogic {
 	 */
 	public void getProjects(ServerHttpConnection connection) throws IOException {
 		AiSessionLogic.writeJson(connection, 200, Projects.get().view());
+		// Once connected after starting, the prototype takes in what went live meanwhile
+		Release.get().syncPrototype(Projects.get().activeFolder(), AiSessionLogic::isAnyTurnRunning);
 	}
 
 	/**

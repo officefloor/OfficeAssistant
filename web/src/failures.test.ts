@@ -6,7 +6,9 @@ import {
   partsFilled,
   partsMade,
   pipelineStep,
+  releaseFailure,
   releasePaused,
+  releaseRefused,
   showsAwsSetup
 } from './failures';
 
@@ -93,5 +95,19 @@ describe('opening the live application', () => {
     expect(liveLink('http://example.com')).toBeNull();
     expect(liveLink('javascript:alert(1)')).toBeNull();
     expect(liveLink('not an address')).toBeNull();
+  });
+});
+
+describe('main moved on while the change was made', () => {
+  it('says the AI joins them, and to try it before releasing again', () => {
+    const words = releaseFailure('tests', 'joining_main');
+    expect(words).toContain('Your AI is joining them now');
+    expect(words).toContain('Once you have tried it, press Release again.');
+    expect(releaseRefused('joining')).toContain('still joining');
+    expect(releaseRefused('syncing')).toContain('Press Release again in a moment');
+  });
+
+  it('connects to AWS first, when the code is kept there', () => {
+    expect(releaseRefused('not_connected')).toContain('sign in to AWS');
   });
 });
