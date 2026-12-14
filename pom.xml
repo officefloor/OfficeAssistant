@@ -47,7 +47,7 @@
 		<!-- The AWS SDK, as OfficeBuild uses it -->
 		<aws-sdk-version>2.60.3</aws-sdk-version>
 		<compiler-version>3.16.0</compiler-version>
-		<surefire-version>3.6.1</surefire-version>
+		<surefire-version>3.7.0</surefire-version>
 		<jar-version>3.5.1</jar-version>
 		<dependency-version>3.11.0</dependency-version>
 		<exec-version>3.8.0</exec-version>
