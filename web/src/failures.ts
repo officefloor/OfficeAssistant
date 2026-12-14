@@ -293,6 +293,38 @@ export function attemptWords(stage: string | null | undefined, attempt: number):
     : `The last try did not pass, so trying again, ${attempt} of 3.`;
 }
 
+// The release's four stages, in order, each a quarter of its bar, with the
+// minutes a stage often takes, so the bar moves on slowly through its quarter
+const RELEASE_QUARTERS: Record<string, { step: number; minutes: number }> = {
+  tests: { step: 1, minutes: 10 },
+  clean_code: { step: 2, minutes: 10 },
+  security: { step: 3, minutes: 15 },
+  going_live: { step: 4, minutes: 15 }
+};
+
+// How far the release's bar is filled, as a percentage: a quarter for each
+// stage done, and within the stage's own quarter the parts AWS has made, or
+// else the time taken, slowing as it goes so it never reaches the next stage's
+// quarter before that stage starts. Final review is half way, as the first
+// two stages are done.
+export function releaseFilled(
+  stage: string | null | undefined,
+  stageSeconds: number,
+  made?: { done: number; of: number } | null
+): number {
+  if (stage === 'review') {
+    return 50;
+  }
+  const quarter = stage ? RELEASE_QUARTERS[stage] : undefined;
+  if (!quarter) {
+    return 0;
+  }
+  const within = made && made.of > 0
+    ? Math.min(1, made.done / made.of)
+    : 1 - Math.exp(-Math.max(0, stageSeconds) / (quarter.minutes * 60));
+  return 25 * (quarter.step - 1) + 25 * Math.min(0.95, Math.max(0.02, within));
+}
+
 // How far the progress bar is filled for the parts made, as a percentage, or
 // null when no parts are told, so the bar keeps sliding back and forth. A
 // sliver shows before the first part, so the bar is seen to be under way.

@@ -291,6 +291,74 @@ h1 {
   border-top: 1px solid var(--border);
 }
 
+/* The release's progress, above the box, so it is always in sight while
+   releasing: the stage of four, what it does, the time taken, and a bar a
+   quarter of which is each stage */
+.release-progress {
+  margin: 0 0 1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.release-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1rem;
+}
+
+.release-progress-stage {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.release-elapsed {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.release-progress .detail {
+  margin: 0.4rem 0;
+}
+
+.release-track {
+  margin-top: 0.6rem;
+}
+
+/* Paused, or waiting for AWS: the bar keeps where it is, and stops moving */
+.progress-fill.progress-still {
+  animation: none;
+}
+
+.release-progress .progress-fill.progress-made {
+  transition: width 1s linear;
+}
+
+.release-stages {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 0.4rem 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.release-stages li {
+  text-align: center;
+  opacity: 0.6;
+}
+
+.release-stages .release-stage-current {
+  font-weight: 700;
+  opacity: 1;
+}
+
+.release-stages .release-stage-done {
+  opacity: 0.85;
+}
+
 /* The box and its big buttons, one bar across the foot */
 .prompt-bar {
   display: flex;

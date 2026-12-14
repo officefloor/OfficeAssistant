@@ -52,6 +52,7 @@ import {
   turnFailure,
   attemptWords,
   partsFilled,
+  releaseFilled,
   partsMade,
   pipelineStep
 } from './failures';
@@ -144,13 +145,35 @@ function CancelMark() {
   );
 }
 
-// What each stage of the release does, so the wait says what is happening
-const RELEASE_STAGES: Record<string, { step: number; doing: string }> = {
-  tests: { step: 1, doing: 'Writing tests from what you asked for and what you tried…' },
-  clean_code: { step: 2, doing: 'Making your change again, cleanly…' },
-  security: { step: 3, doing: 'Checking your change is safe from attack, and fixing what is found…' },
-  going_live: { step: 4, doing: 'Putting your application on AWS, for everyone to use…' }
+// Each stage of the release, in order, with what it does, so the wait says
+// what is happening and why
+const RELEASE_STAGES: Record<string, { step: number; name: string; short: string; doing: string }> = {
+  tests: {
+    step: 1,
+    name: 'Writing tests',
+    short: 'Tests',
+    doing: 'Your AI writes tests from what you asked for and what you tried, so your application keeps working as it grows.'
+  },
+  clean_code: {
+    step: 2,
+    name: 'Making your change again, cleanly',
+    short: 'Made cleanly',
+    doing: 'Your AI makes your change again from what you tried, cleanly, so it stays easy to change.'
+  },
+  security: {
+    step: 3,
+    name: 'Checking your change is safe from attack',
+    short: 'Safe from attack',
+    doing: 'Your AI tries to break in to your application, and fixes what it finds.'
+  },
+  going_live: {
+    step: 4,
+    name: 'Going live',
+    short: 'Live',
+    doing: 'Your application is put on AWS, for everyone to use.'
+  }
 };
+const RELEASE_ORDER = ['tests', 'clean_code', 'security', 'going_live'];
 
 // How much of the change's code its tests ran, in words, when measured
 function coverageWords(coverage: Review['coverage']): string {
@@ -1074,6 +1097,13 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     ? { ...release.parts, words: partsMade(release.parts) }
     : pipeline;
   const filled = release?.outcome === 'running' ? partsFilled(made) : null;
+  // The release's progress, above the box, from Release pressed until it ends,
+  // apart from final review, where the person tries it
+  const progressShown = releasing && !finalReview && release?.outcome !== 'cancelling';
+  const progressRunning = release?.outcome === 'running';
+  const progressStep = release?.stage === 'review' ? 2.5 : (releaseStage?.step ?? 0);
+  const progressFilled = releaseFilled(release?.stage, progressRunning ? (release?.stageSeconds ?? 0) : 0,
+    progressRunning && filled !== null ? made : null);
   // The big button sends once there is something typed, or while listening,
   // and always where the browser can not record
   const sending = speaking || !recordable || prompt.trim() !== '';
@@ -1146,44 +1176,6 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               </div>
             </div>
           )}
-          {releasing && release?.outcome !== 'ready' && release?.outcome !== 'paused' && release?.outcome !== 'cancelling'
-            && release?.outcome !== 'needs_aws' && (
-            <div className="release-state">
-              <p className="detail">
-                {release?.stage === 'review' ? REVIEW_DOING : 'Getting your change ready to go live.'}
-                {releaseStage && ` Step ${releaseStage.step} of 4: ${releaseStage.doing}`}
-              </p>
-              {release?.outcome === 'running' && release.status !== 'busy' && (
-                <p className="detail release-doing">
-                  {releaseDoing(release.doing)} {clock(release.seconds)}
-                </p>
-              )}
-              {filled !== null && made && (
-                <p className="parts-made" aria-live="polite">
-                  {made.words}
-                </p>
-              )}
-              {release?.status === 'busy' ? (
-                <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
-              ) : release?.status === 'silent' ? (
-                <p className="detail">Your AI stopped answering for 5 minutes, so it was asked to carry on.</p>
-              ) : (
-                release && release.attempt > 1 && (
-                  <p className="detail">{attemptWords(release.stage, release.attempt)}</p>
-                )
-              )}
-              {filled !== null && made ? (
-                <div className="progress-track" role="progressbar" aria-label={made.words}
-                  aria-valuemin={0} aria-valuemax={made.of} aria-valuenow={made.done}>
-                  <div className="progress-fill progress-made" style={{ width: `${filled}%` }} />
-                </div>
-              ) : (
-                <div className="progress-track" role="progressbar" aria-label="Getting your change ready to go live">
-                  <div className="progress-fill" />
-                </div>
-              )}
-            </div>
-          )}
           {finalReview && (
             <div className="release-state final-review">
               <p className="detail">
@@ -1225,6 +1217,61 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       </div>
 
       <div className="workspace-prompt">
+        {progressShown && (
+          <section className="release-progress" aria-label="Release progress">
+            <div className="release-progress-head">
+              <h3 className="release-progress-stage">
+                {releaseStage
+                  ? `Stage ${releaseStage.step} of 4: ${releaseStage.name}`
+                  : release?.stage === 'review' ? 'Final review: checking your fix' : 'Getting your change ready to go live'}
+              </h3>
+              <span className="release-elapsed">
+                {progressRunning
+                  ? `Time elapsed ${clock(release?.runSeconds ?? 0)}`
+                  : release?.outcome === 'paused' ? 'Paused' : release?.outcome === 'needs_aws' ? 'Waiting for AWS' : ''}
+              </span>
+            </div>
+            <p className="detail release-stage-doing">
+              {releaseStage ? releaseStage.doing : release?.stage === 'review' ? REVIEW_DOING : 'Starting the release…'}
+            </p>
+            {progressRunning && release.status !== 'busy' && (
+              <p className="detail release-doing">
+                {releaseDoing(release.doing)} {clock(release.seconds)}
+              </p>
+            )}
+            {filled !== null && made && (
+              <p className="parts-made" aria-live="polite">
+                {made.words}
+              </p>
+            )}
+            {release?.status === 'busy' ? (
+              <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
+            ) : release?.status === 'silent' ? (
+              <p className="detail">Your AI stopped answering for 5 minutes, so it was asked to carry on.</p>
+            ) : (
+              progressRunning && release.attempt > 1 && (
+                <p className="detail">{attemptWords(release.stage, release.attempt)}</p>
+              )
+            )}
+            <div className="progress-track release-track" role="progressbar" aria-label="Release progress"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressFilled)}>
+              <div className={`progress-fill progress-made${progressRunning ? '' : ' progress-still'}`}
+                style={{ width: `${progressFilled}%` }} />
+            </div>
+            <ol className="release-stages">
+              {RELEASE_ORDER.map((id) => {
+                const step = RELEASE_STAGES[id].step;
+                const state = step < progressStep ? 'done' : step === progressStep ? 'current' : 'to-come';
+                return (
+                  <li key={id} className={`release-stage-${state}`}>
+                    {state === 'done' ? '✓ ' : ''}
+                    {RELEASE_STAGES[id].short}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
         {/* One bar across the foot: the box, then one big button. It is Speak
             while the box is empty, and Send once there is something to send.
             While listening it is Send, right under the pointer that pressed

@@ -17,7 +17,7 @@ OfficeAssistant is always in one of these states, known from the application's G
 | New | The first change of a new project, with its questions not yet answered | Questions about what to build |
 | Gathering | A change after a release, with its questions not yet answered | Questions about the new feature or the fix |
 | Prototyping | A change is under way, with its questions answered, not released | The application running, and the prompt |
-| Releasing | The person is happy, and the release run is going | A progress bar, no prompt, and Cancel. When paused, what to do, Carry on and Cancel |
+| Releasing | The person is happy, and the release run is going | Its progress above the box: the stage of four and what it does, what is being done now, the time taken, and a bar a quarter of which is each stage, moving on slowly through it. No prompt, and Cancel. When paused, what to do, Carry on and Cancel |
 | Final review | The change made again cleanly is running for a last look, before its security check | The application running, and a choice to release or ask for a fix |
 | Going live | The release is deploying to AWS | A progress bar |
 | Released | The last change is live, with nothing under way | Suggestions from how people use it, what it costs, and the prompt |

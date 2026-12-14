@@ -383,6 +383,10 @@ export interface Release {
   parts?: { done: number; of: number } | null;
   // While going live: whether the AI is answering the person's Get Advice
   advising?: boolean;
+  // While running: the seconds the stage has taken in this run, all its tries together
+  stageSeconds?: number;
+  // While running: the seconds this run has taken
+  runSeconds?: number;
 }
 
 // Why advice could not be asked for: 'not_going_live', 'advising' or 'failed'

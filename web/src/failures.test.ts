@@ -7,6 +7,7 @@ import {
   partsMade,
   pipelineStep,
   releaseFailure,
+  releaseFilled,
   releasePaused,
   releaseRefused,
   showsAwsSetup
@@ -116,5 +117,33 @@ describe('one change released at a time', () => {
   it('says another is going live, and when it was taken', () => {
     expect(releaseRefused('release_deploying')).toContain('Press Release again once it is live');
     expect(releaseFailure('clean_code', 'release_taken')).toContain('released in place of yours');
+  });
+});
+
+describe("the release's bar", () => {
+  it('fills a quarter for each stage done', () => {
+    expect(releaseFilled('tests', 0)).toBeCloseTo(0.5);
+    expect(releaseFilled('clean_code', 0)).toBeCloseTo(25.5);
+    expect(releaseFilled('review', 0)).toBe(50);
+    expect(releaseFilled('security', 0)).toBeCloseTo(50.5);
+    expect(releaseFilled('going_live', 0)).toBeCloseTo(75.5);
+  });
+
+  it('moves on slowly through its quarter, never reaching the next', () => {
+    const minute = releaseFilled('tests', 60);
+    const tenMinutes = releaseFilled('tests', 600);
+    expect(minute).toBeGreaterThan(0.5);
+    expect(tenMinutes).toBeGreaterThan(minute);
+    expect(releaseFilled('tests', 100_000)).toBeCloseTo(23.75);
+  });
+
+  it('fills going live by the parts AWS has made', () => {
+    expect(releaseFilled('going_live', 0, { done: 2, of: 4 })).toBeCloseTo(87.5);
+    expect(releaseFilled('going_live', 0, { done: 4, of: 4 })).toBeCloseTo(98.75);
+  });
+
+  it('is empty with no stage', () => {
+    expect(releaseFilled(null, 30)).toBe(0);
+    expect(releaseFilled('ready', 30)).toBe(0);
   });
 });

@@ -378,6 +378,9 @@ public class ReleaseTest {
 		assertEquals(List.of(List.of(), List.of("I am writing a test of the orders."),
 				List.of("I am writing a test of the orders.")), shown.subList(0, 3).stream().map(Release.View::said).toList());
 		assertTrue(shown.stream().allMatch((view) -> view.seconds() >= 0));
+		// The stage's time takes in all its tries, and the run's all its stages
+		assertTrue(shown.stream()
+				.allMatch((view) -> (view.runSeconds() >= view.stageSeconds()) && (view.stageSeconds() >= view.seconds())));
 
 		// OfficeAssistant checking what the AI did
 		assertEquals(Release.CHECKING, this.shownWhileChecking.get(0).doing());
@@ -392,7 +395,8 @@ public class ReleaseTest {
 		// Once ended, nothing is being done, and all that was said is still there to show
 		Release.View ended = this.release.view(this.project, PROJECT);
 		assertEquals("went_back", ended.outcome());
-		assertEquals(Arrays.asList(null, 0L), Arrays.asList(ended.doing(), ended.seconds()));
+		assertEquals(Arrays.asList(null, 0L, 0L, 0L),
+				Arrays.asList(ended.doing(), ended.seconds(), ended.stageSeconds(), ended.runSeconds()));
 		assertEquals(List.of("I am writing a test of the orders.", "I am writing a test of the orders.",
 				"I am writing a test of the orders."), ended.said());
 

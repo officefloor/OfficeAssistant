@@ -329,9 +329,35 @@ public class Release {
 	 *                shows it is moving on.
 	 * @param parts   While deploying, how many of the parts AWS is making are
 	 *                made, or <code>null</code>.
+	 * @param advising Whether the AI is answering the person's Get Advice.
+	 * @param stageSeconds While running, the seconds the stage has taken in this
+	 *                run, all its tries together, so the page's bar never goes
+	 *                back for a new try.
+	 * @param runSeconds While running, the seconds this run has taken.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
-			String doing, List<String> said, long seconds, Parts parts, boolean advising) {
+			String doing, List<String> said, long seconds, Parts parts, boolean advising, long stageSeconds,
+			long runSeconds) {
+
+		/**
+		 * Instantiate, with no times of the stage and run.
+		 *
+		 * @param run      Number of the run.
+		 * @param stage    {@link Stage} in lower case, or <code>null</code>.
+		 * @param attempt  Try of the stage.
+		 * @param outcome  {@link Outcome} in lower case.
+		 * @param status   Fixed status, or <code>null</code>.
+		 * @param message  What the AI last said, or <code>null</code>.
+		 * @param doing    What is being done, or <code>null</code>.
+		 * @param said     All the AI said in the latest run.
+		 * @param seconds  Seconds this try has taken.
+		 * @param parts    {@link Parts} being made, or <code>null</code>.
+		 * @param advising Whether the AI is answering the person's Get Advice.
+		 */
+		public View(long run, String stage, int attempt, String outcome, String status, String message,
+				String doing, List<String> said, long seconds, Parts parts, boolean advising) {
+			this(run, stage, attempt, outcome, status, message, doing, said, seconds, parts, advising, 0, 0);
+		}
 
 		/**
 		 * Instantiate, not advising.
@@ -1857,6 +1883,16 @@ public class Release {
 	private long tryStarted = System.currentTimeMillis();
 
 	/**
+	 * When this stage started in this run, in milliseconds.
+	 */
+	private long stageStarted = System.currentTimeMillis();
+
+	/**
+	 * When this run started, in milliseconds.
+	 */
+	private long runStarted = System.currentTimeMillis();
+
+	/**
 	 * Told what the AI does during its turn.
 	 */
 	private final Activity activity = new Activity() {
@@ -2335,11 +2371,13 @@ public class Release {
 	 */
 	private synchronized View current() {
 		boolean isRunning = this.outcome == Outcome.RUNNING;
+		long now = System.currentTimeMillis();
 		return new View(this.run, (this.stage == null) ? null : this.stage.id(), this.attempt,
 				this.outcome.name().toLowerCase(Locale.ROOT), this.status, this.message, isRunning ? this.doing : null,
-				List.copyOf(this.saidInRun),
-				isRunning ? Math.max(0, (System.currentTimeMillis() - this.tryStarted) / 1000) : 0,
-				isRunning ? this.parts : null, this.advising);
+				List.copyOf(this.saidInRun), isRunning ? Math.max(0, (now - this.tryStarted) / 1000) : 0,
+				isRunning ? this.parts : null, this.advising,
+				isRunning ? Math.max(0, (now - this.stageStarted) / 1000) : 0,
+				isRunning ? Math.max(0, (now - this.runStarted) / 1000) : 0);
 	}
 
 	/**
@@ -2389,6 +2427,9 @@ public class Release {
 		this.attempt = from.attempt();
 		this.outcome = Outcome.RUNNING;
 		this.status = from.failed();
+		this.runStarted = System.currentTimeMillis();
+		this.stageStarted = this.runStarted;
+		this.tryStarted = this.runStarted;
 	}
 
 	/**
@@ -2602,6 +2643,9 @@ public class Release {
 			// A new try, so shown afresh
 			this.tryStarted = System.currentTimeMillis();
 			this.doing = null;
+		}
+		if (stage != this.stage) {
+			this.stageStarted = this.tryStarted;
 		}
 		this.stage = stage;
 		this.attempt = attempt;
