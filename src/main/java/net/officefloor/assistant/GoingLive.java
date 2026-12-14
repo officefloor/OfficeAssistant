@@ -399,6 +399,11 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public void handBack() {
+		WebMcp.get().handBack();
+	}
+
+	@Override
 	public Answer push(Path folder, String branch) {
 		return this.push(folder, branch, false);
 	}

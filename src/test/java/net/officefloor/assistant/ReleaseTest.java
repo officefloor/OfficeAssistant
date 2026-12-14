@@ -1513,6 +1513,16 @@ public class ReleaseTest {
 
 		private final java.util.concurrent.atomic.AtomicInteger setUps = new java.util.concurrent.atomic.AtomicInteger();
 
+		/**
+		 * Whether the person was given the web window, for a page in AWS.
+		 */
+		private volatile boolean windowGiven = false;
+
+		/**
+		 * Times the web window was handed back, should it have been given.
+		 */
+		private final AtomicInteger handedBack = new AtomicInteger();
+
 		private final List<String> pushes = new ArrayList<>(), pushed = new ArrayList<>();
 
 		/**
@@ -1611,7 +1621,15 @@ public class ReleaseTest {
 		@Override
 		public String investigate(Path folder) {
 			this.investigations.incrementAndGet();
+			// The page in AWS opened for the person, giving them the web window
+			this.windowGiven = true;
 			return this.investigates;
+		}
+
+		@Override
+		public void handBack() {
+			this.handedBack.incrementAndGet();
+			this.windowGiven = false;
 		}
 
 		@Override
@@ -1888,9 +1906,59 @@ public class ReleaseTest {
 
 		// Seen as it moves on, each shown after it is read
 		assertEquals(Arrays.asList(Release.DEPLOY_STARTING, Release.DEPLOY_STARTING, Release.DEPLOY_STARTING,
-				Release.DEPLOY_VERSION, "deploy_application"), shown.stream().map(Release.View::doing).toList());
+				Release.DEPLOY_VERSION, Release.DEPLOY_APPLICATION), shown.stream().map(Release.View::doing).toList());
+		// Counted as one with keeping the code, the pipeline set up before
+		assertEquals(List.of(new Release.Parts(1, 4), new Release.Parts(1, 4), new Release.Parts(1, 4),
+				new Release.Parts(2, 4), new Release.Parts(3, 4)), shown.stream().map(Release.View::parts).toList());
 		assertEquals(1, live.starts.get(), "Started here, as a push starts none");
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void goingLiveCountsItsStepsAsOne() throws Exception {
+		List<Release.Parts> shown = new ArrayList<>();
+		StandInLive live = new StandInLive() {
+			@Override
+			public SetUp setUp(Path folder, Release.Made made) {
+				for (int done = 0; done <= 11; done++) {
+					made.parts(done, 11);
+					shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT).parts());
+				}
+				return super.setUp(folder, made);
+			}
+
+			@Override
+			public Answer push(Path folder, String branch) {
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT).parts());
+				return super.push(folder, branch);
+			}
+
+			@Override
+			public Run run(Path folder, String commit, boolean start) {
+				Run run = super.run(folder, commit, start);
+				shown.add(ReleaseTest.this.release.view(ReleaseTest.this.project, PROJECT).parts());
+				return run;
+			}
+		};
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		live.progress.addAll(List.of(new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_CHECK_VERSION),
+				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY)));
+		this.release.live(live);
+		this.release.following(Duration.ofMillis(1), Duration.ZERO);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+
+		// The pipeline's 11 parts, then keeping the code and the pipeline's 3 steps, as one count of 15
+		assertTrue(shown.stream().allMatch((parts) -> (parts != null) && (parts.of() == 15)), "One count: " + shown);
+		assertEquals(new Release.Parts(0, 15), shown.get(0));
+		assertEquals(new Release.Parts(11, 15), shown.get(11));
+		assertEquals(new Release.Parts(14, 15), shown.get(shown.size() - 1));
+		for (int i = 1; i < shown.size(); i++) {
+			assertTrue(shown.get(i).done() >= shown.get(i - 1).done(), "Never back: " + shown);
+		}
 	}
 
 	@Test
@@ -1962,6 +2030,8 @@ public class ReleaseTest {
 		this.release.live(live);
 		this.ready();
 
+		int handedBack = live.handedBack.get();
+
 		// Not set up, so the AI looks into why, and the person waits
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
@@ -1975,6 +2045,7 @@ public class ReleaseTest {
 				"Never has the person delete their code");
 		assertTrue(live.pushed.isEmpty());
 		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0), "Release kept");
+		assertTrue(live.windowGiven, "The person has the web window while paused, to change it in AWS");
 
 		// Tried again, and looked into again
 		this.release.start(this.project, PROJECT);
@@ -1983,13 +2054,18 @@ public class ReleaseTest {
 		assertEquals(2, live.setUps.get());
 		assertEquals(2, live.investigations.get());
 		assertEquals(1, live.investigationsEnded.get(), "Ended as tried again");
+		assertTrue(live.windowGiven, "Given again, as looked into again");
 
-		// Changed by the person, so set up, then live
+		assertEquals(handedBack + 2, live.handedBack.get(), "Handed back as each run started, then given again");
+
+		// Changed by the person, so set up, then live, and the web window handed back
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(3, live.setUps.get());
 		assertEquals(2, live.investigationsEnded.get());
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertFalse(live.windowGiven, "Handed back once live");
+		assertEquals(handedBack + 4, live.handedBack.get(), "As tried again, and once live");
 	}
 
 	@Test

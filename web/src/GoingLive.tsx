@@ -14,7 +14,8 @@ import { administratorRefused, needsAws, AWS_SETUP_VIDEO } from './failures';
 import { regionName, suggestRegion } from './regions';
 
 // While going live waits for AWS, its sign in is already open. This only opens
-// it again, should the person have closed it, and shows the wait is moving.
+// it again, should the person have closed it. It is shown in the release's
+// progress, whose bar is greyed while it waits for the person.
 export function ConnectAws() {
   const queryClient = useQueryClient();
   const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 }).data;
@@ -28,9 +29,6 @@ export function ConnectAws() {
   return (
     <div className="connect-aws">
       {aws && awsSignInAs(aws) && <p className="detail">{awsSignInAs(aws)}</p>}
-      <div className="progress-track" role="progressbar" aria-label="Waiting for you to sign in to AWS">
-        <div className="progress-fill" />
-      </div>
       {aws?.state === 'failed' && <p className="detail">AWS was not connected.</p>}
       <button type="button" className="secondary" disabled={connect.isPending} onClick={() => connect.mutate()}>
         Open AWS's sign in again

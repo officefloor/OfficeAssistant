@@ -44,7 +44,7 @@ import {
   AWS_SETUP_VIDEO,
   releaseCancelled,
   cancelWarning,
-  releaseLive,
+  RELEASE_LIVE,
   FINAL_REVIEW,
   FIX_CHECKED,
   releaseRefused,
@@ -54,7 +54,7 @@ import {
   partsFilled,
   releaseFilled,
   partsMade,
-  pipelineStep
+  liveLink
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -529,17 +529,15 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     }
     // What to do next, said as any answer is, as the person must act
     if (release.outcome === 'live') {
-      // Said once where it is live is known
+      // Where it is live is read again for the live panel, with its link
       void queryClient.invalidateQueries({ queryKey: ['live'] });
-      void fetchLive().then((live) => {
-        const text = releaseLive(live?.address ?? null);
-        const key = String(nextKey.current++);
-        setEntries((current) => [...current, { key, kind: 'answer', text }]);
-        if (isReadingAloud()) {
-          following.current = true;
-          say(text, followReading(() => shownEntries.current.get(key)));
-        }
-      });
+      const text = RELEASE_LIVE;
+      const key = String(nextKey.current++);
+      setEntries((current) => [...current, { key, kind: 'answer', text }]);
+      if (isReadingAloud()) {
+        following.current = true;
+        say(text, followReading(() => shownEntries.current.get(key)));
+      }
     }
     const next = release.outcome === 'ready' && release.stage === 'review'
         ? releaseSeenStage.current === 'review' ? FIX_CHECKED : FINAL_REVIEW
@@ -1090,17 +1088,21 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   // Cancelled from where Release was, while running or paused
   const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
-  // While AWS makes a stack's parts, the bar fills as they are made, and while
-  // its release pipeline runs, as each of its steps is done
-  const pipeline = pipelineStep(release?.doing);
+  // While going live, its steps are counted as one: the parts of the release
+  // pipeline AWS sets up, then keeping the code and the pipeline's own steps
   const made = release?.parts && release.parts.of > 0
     ? { ...release.parts, words: partsMade(release.parts) }
-    : pipeline;
+    : null;
   const filled = release?.outcome === 'running' ? partsFilled(made) : null;
   // The release's progress, above the box, from Release pressed until it ends,
-  // apart from final review, where the person tries it
-  const progressShown = releasing && !finalReview && release?.outcome !== 'cancelling';
+  // greyed in final review, as it waits for the person to carry it on
+  const progressShown = releasing && release?.outcome !== 'cancelling';
   const progressRunning = release?.outcome === 'running';
+  // Waiting for the person to sign in to AWS, to go live or to carry on
+  const waitingForAws = (release?.outcome === 'needs_aws' && release.status !== 'no_region')
+    || (release?.outcome === 'paused' && release.status === 'not_connected');
+  // Waiting for the person, so the bar is greyed and still
+  const progressWaiting = finalReview || waitingForAws;
   const progressStep = release?.stage === 'review' ? 2.5 : (releaseStage?.step ?? 0);
   const progressFilled = releaseFilled(release?.stage, progressRunning ? (release?.stageSeconds ?? 0) : 0,
     progressRunning && filled !== null ? made : null);
@@ -1158,7 +1160,6 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           {releasing && release?.outcome === 'paused' && (
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
-              {release.status === 'not_connected' && <ConnectAws />}
               {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
                 <p className="detail">
                   <a href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
@@ -1166,7 +1167,6 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               )}
             </div>
           )}
-          {releasing && release?.outcome === 'needs_aws' && <GoingLive release={release} />}
           {!releasing && live?.administratorNeeded && <FirstAdministrator />}
           {releasing && release?.outcome === 'cancelling' && (
             <div className="release-state">
@@ -1217,27 +1217,58 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       </div>
 
       <div className="workspace-prompt">
+        {stage === 'released' && !progressShown && (
+          <section className="release-progress release-live" aria-label="Your change is live">
+            <div className="release-progress-head">
+              <h3 className="release-progress-stage">Your change is live</h3>
+              <span className="release-elapsed">Released</span>
+            </div>
+            <p className="detail">Your change is live, for everyone to use.</p>
+            {liveLink(live?.address) && (
+              <p className="detail">
+                <a className="live-link" href={liveLink(live?.address) ?? undefined} target="_blank" rel="noopener noreferrer">
+                  Open your live website
+                </a>{' '}
+                <span className="live-address">{live?.address}</span>
+              </p>
+            )}
+            <div className="progress-track release-track" role="progressbar" aria-label="Released"
+              aria-valuemin={0} aria-valuemax={100} aria-valuenow={100}>
+              <div className="progress-fill progress-made progress-still progress-done" style={{ width: '100%' }} />
+            </div>
+            <ol className="release-stages">
+              {RELEASE_ORDER.map((id) => (
+                <li key={id} className="release-stage-done">✓ {RELEASE_STAGES[id].short}</li>
+              ))}
+            </ol>
+          </section>
+        )}
         {progressShown && (
           <section className="release-progress" aria-label="Release progress">
             <div className="release-progress-head">
               <h3 className="release-progress-stage">
                 {releaseStage
                   ? `Stage ${releaseStage.step} of 4: ${releaseStage.name}`
-                  : release?.stage === 'review' ? 'Final review: checking your fix' : 'Getting your change ready to go live'}
+                  : finalReview
+                    ? 'Final review, before stage 3 of 4'
+                    : release?.stage === 'review' ? 'Final review: checking your fix' : 'Getting your change ready to go live'}
               </h3>
               <span className="release-elapsed">
                 {progressRunning
                   ? `Time elapsed ${clock(release?.runSeconds ?? 0)}`
+                  : progressWaiting ? 'Waiting for you'
                   : release?.outcome === 'paused' ? 'Paused' : release?.outcome === 'needs_aws' ? 'Waiting for AWS' : ''}
               </span>
             </div>
             <p className="detail release-stage-doing">
-              {releaseStage ? releaseStage.doing : release?.stage === 'review' ? REVIEW_DOING : 'Starting the release…'}
+              {releaseStage
+                ? releaseStage.doing
+                : finalReview
+                  ? 'Waiting for you to continue the release. Try your change, ask for a fix, or press Looks good, release.'
+                  : release?.stage === 'review' ? REVIEW_DOING : 'Starting the release…'}
             </p>
             {progressRunning && release.status !== 'busy' && (
-              <p className="detail release-doing">
-                {releaseDoing(release.doing)} {clock(release.seconds)}
-              </p>
+              <p className="detail release-doing">{releaseDoing(release.doing)}</p>
             )}
             {filled !== null && made && (
               <p className="parts-made" aria-live="polite">
@@ -1253,7 +1284,12 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                 <p className="detail">{attemptWords(release.stage, release.attempt)}</p>
               )
             )}
-            <div className="progress-track release-track" role="progressbar" aria-label="Release progress"
+            {release?.outcome === 'needs_aws' && <GoingLive release={release} />}
+            {release?.outcome === 'paused' && release.status === 'not_connected' && <ConnectAws />}
+            <div className={`progress-track release-track${progressWaiting ? ' release-waiting' : ''}`} role="progressbar"
+              aria-label={finalReview
+                ? 'Waiting for you to continue the release'
+                : waitingForAws ? 'Waiting for you to sign in to AWS' : 'Release progress'}
               aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progressFilled)}>
               <div className={`progress-fill progress-made${progressRunning ? '' : ' progress-still'}`}
                 style={{ width: `${progressFilled}%` }} />

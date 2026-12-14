@@ -327,9 +327,33 @@ h1 {
   margin-top: 0.6rem;
 }
 
+/* Released: the bar full, in the colour of tests that passed */
+.progress-fill.progress-done {
+  background-color: var(--ok);
+  background-image: none;
+}
+
+/* Released: its live website, opened in a new tab */
+.release-live .live-link {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.release-live .live-address {
+  color: var(--muted);
+  word-break: break-all;
+}
+
 /* Paused, or waiting for AWS: the bar keeps where it is, and stops moving */
 .progress-fill.progress-still {
   animation: none;
+}
+
+/* Final review: greyed, as it waits for the person to carry it on */
+.release-waiting .progress-fill {
+  background-color: var(--muted);
+  background-image: none;
+  opacity: 0.45;
 }
 
 .release-progress .progress-fill.progress-made {

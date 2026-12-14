@@ -154,12 +154,13 @@ public class WebWindow extends DisplayWindow {
 	/**
 	 * Opens a page for the person, such as AWS's sign in, opening the window if
 	 * not open, and brings it in front. The person then has the window, and the
-	 * AI only sees it, until they press Done.
+	 * AI only sees it, until they press Done, or it is handed back as what it was
+	 * opened for is over.
 	 *
 	 * @param address Address of the page.
 	 */
 	public void openPage(String address) {
-		WebMcp.get().personHas();
+		WebMcp.get().gave();
 		synchronized (this) {
 			if (!this.isOpen()) {
 				this.show(List.of(), address);

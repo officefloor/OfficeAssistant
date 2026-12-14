@@ -455,6 +455,38 @@ public class WebMcpTest {
 	}
 
 	@Test
+	public void givenByOfficeAssistantIsHandedBackOnceOver() {
+		WebMcp mcp = this.mcp();
+
+		// Given for a page OfficeAssistant opened, so handed back once over
+		mcp.gave();
+		assertTrue(mcp.isTakeOver(), "The page offers Done");
+		mcp.handBack();
+		assertFalse(mcp.isTakeOver(), "Handed back");
+
+		// Taken by pressing Browse the web, so the person's until Done
+		mcp.personHas();
+		mcp.gave();
+		mcp.handBack();
+		assertTrue(mcp.isTakeOver(), "Still the person's");
+		mcp.done();
+		assertFalse(mcp.isTakeOver());
+
+		// Given, then taken, so the person's until Done
+		mcp.gave();
+		mcp.personHas();
+		mcp.handBack();
+		assertTrue(mcp.isTakeOver(), "Taken by the person");
+		mcp.done();
+
+		// Given, then Done, so nothing more to hand back
+		mcp.gave();
+		mcp.done();
+		mcp.handBack();
+		assertFalse(mcp.isTakeOver());
+	}
+
+	@Test
 	public void onlySeenWhileThePersonHasIt() {
 		this.showing("https://acme.example/", "https://acme.example/about");
 		WebMcp mcp = this.mcp();

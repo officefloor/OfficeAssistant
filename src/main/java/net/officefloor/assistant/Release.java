@@ -698,6 +698,11 @@ public class Release {
 	public static final String DEPLOY_VERSION = "deploy_version";
 
 	/**
+	 * The release pipeline deploys the application.
+	 */
+	public static final String DEPLOY_APPLICATION = "deploy_application";
+
+	/**
 	 * Value of {@link #TRAILER} on the commit choosing the Region.
 	 */
 	static final String REGION = "region";
@@ -926,6 +931,15 @@ public class Release {
 		 */
 		default void endInvestigation() {
 			// Nothing open
+		}
+
+		/**
+		 * Hands the web window back to the AI, should OfficeAssistant have given
+		 * it to the person for the release, such as to change something in AWS.
+		 * One the person took by pressing Browse the web stays theirs.
+		 */
+		default void handBack() {
+			// Nothing given
 		}
 
 		/**
@@ -2435,6 +2449,9 @@ public class Release {
 		this.runStarted = System.currentTimeMillis();
 		this.stageStarted = this.runStarted;
 		this.tryStarted = this.runStarted;
+		// Pressed on, such as Try again once what was asked in AWS is done, so the
+		// web window given for it is the AI's again
+		this.live.handBack();
 	}
 
 	/**
@@ -2658,20 +2675,50 @@ public class Release {
 	}
 
 	/**
-	 * Notes what is being done in this try.
+	 * Going live's steps after the release pipeline is set up, in order: keeping
+	 * the code, then the pipeline's run starting, checking its version, and
+	 * deploying the application.
+	 */
+	private static final List<String> GOING_LIVE_STEPS = List.of(KEEPING_CODE, DEPLOY_STARTING, DEPLOY_VERSION,
+			DEPLOY_APPLICATION);
+
+	/**
+	 * Parts of the release pipeline set up as going live, so its steps after
+	 * follow on from them, as one count.
+	 */
+	private int setUpParts = 0;
+
+	/**
+	 * Notes what is being done in this try. Going live's steps are counted as
+	 * one: the parts of the release pipeline set up, then each of
+	 * {@link #GOING_LIVE_STEPS}.
 	 */
 	private synchronized void doing(String doing) {
-		if (!java.util.Objects.equals(doing, this.doing)) {
+		if (SETTING_UP.equals(doing) && !SETTING_UP.equals(this.doing)) {
+			this.setUpParts = 0;
+		}
+		int step = (doing == null) ? -1 : GOING_LIVE_STEPS.indexOf(doing);
+		if (step >= 0) {
+			Parts at = new Parts(this.setUpParts + step, this.setUpParts + GOING_LIVE_STEPS.size());
+			if ((this.parts == null) || (this.parts.of() != at.of()) || (this.parts.done() <= at.done())) {
+				this.parts = at; // never back, should the pipeline say an earlier step again
+			}
+		} else if (!java.util.Objects.equals(doing, this.doing)) {
 			this.parts = null; // the parts were of what was done before
 		}
 		this.doing = doing;
 	}
 
 	/**
-	 * Notes how many parts of what is being done are made.
+	 * Notes how many parts of the release pipeline are set up, counted with
+	 * going live's steps after it. Set up again once its code was found deleted,
+	 * the count stays at keeping the code, so it never goes back.
 	 */
 	private synchronized void parts(int done, int of) {
-		this.parts = new Parts(done, of);
+		if (SETTING_UP.equals(this.doing)) {
+			this.setUpParts = of;
+			this.parts = new Parts(done, of + GOING_LIVE_STEPS.size());
+		}
 	}
 
 	/**
@@ -2718,6 +2765,8 @@ public class Release {
 	 */
 	private void finish(Path folder, Outcome outcome, Stage stage, String status) {
 		this.serve(folder, false);
+		// The release is over, so the web window given for it is the AI's again
+		this.live.handBack();
 		this.ended(outcome, stage, status);
 	}
 
@@ -3540,7 +3589,7 @@ public class Release {
 			Duration taken = Duration.ofNanos(System.nanoTime() - started);
 			if (RUN_RUNNING.equals(run.run())) {
 				this.doing(ACTION_CHECK_VERSION.equals(run.action()) ? DEPLOY_VERSION
-						: ACTION_DEPLOY.equals(run.action()) ? "deploy_application" : DEPLOY_STARTING);
+						: ACTION_DEPLOY.equals(run.action()) ? DEPLOY_APPLICATION : DEPLOY_STARTING);
 			} else if (RUN_NONE.equals(run.run())) {
 				if (!isStarted && (taken.compareTo(startWait) >= 0)) {
 					Live.Run start = this.live.run(folder, commit, true);

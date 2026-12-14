@@ -492,6 +492,13 @@ public class WebMcp {
 	private volatile boolean takeOver = false;
 
 	/**
+	 * Indicates OfficeAssistant gave the person the window, opening a page for
+	 * them, rather than they took it by pressing Browse the web, so it is handed
+	 * back once what it was given for is over.
+	 */
+	private boolean given = false;
+
+	/**
 	 * Listening over HTTP, once started.
 	 */
 	private Tomcat tomcat = null;
@@ -557,8 +564,33 @@ public class WebMcp {
 	 * The person has the web window, having pressed Browse the web, so the AI
 	 * only sees it until they press Done.
 	 */
-	public void personHas() {
+	public synchronized void personHas() {
 		this.takeOver = true;
+		this.given = false;
+	}
+
+	/**
+	 * OfficeAssistant opened a page for the person, such as AWS's sign in, so
+	 * the person has the window, and the AI only sees it, until it is handed
+	 * back. A window the person already took stays theirs until Done.
+	 */
+	public synchronized void gave() {
+		if (!this.takeOver) {
+			this.takeOver = true;
+			this.given = true;
+		}
+	}
+
+	/**
+	 * What OfficeAssistant gave the window for is over, such as the release it
+	 * was opened for ended, so it is handed back to the AI, unless the person
+	 * took it by pressing Browse the web.
+	 */
+	public synchronized void handBack() {
+		if (this.given) {
+			this.takeOver = false;
+			this.given = false;
+		}
 	}
 
 	/**
@@ -573,8 +605,9 @@ public class WebMcp {
 	/**
 	 * The person pressed Done, handing the window back to the AI.
 	 */
-	public void done() {
+	public synchronized void done() {
 		this.takeOver = false;
+		this.given = false;
 	}
 
 	/**

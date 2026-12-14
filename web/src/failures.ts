@@ -187,12 +187,9 @@ export function cancelWarning(stage: unknown): string {
     : 'Cancel the release? Everything done so far is lost. Releasing again starts from the beginning, using your AI again for every step.';
 }
 
-// The words for a change that went live, with where, once known
-export function releaseLive(address: string | null): string {
-  return address
-    ? `Your change is live, for everyone to use, at ${address}`
-    : 'Your change is live, for everyone to use.';
-}
+// The words for a change that went live. Where it is live is in the live
+// panel above the box, with its link.
+export const RELEASE_LIVE = 'Your change is live, for everyone to use.';
 
 // What going live waits for the person to do: connect to AWS
 export function needsAws(status: unknown): string {
@@ -259,30 +256,12 @@ export function administratorRefused(reason: unknown): string {
     : 'The administrator could not be added. Press Add to try again.';
 }
 
-// How many of the parts AWS is making are made, so a long wait is seen moving on
+// How many of going live's steps are done, so a long wait is seen moving on
 export function partsMade(parts: { done: number; of: number } | null | undefined): string {
   if (!parts || parts.of <= 0) {
     return '';
   }
-  return `${parts.done} of ${parts.of} parts made`;
-}
-
-// The release pipeline's steps in AWS, in order, so a long deploy is seen
-// moving from one to the next
-const PIPELINE_STEPS: Record<string, { step: number; words: string }> = {
-  deploy_starting: { step: 1, words: 'AWS is starting the release pipeline' },
-  deploy_version: { step: 2, words: 'AWS is checking it has what it needs' },
-  deploy_application: { step: 3, words: 'AWS is putting your application live' }
-};
-
-// The step of the release pipeline running, with the steps done before it, or
-// null when the pipeline is not running
-export function pipelineStep(doing: unknown): { done: number; of: number; words: string } | null {
-  if (typeof doing !== 'string' || !Object.hasOwn(PIPELINE_STEPS, doing)) {
-    return null;
-  }
-  const { step, words } = PIPELINE_STEPS[doing];
-  return { done: step - 1, of: 3, words: `Step ${step} of 3: ${words}` };
+  return `${parts.done} of ${parts.of} steps done`;
 }
 
 // Trying again, in words. Going live tries again after the person changed
