@@ -169,13 +169,31 @@ public class Git {
 	 * @throws GitException If fails.
 	 */
 	public void commitOnto(String branch, String path, String message, Author author) throws GitException {
+		this.commitOnto(branch, path, this.folder.resolve(path), message, author);
+	}
+
+	/**
+	 * Commits a file onto another branch, with the content of a file anywhere,
+	 * without leaving the branch the project is on, so what is being worked on
+	 * is left as it is, and the project's own file too.
+	 *
+	 * @param branch  Branch to commit onto, such as {@link #MAIN}.
+	 * @param path    Path of the file in the branch, relative to the project.
+	 * @param content File holding its content.
+	 * @param message Message of the commit.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void commitOnto(String branch, String path, Path content, String message, Author author)
+			throws GitException {
 		Path index = null;
 		try {
 			index = Files.createTempFile("officeassistant-index", null);
 			Files.delete(index); // Git makes it
 			Map<String, String> separate = Map.of("GIT_INDEX_FILE", index.toString());
 			this.run("read " + branch, separate, "read-tree", branch);
-			String blob = this.run("keep " + path, "hash-object", "-w", "--", path).strip();
+			String blob = this.run("keep " + path, "hash-object", "-w", "--", content.toAbsolutePath().toString())
+					.strip();
 			this.run("stage " + path, separate, "update-index", "--add", "--cacheinfo", "100644," + blob + "," + path);
 			String tree = this.run("write the tree", separate, "write-tree").strip();
 			String parent = this.commit(branch);
@@ -398,19 +416,17 @@ public class Git {
 	}
 
 	/**
-	 * Undoes a merge on the branch worked on, with a commit of its own, so the
-	 * history is kept as it was for wherever it already went.
+	 * Commits nothing, only the message, such as to name what a new branch is
+	 * for.
 	 *
-	 * @param merge   Commit of the merge.
 	 * @param message Message.
 	 * @param author  {@link Author}.
 	 * @throws GitException If fails.
 	 */
-	public void revertMerge(String merge, String message, Author author) throws GitException {
-		Map<String, String> as = Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
-				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email());
-		this.run("undo " + merge, as, "revert", "--no-edit", "--mainline", "1", "--no-commit", merge);
-		this.run("commit undoing " + merge, as, "commit", "--quiet", "--message", message);
+	public void commitEmpty(String message, Author author) throws GitException {
+		this.run("commit", Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(),
+				"GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email()), "commit", "--quiet",
+				"--allow-empty", "--message", message);
 	}
 
 	/**

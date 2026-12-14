@@ -484,9 +484,11 @@ public class ReleaseTest {
 				this.git("log", "-1", "--format=%an <%ae>", "change/" + ID));
 
 		// Only the clean change on the release branch, holding none of the prototype's commits
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
-		assertEquals(List.of("Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", "main..HEAD"));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
+		assertEquals(List.of("Make the change " + ID + " again cleanly", "Release the change " + ID),
+				this.git("log", "--format=%s", "main..HEAD"));
 		assertEquals(List.of("clean_code"), this.trailers("main..HEAD"));
+		assertEquals(ID, Change.releaseId(new Git(this.project)), "Its first commit names the change it releases");
 		assertEquals(main, this.git("merge-base", "main", "HEAD").get(0));
 		assertFalse(this.isAncestor(prototype, "HEAD"), "The prototype is not released");
 		assertEquals("<project><!-- orders, cleanly --></project>\n", this.read("pom.xml"));
@@ -505,7 +507,7 @@ public class ReleaseTest {
 		// In final review, a prompt is a fix, kept on the release branch
 		assertEquals("0003", change.keepPrompt(this.project, new Change.Prompt(Instant.now(), "Kinder words.", "Done.")));
 		assertEquals(List.of("Prompt 0003 of the change " + ID), this.git("log", "-1", "--format=%s"));
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		this.git("reset", "--quiet", "--hard", "HEAD~1");
 
 		// Looks good, so attacked, then live
@@ -536,9 +538,10 @@ public class ReleaseTest {
 		assertEquals("main", this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
 		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
-				"Make the change " + ID + " again cleanly"), this.git("log", "--format=%s", main + "..HEAD^2"));
+				"Make the change " + ID + " again cleanly", "Release the change " + ID),
+				this.git("log", "--format=%s", main + "..HEAD^2"));
 		assertEquals(List.of("security", "clean_code"), this.trailers(main + "..HEAD^2"));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty());
 		assertEquals("<project><!-- orders, cleanly --></project>\n", this.read("pom.xml"));
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Everything committed");
 		assertNull(Release.reached(new Git(this.project)));
@@ -1019,7 +1022,7 @@ public class ReleaseTest {
 		assertTrue(this.release.isRunning(), "Paused, so no other project");
 		assertTrue(this.captured.isEmpty(), "Nothing runs while paused");
 		assertEquals(0, this.after.get(), "The application is not started while paused");
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("tests"), this.trailers("-1", "change/" + ID));
 		assertEquals(new Release.Paused(Release.Stage.CLEAN_CODE, 1, null, "signed_out"),
 				Release.paused(this.project));
@@ -1353,7 +1356,7 @@ public class ReleaseTest {
 		this.ready();
 		assertEquals(2, this.instructions.size(), "Not attacked before the person says it looks good");
 		assertEquals(0, this.ran.get());
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertEquals(new Release.Reached(ID, Release.Stage.REVIEW), Release.reached(new Git(this.project)));
 		assertFalse(McpProcess.isReleasing(this.project), "Fixes are made as when prototyping");
 
@@ -1416,7 +1419,7 @@ public class ReleaseTest {
 		assertEquals(List.of("Fix what the security check of the change " + ID + " found",
 				"Keep what was tried of the change " + ID + " in final review",
 				"Check the fixes of the change " + ID + " in final review"), this.git("log", "-3", "--format=%s", "HEAD^2"));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty(), "Its branch is in main");
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty(), "Its branch is in main");
 		assertEquals("kinder words\n", this.read("web/src/page.tsx"));
 		assertEquals("{\"usage\":\"page\"}\n", this.read("changes/" + ID + "/0003.usage.jsonl"));
 		assertTrue(this.git("status", "--porcelain").isEmpty());
@@ -1434,16 +1437,16 @@ public class ReleaseTest {
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 
 		// Secured, but stopped before going live, so it goes live once seen
-		this.git("branch", "release/" + ID, "HEAD^2");
+		this.git("branch", Change.RELEASE_BRANCH, "HEAD^2");
 		this.git("reset", "--quiet", "--hard", "HEAD^1");
-		this.git("switch", "--quiet", "release/" + ID);
+		this.git("switch", "--quiet", Change.RELEASE_BRANCH);
 		this.release = this.release();
 		assertEquals(new Release.Reached(ID, Release.Stage.GOING_LIVE), Release.reached(new Git(this.project)));
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
 		this.runCaptured();
 		assertEquals("main", this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("Go live with the change " + ID), this.git("log", "-1", "--format=%s"));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty());
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
@@ -1539,9 +1542,15 @@ public class ReleaseTest {
 			return (this.regionChosen != null) ? this.regionChosen : Release.isRegionChosen(git);
 		}
 
+		/**
+		 * Where the code is kept and the pipeline, once set up, else not known.
+		 */
+		private volatile Pipeline pipeline = null;
+
 		@Override
 		public Operations operations(Path folder) {
-			return new Operations(this.connected ? this.operations : Release.NOT_CONNECTED);
+			return new Operations(this.connected ? this.operations : Release.NOT_CONNECTED,
+					Release.OPERATIONS_CURRENT.equals(this.operations) ? this.pipeline : null);
 		}
 
 		@Override
@@ -1550,7 +1559,7 @@ public class ReleaseTest {
 			String status = this.setUpAnswers.isEmpty() ? Release.SET_UP : this.setUpAnswers.remove(0);
 			if (Release.SET_UP.equals(status)) {
 				this.operations = Release.OPERATIONS_CURRENT;
-				return new SetUp(status, null);
+				return new SetUp(status, null, this.pipeline);
 			}
 			return new SetUp(status, Release.SET_UP_FAILED.equals(status)
 					? "Repository: Repository named shop already exists" : null);
@@ -1567,21 +1576,48 @@ public class ReleaseTest {
 			this.investigationsEnded.incrementAndGet();
 		}
 
+		/**
+		 * Commit each branch is kept at.
+		 */
+		private final Map<String, String> branches = new java.util.concurrent.ConcurrentHashMap<>();
+
+		/**
+		 * Branches deleted where the code is kept.
+		 */
+		private final List<String> deleted = new java.util.concurrent.CopyOnWriteArrayList<>();
+
 		@Override
-		public Answer push(Path folder) {
+		public Answer push(Path folder, String branch) {
+			if (!Git.MAIN.equals(branch)) {
+				// Each push of main is answered as asked, and the release branch after it
+				return this.keep(folder, branch);
+			}
 			String status = this.pushes.isEmpty() ? Release.PUSHED : this.pushes.remove(0);
 			this.pushed.add(status);
 			if (Release.NOT_CONNECTED.equals(status)) {
 				this.connected = false;
 			}
 			if (Release.PUSHED.equals(status)) {
-				try {
-					this.kept.add(new Git(folder).commit(Git.MAIN));
-				} catch (Git.GitException ex) {
-					throw new IllegalStateException(ex);
-				}
+				this.kept.add(this.keep(folder, branch).address());
 			}
 			return new Answer(status, null);
+		}
+
+		private Answer keep(Path folder, String branch) {
+			try {
+				String commit = new Git(folder).commit(branch);
+				this.branches.put(branch, commit);
+				return new Answer(Release.PUSHED, commit);
+			} catch (Git.GitException ex) {
+				throw new IllegalStateException(ex);
+			}
+		}
+
+		@Override
+		public String deleteBranch(Path folder, String branch) {
+			this.deleted.add(branch);
+			this.branches.remove(branch);
+			return Release.DELETED;
 		}
 
 		@Override
@@ -1636,7 +1672,7 @@ public class ReleaseTest {
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("going_live", "needs_aws", Release.NOT_CONNECTED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertTrue(live.ran.isEmpty(), "Nothing deployed yet");
 		assertEquals(1, live.connects.get(), "AWS's sign in opened for the person");
 
@@ -1653,15 +1689,18 @@ public class ReleaseTest {
 		// Chosen, so it goes live
 		assertEquals("running", this.release.view(this.project, PROJECT).outcome());
 		this.runCaptured();
-		assertEquals(List.of(Release.PUSHED), live.pushed);
+		assertEquals(List.of(Release.PUSHED, Release.PUSHED), live.pushed, "main before the release, then once live");
 		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("main", this.git("branch", "--show-current").get(0));
-		// Merged and kept, which the pipeline deployed, then where it is live committed here
-		assertEquals(this.git("rev-parse", "main~1").get(0), live.kept.get(0));
+		// main kept as it was, then the release branch, which the pipeline deployed, then merged
+		// once live, with where it is live, and kept
+		assertEquals(main, live.kept.get(0));
+		assertEquals(this.git("rev-parse", "main").get(0), live.kept.get(1));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted, "Removed where the code is kept");
 		assertEquals(List.of("Live at https://live.example.com", "Go live with the change " + ID),
 				this.git("log", "-2", "--first-parent", "--format=%s"));
 		assertEquals(main, this.git("rev-parse", "HEAD~1^1").get(0));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty());
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty());
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals("https://live.example.com", Release.liveAddress(this.project));
 
@@ -1684,7 +1723,7 @@ public class ReleaseTest {
 		assertEquals(Arrays.asList("going_live", "paused", Release.FREE_ACCOUNT_PLAN, "1"),
 				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
 		assertTrue(live.pushed.isEmpty(), "Nothing kept, so nothing deployed");
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertEquals(List.of(Release.FREE_ACCOUNT_PLAN), live.shown, "Billing shown, to upgrade");
 
 		// Never checked again until the person says it is upgraded
@@ -1729,9 +1768,9 @@ public class ReleaseTest {
 		this.runCaptured();
 
 		// Seen as it moves on, each shown after it is read
-		assertEquals(Arrays.asList(Release.DEPLOY_STARTING, Release.DEPLOY_STARTING, Release.DEPLOY_VERSION,
-				"deploy_application"), shown.stream().map(Release.View::doing).toList());
-		assertEquals(0, live.starts.get(), "Started by the push");
+		assertEquals(Arrays.asList(Release.DEPLOY_STARTING, Release.DEPLOY_STARTING, Release.DEPLOY_STARTING,
+				Release.DEPLOY_VERSION, "deploy_application"), shown.stream().map(Release.View::doing).toList());
+		assertEquals(1, live.starts.get(), "Started here, as a push starts none");
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}
 
@@ -1816,7 +1855,7 @@ public class ReleaseTest {
 		assertTrue(this.instructions.get(this.instructions.size() - 1).contains(Release.KEEP_CODE),
 				"Never has the person delete their code");
 		assertTrue(live.pushed.isEmpty());
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0), "Release kept");
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0), "Release kept");
 
 		// Tried again, and looked into again
 		this.release.start(this.project, PROJECT);
@@ -1935,7 +1974,7 @@ public class ReleaseTest {
 		assertEquals(live.keptMain, this.git("rev-parse", "main").get(0));
 		assertTrue(this.git("log", "--format=%s", "change/" + ID)
 				.contains("Take in main, which moved on while the change " + ID + " was made"));
-		assertEquals(live.keptMain, this.git("merge-base", "main", "release/" + ID).get(0));
+		assertEquals(live.keptMain, this.git("merge-base", "main", Change.RELEASE_BRANCH).get(0));
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
@@ -2066,7 +2105,7 @@ public class ReleaseTest {
 		assertEquals(Arrays.asList("going_live", "paused", Release.NOT_CONNECTED),
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
 		// Kept already, so waits on the release branch main holds
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertEquals("going_live", Release.reached(new Git(this.project)).stage().id());
 		assertEquals("paused", this.release.view(this.project, PROJECT).outcome(), "Waits while not connected");
 		assertEquals(1, live.connects.get(), "AWS's sign in opened again");
@@ -2105,7 +2144,7 @@ public class ReleaseTest {
 		assertEquals(List.of(Release.PUSHED, Release.NOT_CONNECTED), live.pushed);
 
 		// Waits on the release branch main holds, so found again after a restart
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 		assertEquals("going_live", Release.reached(new Git(this.project)).stage().id());
 
 		// Connected again, so it carries on and goes live
@@ -2136,13 +2175,66 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void pipelineKeptOnMainOnceSetUp() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.OPERATIONS_NONE;
+		live.pipeline = new Release.Live.Pipeline("eu-west-2", "shop", 1);
+		this.release.live(live);
+		this.ready();
+		String main = this.git("rev-parse", "main").get(0);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+
+		// Committed on main before main was kept, so goes with the code
+		assertEquals(main, this.git("rev-parse", live.kept.get(0) + "~1").get(0));
+		assertEquals(List.of("Keep the code and its release pipeline in eu-west-2"),
+				this.git("log", "-1", "--format=%s", live.kept.get(0)));
+		assertEquals(live.pipeline, Release.pipeline(new Git(this.project)));
+		assertEquals("{\"version\":1,\"region\":\"eu-west-2\",\"repository\":\"shop\",\"operations\":1}\n",
+				this.read(Release.PIPELINE_FILE));
+
+		// Committed once, on main, not on the release branch, which was made before it
+		assertEquals(1, this.git("log", "--format=%s", "main", "--", Release.PIPELINE_FILE).size());
+	}
+
+	@Test
+	public void stoppedOnceMergedFinishesGoingLive() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.connected = false;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("needs_aws", this.release.view(this.project, PROJECT).outcome());
+
+		// Stopped once live and merged, before the release branch was removed
+		this.git("switch", "-q", "main");
+		this.git("-c", "user.name=Person", "-c", "user.email=person@example.com", "merge", "-q", "--no-ff", "-m",
+				"Go live with the change " + ID, Change.RELEASE_BRANCH);
+		this.git("switch", "-q", Change.RELEASE_BRANCH);
+		assertEquals("going_live", Release.reached(new Git(this.project)).stage().id());
+
+		// Connected, so it ends, merged once, and the release branch removed
+		live.connected = true;
+		this.release.view(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(1, this.git("rev-list", "--merges", "main").size(), "Merged once");
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty());
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+	}
+
+	@Test
 	public void deployFailingThriceGoesBack() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
 		live.runs.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
 		this.release.live(live);
 		this.ready();
-		String main = this.git("rev-parse", "main^{tree}").get(0);
+		String main = this.git("rev-parse", "main").get(0);
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		Release.View view = this.release.view(this.project, PROJECT);
@@ -2151,11 +2243,40 @@ public class ReleaseTest {
 		assertEquals(3, live.ran.size(), "Three tries");
 		assertEquals(2, live.starts.get(), "Run again for each try after the first");
 
-		// Undone on main, and kept, so what is kept matches what is live
-		assertEquals(List.of("Undo going live with the change " + ID + ", as it could not be deployed"),
-				this.git("log", "-1", "--format=%s", "main"));
-		assertEquals(main, this.git("rev-parse", "main^{tree}").get(0));
-		assertEquals(this.git("rev-parse", "main").get(0), live.kept.get(live.kept.size() - 1));
+		// main never held it, so nothing is undone, and the release branch is removed where kept
+		assertEquals(main, this.git("rev-parse", "main").get(0));
+		assertTrue(live.kept.stream().allMatch(main::equals), "Only main as it was kept");
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void goingBackLeavesMainAsLiveAfterEveryTry() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
+		this.release.live(live);
+		this.ready();
+		String main = this.git("rev-parse", "main").get(0);
+		this.lookedIntoAs(Release.IN_AWS);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.IN_AWS, this.release.view(this.project, PROJECT).status());
+		String deployed = live.branches.get(Change.RELEASE_BRANCH);
+
+		// Added to while paused, so the release branch is kept again on Try again
+		this.write("tried.txt", "Tried while paused");
+		this.lookedIntoAs(Release.IN_CHANGE);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back"), Arrays.asList(view.stage(), view.outcome()));
+		assertTrue(this.git("rev-list", "--merges", "main").isEmpty(), "Never merged");
+		assertTrue(live.deleted.contains(Change.RELEASE_BRANCH), "Removed where kept");
+		assertNotNull(deployed);
+
+		// main as live, so the change is taken in again with nothing to undo
+		assertEquals(main, this.git("rev-parse", "main").get(0));
 		this.assertTakenBack();
 	}
 
@@ -2214,7 +2335,7 @@ public class ReleaseTest {
 		assertTrue(instruction.contains(Release.SNAPSHOT_BUILD_IMAGE), "A missing development package is the build image");
 		assertTrue(view.said().contains("Looked into it."), "The person sees what it found");
 		assertFalse(Files.exists(this.project.resolve(Release.WORK_FOLDER).resolve(Release.GOING_LIVE_FILE)));
-		assertEquals("release/" + ID, this.git("branch", "--show-current").get(0));
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0));
 
 		// Changed in AWS, so tried again, still the first try
 		this.release.start(this.project, PROJECT);
@@ -2473,7 +2594,7 @@ public class ReleaseTest {
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
 		assertEquals(List.of("Take the release candidate of the change " + ID + " back to prototyping"),
 				this.git("log", "-1", "--format=%s"));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty(), "No release branch");
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty(), "No release branch");
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Nothing left of the run");
 		assertFalse(Files.exists(this.project.resolve(".release")));
 		assertNull(Release.reached(new Git(this.project)));
@@ -2492,7 +2613,7 @@ public class ReleaseTest {
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
 		assertEquals("Keep what was tried of the change " + ID + " before its release",
 				this.git("log", "-1", "--format=%s").get(0));
-		assertTrue(this.git("branch", "--list", "release/*").isEmpty(), "No release branch");
+		assertTrue(this.git("branch", "--list", Change.RELEASE_BRANCH).isEmpty(), "No release branch");
 		assertTrue(this.git("status", "--porcelain").isEmpty(), "Nothing left of the run");
 		assertFalse(Files.exists(this.project.resolve(".release")));
 		assertFalse(Files.exists(this.project.resolve("tests/orders.spec.ts")));

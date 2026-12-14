@@ -180,9 +180,17 @@ public class Change {
 	public static final String BRANCH = "change/";
 
 	/**
-	 * Start of the branch releasing each change, holding only the clean change.
+	 * Branch releasing a change, holding only the clean change. There is one, as
+	 * only one change is released at a time, and the release pipeline deploys
+	 * it. Its first commit names the change in {@link #RELEASE_CHANGE}.
 	 */
-	public static final String RELEASE_BRANCH = "release/";
+	public static final String RELEASE_BRANCH = "release";
+
+	/**
+	 * Trailer of the release branch's first commit naming the change it
+	 * releases.
+	 */
+	public static final String RELEASE_CHANGE = "Release-Change";
 
 	/**
 	 * File of a change's questions.
@@ -387,7 +395,7 @@ public class Change {
 			String id = changeId(branch);
 			if (id == null) {
 				// Released cleanly, the change is still the one tried
-				id = releaseId(branch);
+				id = releaseId(git);
 			}
 			if ((id != null) && git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
 				String prompt = lastPrompt(folder, id);
@@ -675,17 +683,21 @@ public class Change {
 	}
 
 	/**
-	 * Obtains the identifier of the change a release branch releases.
+	 * Obtains the identifier of the change the release branch releases, while
+	 * on it, from the trailer of its first commit.
 	 *
-	 * @param branch Branch, or <code>null</code>.
-	 * @return Identifier, or <code>null</code> if not a release branch.
+	 * @param git {@link Git} of the project.
+	 * @return Identifier, or <code>null</code> if not on the release branch.
+	 * @throws Git.GitException If Git fails.
 	 */
-	static String releaseId(String branch) {
-		if ((branch == null) || !branch.startsWith(RELEASE_BRANCH)) {
+	static String releaseId(Git git) throws Git.GitException {
+		if (!RELEASE_BRANCH.equals(git.branch())) {
 			return null;
 		}
-		String id = branch.substring(RELEASE_BRANCH.length());
-		return ID.matcher(id).matches() ? id : null;
+		// The newest naming a change, as the first commits of earlier releases are older
+		List<String> named = git.trailers(RELEASE_CHANGE, "HEAD");
+		String id = named.isEmpty() ? null : named.get(0);
+		return ((id != null) && ID.matcher(id).matches()) ? id : null;
 	}
 
 	/**

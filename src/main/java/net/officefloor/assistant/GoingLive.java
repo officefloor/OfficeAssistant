@@ -260,7 +260,25 @@ public class GoingLive implements Release.Live {
 		case Release.OPERATIONS_NONE, Release.OPERATIONS_CURRENT, Release.OPERATIONS_OLDER -> status;
 		case "newer" -> Release.OPERATIONS_NEWER;
 		default -> Release.FAILED;
-		});
+		}, pipeline(outcome.getDetails()));
+	}
+
+	/**
+	 * Reads where the code is kept and the release pipeline, from the
+	 * operations stack's answer.
+	 *
+	 * @param details Details of the answer.
+	 * @return {@link Release.Live.Pipeline}, or <code>null</code> if not made.
+	 */
+	static Release.Live.Pipeline pipeline(Map<String, Object> details) {
+		Object version = details.get("version");
+		Object application = details.get("application");
+		Object region = details.get("region");
+		if (!(version instanceof Number number) || (number.intValue() < 1) || (application == null)
+				|| (region == null)) {
+			return null;
+		}
+		return new Release.Live.Pipeline(String.valueOf(region), String.valueOf(application), number.intValue());
 	}
 
 	/**
@@ -299,7 +317,7 @@ public class GoingLive implements Release.Live {
 					}
 				}));
 		if ((outcome != null) && outcome.isSuccess()) {
-			return this.readyNarrow(outcome) ? new SetUp(Release.SET_UP, null)
+			return this.readyNarrow(outcome) ? new SetUp(Release.SET_UP, null, pipeline(outcome.getDetails()))
 					: new SetUp(Release.SET_UP_FAILED, "The release pipeline was set up, but OfficeAssistant could not"
 							+ " write the AWS profile " + AwsConnection.NARROW_PROFILE + " taking its narrow role");
 		} else if ("newer".equals(status(outcome))) {
@@ -381,17 +399,36 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
-	public Answer push(Path folder) {
+	public Answer push(Path folder, String branch) {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.branch", branch);
 		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the code",
-				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, this.properties, GoingLive::progress));
+				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
 		if ((outcome != null) && outcome.isSuccess()) {
 			return new Answer(Release.PUSHED, null);
 		}
-		System.err.println("The code could not be kept: " + message(outcome));
+		System.err.println("The code's " + branch + " could not be kept: " + message(outcome));
 		return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.PUSH_FAILED, null);
+	}
+
+	@Override
+	public String deleteBranch(Path folder, String branch) {
+		if (!this.isConnected()) {
+			return Release.NOT_CONNECTED;
+		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.branch", branch);
+		properties.put("officebuild.delete", "true");
+		OfficeBuildTools.Outcome outcome = run(folder, "Removing the release branch",
+				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
+		if ((outcome != null) && outcome.isSuccess()) {
+			return Release.DELETED;
+		}
+		System.err.println("The code's " + branch + " could not be removed: " + message(outcome));
+		return this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED;
 	}
 
 	@Override
@@ -458,7 +495,8 @@ public class GoingLive implements Release.Live {
 		String status = status(outcome);
 		if ((outcome != null) && outcome.isSuccess()) {
 			return Release.FETCHED.equals(status) ? Release.FETCHED : Release.NOT_FOUND;
-		} else if (Release.NOT_SET_UP.equals(status)) {
+		} else if (Release.NOT_SET_UP.equals(status) || "gone".equals(status)) {
+			// No repository, as nothing went live yet, until a gone one is asked about
 			return Release.NOT_SET_UP;
 		} else if (this.isNotConnected(outcome)) {
 			return Release.NOT_CONNECTED;

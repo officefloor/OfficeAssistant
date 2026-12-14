@@ -183,8 +183,7 @@ const RELEASE_DOING: Record<string, string> = {
   guiding: 'Your AI is getting ready to show you what to do in AWS…',
   looking_into: 'That try did not work, so your AI is looking into why in your AWS account, without changing anything…',
   deploy_starting: 'Waiting for AWS to start putting your application live…',
-  deploy_version: 'AWS is checking it has what it needs to put your application live…',
-  undoing: 'Your application could not be put live, so putting your code kept in AWS back as it was…'
+  deploy_version: 'AWS is checking it has what it needs to put your application live…'
 };
 
 function releaseDoing(doing: unknown): string {

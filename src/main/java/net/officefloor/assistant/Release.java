@@ -456,6 +456,11 @@ public class Release {
 	public static final String PUSHED = "pushed";
 
 	/**
+	 * A branch deleted from where the code is kept, or not there.
+	 */
+	public static final String DELETED = "deleted";
+
+	/**
 	 * Going live waits, as a newer OfficeAssistant set up the release pipeline,
 	 * so this one must be updated first.
 	 */
@@ -606,12 +611,6 @@ public class Release {
 	public static final String DEPLOY_VERSION = "deploy_version";
 
 	/**
-	 * Undoing a merge on {@link Git#MAIN} that could not be deployed, so it
-	 * matches what is live.
-	 */
-	public static final String UNDOING = "undoing";
-
-	/**
 	 * Value of {@link #TRAILER} on the commit choosing the Region.
 	 */
 	static final String REGION = "region";
@@ -643,6 +642,13 @@ public class Release {
 	 * never by the AI.
 	 */
 	public static final String LIVE_FILE = "live.json";
+
+	/**
+	 * File on {@link Git#MAIN} saying where the code is kept and the release
+	 * pipeline that runs from it, committed once the pipeline is made, so a
+	 * project with it has its code kept in AWS.
+	 */
+	public static final String PIPELINE_FILE = "pipeline.json";
 
 	/**
 	 * File keeping whether the live application's first administrator is still
@@ -738,7 +744,27 @@ public class Release {
 		 *               {@link #OPERATIONS_OLDER} or {@link #OPERATIONS_NEWER}, else
 		 *               {@link #NOT_CONNECTED} or {@link #FAILED} when not read.
 		 */
-		record Operations(String status) {
+		record Operations(String status, Pipeline pipeline) {
+
+			/**
+			 * Instantiate, with the pipeline not known.
+			 *
+			 * @param status Status.
+			 */
+			public Operations(String status) {
+				this(status, null);
+			}
+		}
+
+		/**
+		 * Where the code is kept and the release pipeline that runs from it, as
+		 * kept in {@link Release#PIPELINE_FILE} on {@link Git#MAIN}.
+		 *
+		 * @param region     Region of the code and the pipeline.
+		 * @param repository Name of the code's CodeCommit repository.
+		 * @param version    Version of the operations stack made.
+		 */
+		record Pipeline(String region, String repository, int version) {
 		}
 
 		/**
@@ -759,7 +785,17 @@ public class Release {
 		 * @param failure Why it failed, as AWS says, for the AI only, or
 		 *                <code>null</code>.
 		 */
-		record SetUp(String status, String failure) {
+		record SetUp(String status, String failure, Pipeline pipeline) {
+
+			/**
+			 * Instantiate, with the pipeline not known.
+			 *
+			 * @param status  Status.
+			 * @param failure Why it failed, or <code>null</code>.
+			 */
+			public SetUp(String status, String failure) {
+				this(status, failure, null);
+			}
 		}
 
 		/**
@@ -824,8 +860,8 @@ public class Release {
 		 *
 		 * @param folder Folder of the project.
 		 * @param commit Commit.
-		 * @param start  Whether to start a run first, deploying {@link Git#MAIN}
-		 *               as now kept, such as to try again.
+		 * @param start  Whether to start a run of the commit first, as nothing
+		 *               else starts one.
 		 * @return {@link Run}.
 		 */
 		Run run(Path folder, String commit, boolean start);
@@ -856,14 +892,28 @@ public class Release {
 		}
 
 		/**
-		 * Pushes {@link Git#MAIN} to where the code is kept, in the narrow sign
-		 * in, which starts the release pipeline deploying it.
+		 * Pushes a branch to where the code is kept, in the narrow sign in. A
+		 * push starts nothing.
 		 *
 		 * @param folder Folder of the project.
+		 * @param branch Branch, such as {@link Git#MAIN} or
+		 *               {@link Change#RELEASE_BRANCH}.
 		 * @return {@link Answer}, {@link #PUSHED}, {@link #NOT_CONNECTED} or
 		 *         {@link #PUSH_FAILED}.
 		 */
-		Answer push(Path folder);
+		Answer push(Path folder, String branch);
+
+		/**
+		 * Deletes a branch from where the code is kept, in the narrow sign in,
+		 * such as the release branch once released. One not there is deleted.
+		 *
+		 * @param folder Folder of the project.
+		 * @param branch Branch.
+		 * @return {@link #DELETED}, {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 */
+		default String deleteBranch(Path folder, String branch) {
+			return DELETED;
+		}
 
 		/**
 		 * Adds the first administrator of the deployed application, with the
@@ -905,7 +955,7 @@ public class Release {
 			}
 
 			@Override
-			public Answer push(Path folder) {
+			public Answer push(Path folder, String branch) {
 				return new Answer(PUSHED, null);
 			}
 
@@ -1403,10 +1453,10 @@ public class Release {
 	 */
 	public static Reached reached(Git git) throws Git.GitException {
 		String branch = git.branch();
-		String id = Change.releaseId(branch);
+		String id = Change.releaseId(git);
 		if (id != null) {
 			if (git.isMergedInto("HEAD", Git.MAIN)) {
-				// Merged and kept, so going live waits for the pipeline
+				// Merged once live, so going live ends where it stopped
 				return new Reached(id, Stage.GOING_LIVE);
 			}
 			List<String> passed = git.trailers(TRAILER, Git.MAIN + "..HEAD");
@@ -2788,6 +2838,13 @@ public class Release {
 	 * its fixes.
 	 */
 	private void back(Git git, Path folder, String id, Stage stage) throws Git.GitException, IOException {
+		if ((stage == Stage.GOING_LIVE) && this.live.isConnected()) {
+			// Pushed only to go live, so not released, and taken back
+			String deleted = this.live.deleteBranch(folder, Change.RELEASE_BRANCH);
+			if (!DELETED.equals(deleted)) {
+				System.err.println("The release branch could not be removed where the code is kept: " + deleted);
+			}
+		}
 		if ((stage == Stage.REVIEW) || (stage == Stage.SECURITY) || (stage == Stage.GOING_LIVE)
 				|| (stage == Stage.READY)) {
 			this.takeBack(git, folder, id);
@@ -2798,19 +2855,21 @@ public class Release {
 
 	/**
 	 * <p>
-	 * Tries going live, up to {@link #TRIES} times in all: the release branch is
-	 * merged into {@link Git#MAIN}, which is pushed to where the code is kept in
-	 * the person's AWS account. The release pipeline there deploys it, and its
-	 * run is followed until it ends. A failed deploy is a try, and the next try
-	 * runs the pipeline again. The release branch is removed once live, as all it
-	 * holds is in {@link Git#MAIN}.
+	 * Tries going live, up to {@link #TRIES} times in all: {@link Git#MAIN},
+	 * then the release branch, are pushed to where the code is kept in the
+	 * person's AWS account, and a run of the release pipeline there is started
+	 * naming the release branch's commit, as a push starts none. Its run is
+	 * followed until it ends. A failed deploy is a try, and the next try runs
+	 * the pipeline again. Once live, the release branch is merged into
+	 * {@link Git#MAIN}, which is pushed, so {@link Git#MAIN} only ever holds what
+	 * went live, and the release branch is removed. Not live,
+	 * {@link Git#MAIN} never held it, so nothing is undone.
 	 * <p>
 	 * The first time, the release pipeline is set up with the person's full
 	 * sign in, as an older one is upgraded, with nothing asked, as it costs
-	 * little. One that can not be set up pauses while the AI looks into why. A push that fails
-	 * takes {@link Git#MAIN} back, as nothing left the computer. Failing every
-	 * try once pushed, the merge is undone on {@link Git#MAIN} and pushed, so
-	 * what is kept matches what is live.
+	 * little, and where the code is kept is committed on {@link Git#MAIN} in
+	 * {@link #PIPELINE_FILE}. One that can not be set up pauses while the AI
+	 * looks into why.
 	 * <p>
 	 * It waits first for the person to connect to AWS, and the first time to
 	 * choose the Region. The AWS session ending during a try pauses, so the
@@ -2832,7 +2891,7 @@ public class Release {
 			this.finish(folder, Outcome.NEEDS_AWS, Stage.GOING_LIVE, needs);
 			return null;
 		}
-		String releaseBranch = Change.RELEASE_BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH;
 		if (releaseBranch.equals(git.branch()) && !git.isClean()) {
 			git.commitAll("Keep what was tried of the change " + id + " before going live",
 					this.author(Person.OFFICEASSISTANT));
@@ -2860,7 +2919,9 @@ public class Release {
 		if (SET_UP_FAILED.equals(carriedOn) || IN_AWS.equals(carriedOn)) {
 			this.live.endInvestigation();
 		}
-		String operations = this.live.operations(folder).status();
+		Live.Operations read = this.live.operations(folder);
+		String operations = read.status();
+		Live.Pipeline pipeline = read.pipeline();
 		if (NOT_CONNECTED.equals(operations) || OPERATIONS_NEWER.equals(operations)) {
 			return this.waitFor(folder, from, status, operations);
 		} else if (OPERATIONS_NONE.equals(operations) || OPERATIONS_OLDER.equals(operations)) {
@@ -2871,50 +2932,31 @@ public class Release {
 			} else if (!SET_UP.equals(setUp.status())) {
 				return this.investigate(folder, project, id, from, status, setUp.failure());
 			}
+			pipeline = setUp.pipeline();
 		} else if (!OPERATIONS_CURRENT.equals(operations)) {
 			return new Tried(false, false, SET_UP_FAILED);
 		}
 
+		// Where the code is kept, on main, so the code goes with it
+		this.commitPipeline(git, pipeline);
+
 		// Tried again once the person changed what failed the deploy, so runs again,
 		// unless the pipeline was made again, as it then runs by itself
-		boolean isRunAgain = IN_AWS.equals(carriedOn) && git.holds(releaseBranch, Git.MAIN) && !isPipelineMade;
+		boolean isRunAgain = IN_AWS.equals(carriedOn) && !isPipelineMade;
 		for (int attempt = from; attempt <= TRIES; attempt++) {
 			if (this.isCancelled()) {
 				break;
 			}
 			this.progress(Stage.GOING_LIVE, attempt, status);
 
-			// Merged, then the code kept, which starts the pipeline, else taken back
+			// main first, as a new repository's first branch is its default, which is never deleted
 			this.doing(KEEPING_CODE);
-			Live.Answer pushed;
-			if (!git.holds(releaseBranch, Git.MAIN)) {
-				String before = git.commit(Git.MAIN);
-				git.switchTo(Git.MAIN);
-				try {
-					git.merge(releaseBranch, "Go live with the change " + id + "\n\n" + TRAILER + ": "
-							+ Stage.GOING_LIVE.id(), this.author(Person.OFFICEASSISTANT));
-				} catch (Git.GitException ex) {
-					git.switchTo(releaseBranch);
-					throw ex;
-				}
-				pushed = this.live.push(folder);
-				if (!PUSHED.equals(pushed.status())) {
-					git.resetTo(before);
-					git.switchTo(releaseBranch);
-				}
-			} else {
-				// Merged by an earlier try, so kept already, unless that try paused
-				if (!Git.MAIN.equals(git.branch())) {
-					git.switchTo(Git.MAIN);
-				}
-				pushed = this.live.push(folder);
+			Live.Answer pushed = this.live.push(folder, Git.MAIN);
+			if (PUSHED.equals(pushed.status())) {
+				pushed = this.live.push(folder, releaseBranch);
 			}
 			if (!PUSHED.equals(pushed.status())) {
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
-				if (!releaseBranch.equals(git.branch())) {
-					// Waits on the release branch, which main holds, so is found again after a restart
-					git.switchTo(releaseBranch);
-				}
 				if (this.isPausedToConnect(folder, attempt, status)) {
 					return new Tried(false, true, status);
 				} else if (PUSH_FAILED.equals(status)) {
@@ -2928,18 +2970,14 @@ public class Release {
 				continue;
 			}
 
-			// Deployed by the pipeline
-			Live.Run run = this.follow(folder, git.commit(Git.MAIN), isRunAgain);
+			// Deployed by the pipeline, in a run started here, as a push starts none
+			Live.Run run = this.follow(folder, git.commit(releaseBranch), isRunAgain, isPipelineMade);
 			if (RUN_SUCCEEDED.equals(run.run())) {
-				this.wentLive(folder, git, releaseBranch);
+				this.wentLive(folder, git, id);
 				return new Tried(true, false, PASSED);
 			}
 			if (NOT_CONNECTED.equals(run.run())) {
 				status = NOT_CONNECTED;
-				if (attempt < TRIES) {
-					// Waits on the release branch, which main holds, so carries on following
-					git.switchTo(releaseBranch);
-				}
 				if (this.isPausedToConnect(folder, attempt, status)) {
 					return new Tried(false, true, status);
 				}
@@ -2947,31 +2985,75 @@ public class Release {
 			}
 			status = IMAGE_NOT_FOUND.equals(run.run()) ? IMAGE_NOT_FOUND : DEPLOY_FAILED;
 			isRunAgain = true;
+			isPipelineMade = false;
 			String reason = this.lookInto(folder, project, id, attempt, status, run.action());
 			if (IN_AWS.equals(reason)) {
-				// Waits on the release branch, which main holds, so runs again once carried on
-				git.switchTo(releaseBranch);
+				// Runs again once carried on
 				return this.waitFor(folder, attempt, status, IN_AWS);
 			} else if (IN_CHANGE.equals(reason)) {
 				break;
 			}
 		}
 
-		// Not live, so main kept matches what is live
-		if (git.holds(releaseBranch, Git.MAIN)) {
-			this.doing(UNDOING);
-			if (!Git.MAIN.equals(git.branch())) {
-				git.switchTo(Git.MAIN);
-			}
-			git.revertMerge(git.commit(Git.MAIN), "Undo going live with the change " + id
-					+ ", as it could not be deployed", this.author(Person.OFFICEASSISTANT));
-			Live.Answer undone = this.live.push(folder);
-			if (!PUSHED.equals(undone.status())) {
-				System.err.println("Undoing going live could not be kept: " + undone.status());
-			}
-			git.switchTo(releaseBranch);
-		}
+		// Not live, and main never held it, so nothing is undone
 		return new Tried(false, false, status);
+	}
+
+	/**
+	 * Commits {@link #PIPELINE_FILE} onto {@link Git#MAIN} when new or changed,
+	 * without leaving the release branch, so it is kept with the code.
+	 *
+	 * @param pipeline {@link Live.Pipeline}, or <code>null</code> when not
+	 *                 known, so kept as it was.
+	 */
+	private void commitPipeline(Git git, Live.Pipeline pipeline) throws Git.GitException, IOException {
+		if (pipeline == null) {
+			return;
+		}
+		Map<String, Object> content = new LinkedHashMap<>();
+		content.put("version", 1);
+		content.put("region", pipeline.region());
+		content.put("repository", pipeline.repository());
+		content.put("operations", pipeline.version());
+		String written = mapper.writeValueAsString(content) + "\n";
+		if (written.equals(git.read(Git.MAIN, PIPELINE_FILE))) {
+			return;
+		}
+		Path file = Files.createTempFile("officeassistant-pipeline", ".json");
+		try {
+			Files.writeString(file, written, StandardCharsets.UTF_8);
+			git.commitOnto(Git.MAIN, PIPELINE_FILE, file, "Keep the code and its release pipeline in "
+					+ pipeline.region(), this.author(Person.OFFICEASSISTANT));
+		} finally {
+			Files.deleteIfExists(file);
+		}
+	}
+
+	/**
+	 * Reads {@link #PIPELINE_FILE} on {@link Git#MAIN}.
+	 *
+	 * @param git {@link Git} of the project.
+	 * @return {@link Live.Pipeline}, or <code>null</code> when the code is not
+	 *         kept in AWS.
+	 */
+	public static Live.Pipeline pipeline(Git git) {
+		String content = git.read(Git.MAIN, PIPELINE_FILE);
+		if ((content == null) || content.isBlank()) {
+			return null;
+		}
+		try {
+			JsonNode pipeline = mapper.readTree(content);
+			if (pipeline.path("version").asInt(-1) != 1) {
+				return null;
+			}
+			String region = pipeline.path("region").asString("");
+			String repository = pipeline.path("repository").asString("");
+			int version = pipeline.path("operations").asInt(0);
+			return (region.isBlank() || repository.isBlank() || (version < 1)) ? null
+					: new Live.Pipeline(region, repository, version);
+		} catch (RuntimeException ex) {
+			return null;
+		}
 	}
 
 	/**
@@ -3196,12 +3278,16 @@ public class Release {
 
 	/**
 	 * Follows the release pipeline's run of a commit until it ends, showing
-	 * what it is doing. A run not started by the push is started.
+	 * what it is doing. Nothing starts a run on a push, so one is started here,
+	 * unless there is one of the commit already.
 	 *
-	 * @param isRunAgain Whether to start a run, as the last failed.
+	 * @param isRunAgain     Whether to start a run at once, as the last failed.
+	 * @param isPipelineMade Whether the pipeline was just made, which runs by
+	 *                       itself, so a run is started only if it does not.
 	 * @return {@link Live.Run} as it ended.
 	 */
-	private Live.Run follow(Path folder, String commit, boolean isRunAgain) throws InterruptedException {
+	private Live.Run follow(Path folder, String commit, boolean isRunAgain, boolean isPipelineMade)
+			throws InterruptedException {
 		this.doing(DEPLOY_STARTING);
 		long started = System.nanoTime();
 		boolean isStarted = false;
@@ -3212,6 +3298,7 @@ public class Release {
 			}
 			isStarted = true;
 		}
+		Duration startWait = isPipelineMade ? this.runStartWait : Duration.ZERO;
 		for (;;) {
 			Live.Run run = this.live.run(folder, commit, false);
 			Duration taken = Duration.ofNanos(System.nanoTime() - started);
@@ -3219,13 +3306,13 @@ public class Release {
 				this.doing(ACTION_CHECK_VERSION.equals(run.action()) ? DEPLOY_VERSION
 						: ACTION_DEPLOY.equals(run.action()) ? "deploy_application" : DEPLOY_STARTING);
 			} else if (RUN_NONE.equals(run.run())) {
-				if (!isStarted && (taken.compareTo(this.runStartWait) >= 0)) {
-					// Not started by the push, so started here
+				if (!isStarted && (taken.compareTo(startWait) >= 0)) {
 					Live.Run start = this.live.run(folder, commit, true);
 					if (NOT_CONNECTED.equals(start.run())) {
 						return start;
 					}
 					isStarted = true;
+					continue;
 				}
 			} else {
 				return run;
@@ -3238,11 +3325,21 @@ public class Release {
 	}
 
 	/**
-	 * Gone live: where it is live committed on {@link Git#MAIN}, kept with the
-	 * next release, the release branch removed, and whether its first
-	 * administrator is needed found, the first time.
+	 * Gone live, so the release branch is merged into {@link Git#MAIN}, which
+	 * then only ever holds what went live, with where it is live, and kept in
+	 * AWS. The release branch is then removed, here and where the code is
+	 * kept, and whether the first administrator is needed found, the first
+	 * time. Run again after a restart part way, each step is done only once.
 	 */
-	private void wentLive(Path folder, Git git, String releaseBranch) throws Git.GitException, IOException {
+	private void wentLive(Path folder, Git git, String id) throws Git.GitException, IOException {
+		String releaseBranch = Change.RELEASE_BRANCH;
+		if (!Git.MAIN.equals(git.branch())) {
+			git.switchTo(Git.MAIN);
+		}
+		if (git.hasBranch(releaseBranch) && !git.holds(releaseBranch, Git.MAIN)) {
+			git.merge(releaseBranch, "Go live with the change " + id + "\n\n" + TRAILER + ": "
+					+ Stage.GOING_LIVE.id(), this.author(Person.OFFICEASSISTANT));
+		}
 		Path administrator = folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE);
 		Deployed known = deployed(folder);
 		boolean isAsked = !Files.isRegularFile(administrator) || ((known != null) && known.isAdministratorNeeded());
@@ -3255,7 +3352,18 @@ public class Release {
 		} else {
 			System.err.println("What was deployed could not be read: " + deployed.status());
 		}
-		git.deleteBranch(releaseBranch);
+		Live.Answer kept = this.live.push(folder, Git.MAIN);
+		if (!PUSHED.equals(kept.status())) {
+			// Live, and kept here, so pushed with the next release
+			System.err.println("main, now live, could not be kept: " + kept.status());
+		}
+		String deleted = this.live.deleteBranch(folder, releaseBranch);
+		if (!DELETED.equals(deleted)) {
+			System.err.println("The release branch could not be removed where the code is kept: " + deleted);
+		}
+		if (git.hasBranch(releaseBranch)) {
+			git.deleteBranch(releaseBranch);
+		}
 	}
 
 	/**
@@ -3624,7 +3732,7 @@ public class Release {
 	 */
 	private void takeBack(Git git, Path folder, String id) throws Git.GitException, IOException {
 		String changeBranch = Change.BRANCH + id;
-		String releaseBranch = Change.RELEASE_BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH;
 		if (releaseBranch.equals(git.branch())) {
 			if (!git.isClean()) {
 				git.commitAll("Keep what was fixed of the change " + id + " in final review",
@@ -3771,7 +3879,7 @@ public class Release {
 	private void prepareCleanCode(Git git, Path folder, String id, boolean first)
 			throws Git.GitException, IOException {
 		String changeBranch = Change.BRANCH + id;
-		String releaseBranch = Change.RELEASE_BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH;
 		if (!first && releaseBranch.equals(git.branch())) {
 			git.takeFrom(changeBranch, TESTS);
 			return;
@@ -3786,6 +3894,8 @@ public class Release {
 				git.deleteBranch(releaseBranch);
 			}
 			git.startBranch(releaseBranch, base);
+			git.commitEmpty("Release the change " + id + "\n\n" + Change.RELEASE_CHANGE + ": " + id,
+					this.author(Person.OFFICEASSISTANT));
 		}
 		git.takeFrom(changeBranch, TESTS, SEED, Change.CHANGES + "/" + id);
 		Change.writeSection(folder, Change.releasingSection(id));
@@ -4263,7 +4373,7 @@ public class Release {
 	 */
 	private void goBack(Git git, Path folder, String id) throws Git.GitException, IOException {
 		String changeBranch = Change.BRANCH + id;
-		String releaseBranch = Change.RELEASE_BRANCH + id;
+		String releaseBranch = Change.RELEASE_BRANCH;
 		git.resetTo("HEAD");
 		if (!changeBranch.equals(git.branch())) {
 			git.switchTo(changeBranch);
