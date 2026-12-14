@@ -400,34 +400,38 @@ public class GoingLive implements Release.Live {
 
 	@Override
 	public Answer push(Path folder, String branch) {
+		return this.push(folder, branch, false);
+	}
+
+	@Override
+	public Answer replace(Path folder, String branch) {
+		return this.push(folder, branch, true);
+	}
+
+	/**
+	 * Pushes a branch, replacing what is kept of it when forced.
+	 */
+	private Answer push(Path folder, String branch, boolean isForced) {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
 		Map<String, String> properties = new java.util.HashMap<>(this.properties);
 		properties.put("officebuild.branch", branch);
+		if (isForced) {
+			properties.put("officebuild.force", "true");
+		}
 		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the code",
 				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
 		if ((outcome != null) && outcome.isSuccess()) {
 			return new Answer(Release.PUSHED, null);
 		}
+		String status = status(outcome);
+		if ("rejected".equals(status)) {
+			return new Answer(Release.PUSH_REJECTED, null);
+		} else if ("gone".equals(status)) {
+			return new Answer(Release.CODE_GONE, null);
+		}
 		System.err.println("The code's " + branch + " could not be kept: " + message(outcome));
-		return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.PUSH_FAILED, null);
-	}
-
-	@Override
-	public Answer pushPrototype(Path folder, String branch) {
-		if (!this.isConnected()) {
-			return new Answer(Release.NOT_CONNECTED, null);
-		}
-		Map<String, String> properties = new java.util.HashMap<>(this.properties);
-		properties.put("officebuild.branch", branch);
-		properties.put("officebuild.force", "true");
-		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the prototype",
-				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
-		if ((outcome != null) && outcome.isSuccess()) {
-			return new Answer(Release.PUSHED, null);
-		}
-		System.err.println("The prototype's " + branch + " could not be kept: " + message(outcome));
 		return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.PUSH_FAILED, null);
 	}
 
@@ -504,11 +508,18 @@ public class GoingLive implements Release.Live {
 
 	@Override
 	public String fetch(Path folder) {
+		return this.fetch(folder, Git.MAIN);
+	}
+
+	@Override
+	public String fetch(Path folder, String branch) {
 		if (!this.isConnected()) {
 			return Release.NOT_CONNECTED;
 		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		properties.put("officebuild.branch", branch);
 		OfficeBuildTools.Outcome outcome = run(folder, "Fetching the code",
-				(tools) -> tools.fetch(AwsConnection.NARROW_PROFILE, this.properties, GoingLive::progress));
+				(tools) -> tools.fetch(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
 		String status = status(outcome);
 		if ((outcome != null) && outcome.isSuccess()) {
 			return Release.FETCHED.equals(status) ? Release.FETCHED : Release.NOT_FOUND;

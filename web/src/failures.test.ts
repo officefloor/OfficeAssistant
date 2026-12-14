@@ -111,3 +111,10 @@ describe('main moved on while the change was made', () => {
     expect(releaseRefused('not_connected')).toContain('sign in to AWS');
   });
 });
+
+describe('one change released at a time', () => {
+  it('says another is going live, and when it was taken', () => {
+    expect(releaseRefused('release_deploying')).toContain('Press Release again once it is live');
+    expect(releaseFailure('clean_code', 'release_taken')).toContain('released in place of yours');
+  });
+});

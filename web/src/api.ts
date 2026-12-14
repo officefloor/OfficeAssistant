@@ -523,16 +523,26 @@ export interface LargeChange {
   warnAt: number;
 }
 
+// Another change is being released, from this computer or another, so the
+// person is asked whether to release theirs in its place
+export interface HeldRelease {
+  // The summary of the change being released, once written
+  held: string | null;
+}
+
 // Starts releasing the change, or carries on a paused release. One already
 // releasing is taken as started. A large change is not started, but answers its
-// size, so the person is warned first, then started once they want it.
-export async function startRelease(largeWanted = false): Promise<LargeChange | null> {
-  const response = await fetch(largeWanted ? '/api/release?large=wanted' : '/api/release', { method: 'POST' });
+// size, so the person is warned first, then started once they want it. Another
+// change being released answers that, so the person is asked first whether to
+// release theirs in its place.
+export async function startRelease(largeWanted = false, takeWanted = false): Promise<LargeChange | HeldRelease | null> {
+  const query = [largeWanted ? 'large=wanted' : null, takeWanted ? 'take=wanted' : null].filter(Boolean).join('&');
+  const response = await fetch(query ? `/api/release?${query}` : '/api/release', { method: 'POST' });
   if (response.ok) {
     return null;
   }
   let reason = 'failed';
-  let answer: { reason?: string; lines?: unknown; warnAt?: unknown } = {};
+  let answer: { reason?: string; lines?: unknown; warnAt?: unknown; summary?: unknown } = {};
   try {
     answer = await response.json();
     reason = answer.reason ?? 'failed';
@@ -541,6 +551,9 @@ export async function startRelease(largeWanted = false): Promise<LargeChange | n
   }
   if (reason === 'large_change' && typeof answer.lines === 'number' && typeof answer.warnAt === 'number') {
     return { lines: answer.lines, warnAt: answer.warnAt };
+  }
+  if (reason === 'release_held') {
+    return { held: typeof answer.summary === 'string' ? answer.summary : null };
   }
   if (reason !== 'already_releasing') {
     throw new ReleaseRefused(reason);

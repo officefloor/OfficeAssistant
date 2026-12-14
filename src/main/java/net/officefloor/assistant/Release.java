@@ -191,6 +191,19 @@ public class Release {
 		LARGE_CHANGE,
 
 		/**
+		 * Another change is being released, from this computer or another, as it
+		 * holds the release branch. The person is asked whether to release this
+		 * one in its place, which then starts it as {@link Held} says.
+		 */
+		RELEASE_HELD,
+
+		/**
+		 * Another change's release is deploying, so it is not taken over, and
+		 * the person presses Release again once it ends.
+		 */
+		RELEASE_DEPLOYING,
+
+		/**
 		 * Final review has nothing to check, as no code changed since it was last
 		 * checked.
 		 */
@@ -559,6 +572,30 @@ public class Release {
 	 * Where {@link Git#MAIN}, as kept in the person's AWS account, is fetched to.
 	 */
 	public static final String KEPT_MAIN = "refs/remotes/codecommit/main";
+
+	/**
+	 * Where the release branch, as kept in the person's AWS account, is
+	 * fetched to, so whichever change holds it is known.
+	 */
+	public static final String KEPT_RELEASE = "refs/remotes/codecommit/" + Change.RELEASE_BRANCH;
+
+	/**
+	 * {@link Live.Answer} when the branch kept has what this has not, such as
+	 * once another change's release took the release branch.
+	 */
+	public static final String PUSH_REJECTED = "push_rejected";
+
+	/**
+	 * {@link Live.Answer} when there is no longer anywhere the code is kept,
+	 * as it was deleted in AWS, so it is made again from this computer.
+	 */
+	public static final String CODE_GONE = "code_gone";
+
+	/**
+	 * Status of a release that went back, as another change's release took the
+	 * release branch, as the person chose there.
+	 */
+	public static final String RELEASE_TAKEN = "release_taken";
 
 	/**
 	 * {@link Git#MAIN} kept in the person's AWS account moved on in a way that
@@ -938,7 +975,35 @@ public class Release {
 		 *         {@link #PUSH_FAILED}.
 		 */
 		default Answer pushPrototype(Path folder, String branch) {
+			return this.replace(folder, branch);
+		}
+
+		/**
+		 * Pushes a branch to where the code is kept, in the narrow sign in,
+		 * replacing what is kept of it, as when the release branch is taken.
+		 *
+		 * @param folder Folder of the project.
+		 * @param branch Branch.
+		 * @return {@link Answer}, {@link #PUSHED}, {@link #NOT_CONNECTED},
+		 *         {@link #CODE_GONE} or {@link #PUSH_FAILED}.
+		 */
+		default Answer replace(Path folder, String branch) {
 			return this.push(folder, branch);
+		}
+
+		/**
+		 * Fetches a branch from where the code is kept, in the narrow sign in,
+		 * to <code>refs/remotes/codecommit/</code> and its name, such as
+		 * {@link #KEPT_RELEASE}.
+		 *
+		 * @param folder Folder of the project.
+		 * @param branch Branch.
+		 * @return {@link #FETCHED}, {@link #NOT_FOUND} when there is no such
+		 *         branch, {@link #NOT_SET_UP} when the code is not kept,
+		 *         {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 */
+		default String fetch(Path folder, String branch) {
+			return Git.MAIN.equals(branch) ? this.fetch(folder) : NOT_FOUND;
 		}
 
 		/**
@@ -1981,6 +2046,47 @@ public class Release {
 	 * @return {@link Status}.
 	 */
 	public Status start(Path folder, String project, boolean isLargeWanted) {
+		return this.start(folder, project, isLargeWanted, false);
+	}
+
+	/**
+	 * Another change's release, holding the release branch.
+	 *
+	 * @param id          Identifier of the change.
+	 * @param summary     Its summary, once written, else <code>null</code>.
+	 * @param isDeploying Whether it is deploying, so is not taken over.
+	 */
+	public record Held(String id, String summary, boolean isDeploying) {
+	}
+
+	/**
+	 * The release last found held by another change as Release was pressed.
+	 */
+	private volatile Held held = null;
+
+	/**
+	 * Obtains the release found held by another change as Release was last
+	 * pressed, for the person to be asked about.
+	 *
+	 * @return {@link Held}, or <code>null</code>.
+	 */
+	public Held held() {
+		return this.held;
+	}
+
+	/**
+	 * As {@link #start(Path, String, boolean)}, and given the person chose to
+	 * release this change in place of another being released, takes the
+	 * release branch from it, unless it is deploying.
+	 *
+	 * @param folder        Folder of the project.
+	 * @param project       Project.
+	 * @param isLargeWanted Whether the person went on with a large change.
+	 * @param isTakeWanted  Whether the person chose to release this change in
+	 *                      place of another holding the release branch.
+	 * @return {@link Status}.
+	 */
+	public Status start(Path folder, String project, boolean isLargeWanted, boolean isTakeWanted) {
 		Runnable run;
 		synchronized (this) {
 			if (this.running) {
@@ -2029,6 +2135,16 @@ public class Release {
 						// The latest code is taken in first, as another may have released
 						this.live.connect();
 						return Status.NOT_CONNECTED;
+					}
+					if (pipeline(git) != null) {
+						// One change released at a time, by whoever holds the release branch
+						Held held = this.heldBy(folder, git, id);
+						this.held = held;
+						if ((held != null) && held.isDeploying()) {
+							return Status.RELEASE_DEPLOYING;
+						} else if ((held != null) && !isTakeWanted) {
+							return Status.RELEASE_HELD;
+						}
 					}
 					if (!isLargeWanted && size(git).isLarge()) {
 						return Status.LARGE_CHANGE;
@@ -2735,6 +2851,9 @@ public class Release {
 				this.finish(folder, Outcome.WENT_BACK, Stage.TESTS, taken);
 				return;
 			}
+			if ((stage == Stage.TESTS) && !carryOn) {
+				this.lock(folder, git, id);
+			}
 			for (; (stage != Stage.REVIEW) && (stage != Stage.GOING_LIVE)
 					&& (stage != Stage.READY); stage = Stage.values()[stage.ordinal() + 1]) {
 				boolean first = (stage == from.stage());
@@ -2875,9 +2994,14 @@ public class Release {
 	 * Final review's fixes passed, so the person is back in final review, with
 	 * the commit marking them checked.
 	 */
-	private void passedReview(Git git, Path folder, String id) throws Git.GitException {
+	private void passedReview(Git git, Path folder, String id) throws Git.GitException, IOException {
 		git.commitAll(commitMessage(Stage.REVIEW, id) + "\n\n" + TRAILER + ": " + Stage.REVIEW.id(),
 				this.author(this.provider.get()));
+		if (RELEASE_TAKEN.equals(this.keepRelease(folder, git, id))) {
+			this.back(git, folder, id, Stage.REVIEW);
+			this.finish(folder, Outcome.WENT_BACK, Stage.REVIEW, RELEASE_TAKEN);
+			return;
+		}
 		this.finish(folder, Outcome.READY, Stage.REVIEW, null);
 	}
 
@@ -2887,8 +3011,9 @@ public class Release {
 	 * its fixes.
 	 */
 	private void back(Git git, Path folder, String id, Stage stage) throws Git.GitException, IOException {
-		if ((stage == Stage.GOING_LIVE) && this.live.isConnected()) {
-			// Pushed only to go live, so not released, and taken back
+		if (((stage == Stage.GOING_LIVE) || (pipeline(git) != null)) && this.live.isConnected()
+				&& this.isHeldBy(folder, git, id)) {
+			// Not released, so the release branch is let go, for another to take
 			String deleted = this.live.deleteBranch(folder, Change.RELEASE_BRANCH);
 			if (!DELETED.equals(deleted)) {
 				System.err.println("The release branch could not be removed where the code is kept: " + deleted);
@@ -3001,8 +3126,21 @@ public class Release {
 			// main first, as a new repository's first branch is its default, which is never deleted
 			this.doing(KEEPING_CODE);
 			Live.Answer pushed = this.live.push(folder, Git.MAIN);
+			if (CODE_GONE.equals(pushed.status())) {
+				// Deleted in AWS, so made again, then kept from this computer
+				Live.SetUp setUp = this.live.setUp(folder, this::parts);
+				pushed = SET_UP.equals(setUp.status()) ? this.live.push(folder, Git.MAIN)
+						: new Live.Answer(setUp.status(), null);
+			}
 			if (PUSHED.equals(pushed.status())) {
 				pushed = this.live.push(folder, releaseBranch);
+				if (PUSH_REJECTED.equals(pushed.status())) {
+					if (!this.isHeldBy(folder, git, id)) {
+						// Taken by another change's release, as the person chose there
+						return new Tried(false, false, RELEASE_TAKEN);
+					}
+					pushed = this.live.replace(folder, releaseBranch);
+				}
 			}
 			if (!PUSHED.equals(pushed.status())) {
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
@@ -3637,6 +3775,125 @@ public class Release {
 	}
 
 	/**
+	 * Finds whether another change's release holds the release branch, where
+	 * the code is kept in the person's AWS account.
+	 *
+	 * @return {@link Held}, or <code>null</code> when free, or held by this
+	 *         change, which carries on with it, or when it can not be told,
+	 *         as each push of the release checks again.
+	 */
+	private Held heldBy(Path folder, Git git, String id) {
+		if (!FETCHED.equals(this.live.fetch(folder, Change.RELEASE_BRANCH))) {
+			return null;
+		}
+		String holder = holder(git, KEPT_RELEASE);
+		if ((holder == null) || holder.equals(id)) {
+			return null;
+		}
+		String summary = null;
+		try {
+			JsonNode release = mapper.readTree(git.read(KEPT_RELEASE,
+					Change.CHANGES + "/" + holder + "/" + RELEASE_FILE));
+			if (isSummary(release)) {
+				summary = release.path("summary").asString();
+			}
+		} catch (RuntimeException ex) {
+			// No summary yet
+		}
+		boolean isDeploying = false;
+		try {
+			isDeploying = RUN_RUNNING.equals(this.live.run(folder, git.commit(KEPT_RELEASE), false).run());
+		} catch (Git.GitException ex) {
+			// Not known, so taken as not deploying
+		}
+		return new Held(holder, summary, isDeploying);
+	}
+
+	/**
+	 * Indicates whether the release branch, where the code is kept, is held by
+	 * this change, or by none.
+	 */
+	private boolean isHeldBy(Path folder, Git git, String id) {
+		String fetched = this.live.fetch(folder, Change.RELEASE_BRANCH);
+		if (NOT_FOUND.equals(fetched)) {
+			return true;
+		}
+		String holder = FETCHED.equals(fetched) ? holder(git, KEPT_RELEASE) : null;
+		return (holder == null) || holder.equals(id);
+	}
+
+	/**
+	 * Obtains the change whose release a release branch is.
+	 *
+	 * @param git    {@link Git}.
+	 * @param branch Release branch, or where it was fetched to.
+	 * @return Identifier of the change, or <code>null</code>.
+	 */
+	private static String holder(Git git, String branch) {
+		try {
+			List<String> ids = git.trailers(Change.RELEASE_CHANGE, branch);
+			return ids.isEmpty() ? null : ids.get(0).strip();
+		} catch (Git.GitException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * <p>
+	 * Takes the release branch for the change, as its release starts: made
+	 * here from where the change left {@link Git#MAIN}, with only the commit
+	 * naming the change, then, where the code is kept in AWS, replacing what is
+	 * kept of it, so another change's release sees it is held.
+	 * <p>
+	 * Anything that stops it being kept is left to the next push of the
+	 * release, which checks again.
+	 */
+	private void lock(Path folder, Git git, String id) throws Git.GitException {
+		String base = git.mergeBase(Git.MAIN, Change.BRANCH + id);
+		git.makeBranch(Change.RELEASE_BRANCH, base, lockMessage(id), this.author(Person.OFFICEASSISTANT));
+		if ((pipeline(git) != null) && this.live.isConnected()) {
+			this.doing(KEEPING_CODE);
+			Live.Answer kept = this.live.replace(folder, Change.RELEASE_BRANCH);
+			if (!PUSHED.equals(kept.status())) {
+				System.err.println("The release branch was not kept, so is kept with the next stage: "
+						+ kept.status());
+			}
+		}
+	}
+
+	/**
+	 * Message of the commit starting the release branch, naming its change.
+	 */
+	private static String lockMessage(String id) {
+		return "Release the change " + id + "\n\n" + Change.RELEASE_CHANGE + ": " + id;
+	}
+
+	/**
+	 * Keeps the release branch, with the stage just committed, where the code
+	 * is kept in AWS, so the release carries on from it.
+	 *
+	 * @return <code>null</code>, or {@link #RELEASE_TAKEN} when another
+	 *         change's release took it.
+	 */
+	private String keepRelease(Path folder, Git git, String id) {
+		if ((pipeline(git) == null) || !this.live.isConnected()) {
+			return null;
+		}
+		Live.Answer kept = this.live.push(folder, Change.RELEASE_BRANCH);
+		if (PUSH_REJECTED.equals(kept.status())) {
+			if (!this.isHeldBy(folder, git, id)) {
+				return RELEASE_TAKEN;
+			}
+			// Kept as an earlier try of this change left it
+			kept = this.live.replace(folder, Change.RELEASE_BRANCH);
+		}
+		if (!PUSHED.equals(kept.status())) {
+			System.err.println("The release branch was not kept, so is kept with the next stage: " + kept.status());
+		}
+		return null;
+	}
+
+	/**
 	 * Takes a newer {@link Git#MAIN} into the change as its release starts, as
 	 * {@link #takeKeptMain(Path)}, merged in under OfficeAssistant, so no commit
 	 * of the person's is rewritten, and the release is made from it.
@@ -4051,6 +4308,9 @@ public class Release {
 				if (stage != Stage.REVIEW) {
 					git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
 							this.author(this.provider.get()));
+					if (RELEASE_TAKEN.equals(this.keepRelease(folder, git, id))) {
+						return new Tried(false, false, RELEASE_TAKEN);
+					}
 				}
 				return new Tried(true, false, status);
 			}
@@ -4096,13 +4356,12 @@ public class Release {
 		Files.createDirectories(work);
 		git.diff(work.resolve(DIFF_FILE), base, changeBranch, Change.CHANGES, TESTS, SEED);
 		if (!releaseBranch.equals(git.branch())) {
-			if (git.hasBranch(releaseBranch)) {
-				// Left by a run that stopped part way
-				git.deleteBranch(releaseBranch);
+			if (!git.hasBranch(releaseBranch) || !id.equals(holder(git, releaseBranch))
+					|| !base.equals(git.commit(releaseBranch + "~1"))) {
+				// Taken as the release started, else left by a run that stopped part way
+				git.makeBranch(releaseBranch, base, lockMessage(id), this.author(Person.OFFICEASSISTANT));
 			}
-			git.startBranch(releaseBranch, base);
-			git.commitEmpty("Release the change " + id + "\n\n" + Change.RELEASE_CHANGE + ": " + id,
-					this.author(Person.OFFICEASSISTANT));
+			git.switchTo(releaseBranch);
 		}
 		git.takeFrom(changeBranch, TESTS, SEED, Change.CHANGES + "/" + id);
 		Change.writeSection(folder, Change.releasingSection(id));

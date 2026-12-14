@@ -72,6 +72,11 @@ const RELEASE: Record<string, string> = {
   'tests/not_checked': 'The tests written could not be run to show they test your change.',
   'tests/check_failed': 'The tests written for your change did not pass.',
   'tests/main_conflict': 'Your code kept in your AWS account changed while you made your change, in a way that could not be joined with it.',
+  'tests/release_taken': 'Another change was released in place of yours.',
+  'clean_code/release_taken': 'Another change was released in place of yours.',
+  'security/release_taken': 'Another change was released in place of yours.',
+  'review/release_taken': 'Another change was released in place of yours.',
+  'going_live/release_taken': 'Another change was released in place of yours.',
   'tests/joining_main': 'Other changes went live while you made yours, and could not be joined with it by themselves. Your AI is joining them now, then tells you what changed, so you can try your change with them.',
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
@@ -223,6 +228,9 @@ export function releaseRefused(reason: unknown): string {
   }
   if (reason === 'not_reviewed') {
     return 'Your fix is still being made or checked. Press Looks good, release once it is ready.';
+  }
+  if (reason === 'release_deploying') {
+    return 'Another change is going live right now. Press Release again once it is live.';
   }
   if (reason === 'syncing') {
     return 'What went live meanwhile is being brought into your change. Press Release again in a moment.';

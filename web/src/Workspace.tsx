@@ -22,6 +22,7 @@ import {
   startRelease,
   AiRefused,
   ReleaseRefused,
+  type HeldRelease,
   type LargeChange,
   type Review,
   VoiceProblem,
@@ -438,10 +439,16 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   // A large change is warned of before its release starts
   const [largeChange, setLargeChange] = useState<LargeChange | null>(null);
+  // Another change is being released, so the person is asked whether to release theirs in its place
+  const [heldRelease, setHeldRelease] = useState<HeldRelease | null>(null);
+  // The person chose to release theirs in its place, kept should a large change then be warned of
+  const [takeWanted, setTakeWanted] = useState(false);
   // A prompt changes the change, so it is measured again when Release is next pressed
   useEffect(() => {
     if (turn) {
       setLargeChange(null);
+      setHeldRelease(null);
+      setTakeWanted(false);
     }
   }, [turn]);
 
@@ -575,19 +582,26 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     await submit(WEB_DONE);
   };
 
-  const pressRelease = async (largeWanted = false) => {
+  const pressRelease = async (largeWanted = false, take = takeWanted) => {
     hush();
     setProblem(null);
     setLargeChange(null);
+    setHeldRelease(null);
+    setTakeWanted(take);
     setPressingRelease(true);
     try {
-      const large = await startRelease(largeWanted);
-      if (large) {
+      const asked = await startRelease(largeWanted, take);
+      if (asked) {
         if (mounted.current) {
-          setLargeChange(large);
+          if ('held' in asked) {
+            setHeldRelease(asked);
+          } else {
+            setLargeChange(asked);
+          }
         }
         return;
       }
+      setTakeWanted(false);
       await queryClient.invalidateQueries({ queryKey: ['release'] });
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch (failure) {
@@ -1301,6 +1315,21 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             </button>{' '}
             <button type="button" onClick={() => setConfirmingCancel(false)}>
               No, keep releasing
+            </button>
+          </div>
+        )}
+        {stage === 'prototyping' && !releasing && heldRelease && (
+          <div className="release">
+            <p className="detail">
+              Another change is being released, from this computer or another, so yours waits until it goes live.
+              {heldRelease.held ? ` It is: ${heldRelease.held}` : ''} You can release yours in its place, which
+              stops that release, so it is pressed again once yours is live.
+            </p>
+            <button type="button" onClick={() => void pressRelease(false, true)} disabled={!canRelease}>
+              Release mine in its place
+            </button>{' '}
+            <button type="button" onClick={() => setHeldRelease(null)}>
+              Not yet
             </button>
           </div>
         )}

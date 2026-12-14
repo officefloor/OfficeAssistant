@@ -478,6 +478,25 @@ public class Git {
 	}
 
 	/**
+	 * Makes a branch, replacing any of that name, of one commit on another
+	 * that changes nothing, only the message, without leaving the branch worked
+	 * on.
+	 *
+	 * @param branch  Branch, not the one worked on.
+	 * @param from    Revision it starts from.
+	 * @param message Message.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void makeBranch(String branch, String from, String message, Author author) throws GitException {
+		String base = this.commit(from);
+		String commit = this.run("commit", Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL",
+				author.email(), "GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email()),
+				"commit-tree", base + "^{tree}", "-p", base, "-m", message).strip();
+		this.run("make " + branch, "update-ref", "refs/heads/" + branch, commit);
+	}
+
+	/**
 	 * Commits nothing, only the message, such as to name what a new branch is
 	 * for.
 	 *

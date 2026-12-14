@@ -26,6 +26,12 @@ public class ReleaseLogic {
 	 */
 	private static final String LARGE_WANTED = "wanted";
 
+	/**
+	 * Value of <code>take</code> once the person chose to release the change in
+	 * place of another being released.
+	 */
+	private static final String TAKE_WANTED = "wanted";
+
 	private static final JsonMapper mapper = JsonMapper.builder().build();
 
 	/**
@@ -36,6 +42,11 @@ public class ReleaseLogic {
 	 * A large change is answered <code>large_change</code>, with its lines and
 	 * the lines warned at, so the person is warned first. Then
 	 * <code>?large=wanted</code> starts it.
+	 * <p>
+	 * Another change being released is answered <code>release_held</code>, with
+	 * its summary when written, so the person is asked whether to release this
+	 * one in its place. Then <code>?take=wanted</code> starts it. One deploying
+	 * is answered <code>release_deploying</code>, and never taken.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
@@ -48,7 +59,8 @@ public class ReleaseLogic {
 			return;
 		}
 		boolean isLargeWanted = LARGE_WANTED.equals(AiSessionLogic.query(connection, "large"));
-		Release.Status status = Release.get().start(folder, project, isLargeWanted);
+		boolean isTakeWanted = TAKE_WANTED.equals(AiSessionLogic.query(connection, "take"));
+		Release.Status status = Release.get().start(folder, project, isLargeWanted, isTakeWanted);
 		switch (status) {
 		case STARTED:
 			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
@@ -63,6 +75,13 @@ public class ReleaseLogic {
 			}
 			AiSessionLogic.writeJson(connection, 409, Map.of("reason", lower(status), "lines", size.lines(),
 					"warnAt", size.warnAt()));
+			break;
+		case RELEASE_HELD:
+			Release.Held held = Release.get().held();
+			Map<String, Object> answer = new java.util.LinkedHashMap<>();
+			answer.put("reason", lower(status));
+			answer.put("summary", (held != null) ? held.summary() : null);
+			AiSessionLogic.writeJson(connection, 409, answer);
 			break;
 		case FAILED:
 			reason(connection, 503, status);

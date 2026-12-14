@@ -1556,6 +1556,8 @@ public class ReleaseTest {
 		@Override
 		public SetUp setUp(Path folder, Release.Made made) {
 			this.setUps.incrementAndGet();
+			// The repository is made again, as the deployer ensures it
+			this.gone = false;
 			String status = this.setUpAnswers.isEmpty() ? Release.SET_UP : this.setUpAnswers.remove(0);
 			if (Release.SET_UP.equals(status)) {
 				this.operations = Release.OPERATIONS_CURRENT;
@@ -1588,8 +1590,21 @@ public class ReleaseTest {
 
 		@Override
 		public Answer push(Path folder, String branch) {
+			if (this.gone) {
+				return new Answer(Release.CODE_GONE, null);
+			}
 			if (!Git.MAIN.equals(branch)) {
 				// Each push of main is answered as asked, and the release branch after it
+				String kept = this.branches.get(branch);
+				try {
+					if ((kept != null) && !new Git(folder).holds(branch, kept)) {
+						// Has what this has not, as another change's release took it
+						this.rejected.add(branch);
+						return new Answer(Release.PUSH_REJECTED, null);
+					}
+				} catch (RuntimeException ex) {
+					throw new IllegalStateException(ex);
+				}
 				return this.keep(folder, branch);
 			}
 			String status = this.pushes.isEmpty() ? Release.PUSHED : this.pushes.remove(0);
@@ -1614,6 +1629,55 @@ public class ReleaseTest {
 		}
 
 		/**
+		 * Whether the code's repository was deleted in AWS, until set up again.
+		 */
+		private volatile boolean gone = false;
+
+		/**
+		 * Branches whose push was rejected.
+		 */
+		private final List<String> rejected = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		/**
+		 * Branches replaced.
+		 */
+		private final List<String> replaced = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		/**
+		 * Commit whose run is deploying.
+		 */
+		private volatile String deploying = null;
+
+		@Override
+		public Answer replace(Path folder, String branch) {
+			if (this.gone) {
+				return new Answer(Release.CODE_GONE, null);
+			}
+			this.replaced.add(branch);
+			return this.keep(folder, branch);
+		}
+
+		@Override
+		public String fetch(Path folder, String branch) {
+			if (Git.MAIN.equals(branch)) {
+				return this.fetch(folder);
+			}
+			String kept = this.branches.get(branch);
+			if (this.gone) {
+				return Release.NOT_SET_UP;
+			} else if (kept == null) {
+				return Release.NOT_FOUND;
+			}
+			try {
+				Process process = new ProcessBuilder("git", "update-ref", "refs/remotes/codecommit/" + branch, kept)
+						.directory(folder.toFile()).start();
+				return (process.waitFor() == 0) ? Release.FETCHED : Release.FAILED;
+			} catch (IOException | InterruptedException ex) {
+				throw new IllegalStateException(ex);
+			}
+		}
+
+		/**
 		 * Prototype branches kept, with their commit.
 		 */
 		private final List<String> prototypes = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -1633,6 +1697,9 @@ public class ReleaseTest {
 
 		@Override
 		public Run run(Path folder, String commit, boolean start) {
+			if (!start && (this.deploying != null) && this.deploying.equals(commit)) {
+				return new Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY);
+			}
 			if (start) {
 				this.starts.incrementAndGet();
 				return new Run(Release.RUN_RUNNING, null);
@@ -2130,6 +2197,128 @@ public class ReleaseTest {
 		assertTrue(git.isMerging(), "Left for the AI to join");
 		assertEquals(List.of("pom.xml"), git.conflicted());
 		assertEquals(Release.Status.JOINING, this.release.start(this.project, PROJECT));
+	}
+
+	/**
+	 * Keeps a release branch in AWS for another change, as another computer
+	 * releasing it would.
+	 */
+	private String anotherRelease(StandInLive live, String other) throws Exception {
+		String base = this.git("rev-parse", "main").get(0);
+		String lock = this.git("-c", "user.name=Other", "-c", "user.email=other@example.com", "commit-tree",
+				base + "^{tree}", "-p", base, "-m", "Release the change " + other + "\n\n" + Change.RELEASE_CHANGE
+						+ ": " + other).get(0);
+		live.branches.put(Change.RELEASE_BRANCH, lock);
+		return lock;
+	}
+
+	@Test
+	public void anotherReleaseIsAskedAboutThenTakenOver() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		String other = "2026-12-01T08-00-00Z";
+		this.anotherRelease(live, other);
+
+		// Asked first, so nothing starts
+		assertEquals(Release.Status.RELEASE_HELD, this.release.start(this.project, PROJECT, true, false));
+		assertEquals(new Release.Held(other, null, false), this.release.held());
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+
+		// Released in its place, taking the release branch
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, true, true));
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "ready"), Arrays.asList(view.stage(), view.outcome()));
+		assertEquals(Change.RELEASE_BRANCH, live.replaced.get(0), "Taken as the release started");
+		assertEquals(this.git("rev-parse", Change.RELEASE_BRANCH).get(0), live.branches.get(Change.RELEASE_BRANCH),
+				"Each stage kept");
+		assertEquals(ID, this.git("log", "--format=%(trailers:key=" + Change.RELEASE_CHANGE + ",valueonly)",
+				Change.RELEASE_BRANCH).stream().filter((line) -> !line.isBlank()).findFirst().orElse(null),
+				"Named this change");
+	}
+
+	@Test
+	public void sameChangesReleaseCarriesOnWithNothingAsked() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.anotherRelease(live, ID);
+		this.ready();
+		assertNull(this.release.held());
+	}
+
+	@Test
+	public void goingBackLetsGoOfTheReleaseBranch() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.ai = (instruction) -> new Release.Turn(null, "Done.");
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("tests", "went_back"), Arrays.asList(view.stage(), view.outcome()));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted, "Let go, for another to take");
+		assertFalse(live.branches.containsKey(Change.RELEASE_BRANCH));
+	}
+
+	@Test
+	public void anotherReleaseDeployingIsNeverTakenOver() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		live.deploying = this.anotherRelease(live, "2026-12-01T08-00-00Z");
+		assertEquals(Release.Status.RELEASE_DEPLOYING, this.release.start(this.project, PROJECT, true, true));
+		assertTrue(live.replaced.isEmpty());
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+	}
+
+	@Test
+	public void releaseTakenByAnotherGoesBackLeavingItsLock() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		String other = "2026-12-01T08-00-00Z";
+		this.ai = (instruction) -> {
+			if (instruction.contains("the clean code stage")) {
+				// Taken while the change is made again cleanly
+				try {
+					this.anotherRelease(live, other);
+				} catch (Exception ex) {
+					throw new IllegalStateException(ex);
+				}
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.RELEASE_TAKEN),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.rejected);
+		assertTrue(live.deleted.isEmpty(), "The other's release branch is left");
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+	}
+
+	@Test
+	public void codeDeletedInAwsIsMadeAgainAsItGoesLive() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		this.release.live(live);
+		this.pipelineOnMain();
+		live.gone = true;
+		this.ready();
+		int setUps = live.setUps.get();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(setUps + 1, live.setUps.get(), "Made again");
+		assertFalse(live.gone);
 	}
 
 	@Test
