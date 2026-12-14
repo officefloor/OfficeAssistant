@@ -2697,7 +2697,8 @@ public class Release {
 		if (SETTING_UP.equals(doing) && !SETTING_UP.equals(this.doing)) {
 			this.setUpParts = 0;
 		}
-		int step = (doing == null) ? -1 : GOING_LIVE_STEPS.indexOf(doing);
+		// Only going live's, as keeping the code also takes the release branch as it starts
+		int step = ((doing == null) || (this.stage != Stage.GOING_LIVE)) ? -1 : GOING_LIVE_STEPS.indexOf(doing);
 		if (step >= 0) {
 			Parts at = new Parts(this.setUpParts + step, this.setUpParts + GOING_LIVE_STEPS.size());
 			if ((this.parts == null) || (this.parts.of() != at.of()) || (this.parts.done() <= at.done())) {

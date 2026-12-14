@@ -2374,11 +2374,18 @@ public class ReleaseTest {
 		StandInLive live = new StandInLive();
 		this.release.live(live);
 		this.pipelineOnMain();
-		this.ai = (instruction) -> new Release.Turn(null, "Done.");
+		List<Release.View> shown = new ArrayList<>();
+		this.ai = (instruction) -> {
+			shown.add(this.release.view(this.project, PROJECT));
+			return new Release.Turn(null, "Done.");
+		};
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		Release.View view = this.release.view(this.project, PROJECT);
 		assertEquals(Arrays.asList("tests", "went_back"), Arrays.asList(view.stage(), view.outcome()));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.replaced, "Taken as it started");
+		assertTrue(shown.stream().allMatch((during) -> during.parts() == null),
+				"Taking the release branch is no step of going live");
 		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted, "Let go, for another to take");
 		assertFalse(live.branches.containsKey(Change.RELEASE_BRANCH));
 	}

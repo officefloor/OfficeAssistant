@@ -265,7 +265,7 @@ function TestRunLine({ tests }: { tests: TestRun }) {
     <>
       <span className="test-title">{title}</span>
       {before && (
-        <span className="test-part">
+        <span className="test-explain">
           The tests are run on your app as it was before this change. Here tests should fail, as that shows they check
           what you asked for.
         </span>

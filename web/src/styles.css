@@ -965,6 +965,12 @@ p.problem {
   white-space: nowrap;
 }
 
+/* Why the tests are run, a sentence on a line of its own, so it wraps */
+.test-explain {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
 .test-failing {
   color: var(--problem);
   font-weight: 600;
