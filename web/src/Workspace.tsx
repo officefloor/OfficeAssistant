@@ -28,6 +28,7 @@ import {
   VoiceProblem,
   type AiEvent,
   type Change,
+  fetchAwsCosts,
   fetchLive,
   askAdvice,
   AdviceRefused,
@@ -440,6 +441,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const [pressingRelease, setPressingRelease] = useState(false);
   // Where the application is live, and whether its first administrator is still to be added
   const live = useQuery({ queryKey: ['live'], queryFn: fetchLive, refetchInterval: 10000 }).data;
+  // Where the account's costs are, said once the change is live
+  const costs = useQuery({ queryKey: ['awsCosts'], queryFn: fetchAwsCosts, refetchInterval: 10000 }).data;
   // The run seen running, so its end is shown once, and not again on reloading
   const releaseSeen = useRef(0);
   // The stage the run was seen in, so its end says what to do next
@@ -1230,6 +1233,13 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                   Open your live website
                 </a>{' '}
                 <span className="live-address">{live?.address}</span>
+              </p>
+            )}
+            {costs?.status === 'billing_page' && (
+              <p className="detail release-costs">
+                What your website costs to run is on AWS's Billing page. Open it from the menu, with See your costs.
+                You can set a spend limit there, but take care: once spending reaches it, AWS pauses your website,
+                and close to it, AWS may stop the new parts a release needs. So set it well above what you spend.
               </p>
             )}
             <div className="progress-track release-track" role="progressbar" aria-label="Released"

@@ -123,6 +123,8 @@ public class McpProcess implements Projects.McpFolder {
 				folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.REQUESTS_FILE).toString(),
 				// How far the tests have got, shown in the conversation as they run
 				"--tests", TestsLogic.FOLDER.toString(),
+				// The account's costs, as last read, so the AI never asks AWS
+				"--costs", AwsCosts.file(Path.of(System.getProperty("user.home"))).toString(),
 				// OfficeAssistant deploys, as the person presses, never the AI
 				"--without-aws"));
 		if (!isReleasing) {

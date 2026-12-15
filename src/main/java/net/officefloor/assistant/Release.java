@@ -3437,7 +3437,7 @@ public class Release {
 						? "Look into why with the tools named web.aws_console_, your own AWS console, signed in read"
 								+ " only, such as the pipeline's run and its build's log."
 						: "Your AWS console is not there, so decide from what you know.")
-				+ " " + KEEP_CODE + " " + SNAPSHOT_BUILD_IMAGE + " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
+				+ " " + KEEP_CODE + " " + SPEND_LIMIT + " " + SNAPSHOT_BUILD_IMAGE + " Change nothing in the project, apart from the file below, and nothing in AWS. Then write the file "
 				+ WORK_FOLDER + "/" + GOING_LIVE_FILE + " in the project, holding {\"reason\":\"<reason>\"}, the"
 				+ " reason being " + IN_AWS + " when something in the person's AWS account must change, telling them"
 				+ " in plain words, step by step, what to change in the web window, where they are signed in as their"
@@ -3456,6 +3456,19 @@ public class Release {
 			+ " and an error that a key can not be used is that, never a lost key. Never tell the person to delete"
 			+ " the CodeCommit repository, or anything else holding their code or data, as it may be kept nowhere"
 			+ " else.";
+
+	/**
+	 * An account from AWS's new sign up may have a spend limit, which OfficeAssistant
+	 * can not read, that stops new resources launching close to it and pauses
+	 * the project at it, so the AI asks OfficeBuild's <code>costs</code>, and
+	 * names it as a likely reason.
+	 */
+	static final String SPEND_LIMIT = "Ask the tool costs: billing_page means the account is from AWS's new sign"
+			+ " up, where the person may have set a spend limit on AWS's Billing page, at the address costs gives,"
+			+ " which you can not see. Close to its limit AWS may stop new resources launching, and at its limit"
+			+ " pauses the whole project. So when AWS refused making something, or what was made is paused, with no"
+			+ " other reason found, name the spend limit as a likely reason, telling the person to look at it there"
+			+ " and raise it if spending is close to it.";
 
 	/**
 	 * A package of OfficeFloor's own, in a development version, not found while
@@ -3510,7 +3523,7 @@ public class Release {
 								+ " read only, which opens at the release pipeline's stack. Look wherever you need,"
 								+ " such as the stack's events and what it names."
 						: "Your AWS console is not there, so work it out from what AWS says.")
-				+ " " + KEEP_CODE + " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
+				+ " " + KEEP_CODE + " " + SPEND_LIMIT + " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
 				+ " words and step by step, what to change in the web window, which OfficeAssistant opened at the"
 				+ " same stack, where they are signed in as their administrator, and that once done they press Try again on OfficeAssistant's page. If nothing in"
 				+ " AWS needs changing, such as AWS being busy, tell them to press Try again. " + NARRATE;

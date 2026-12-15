@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +57,7 @@ public class McpProcessTest {
 		java.nio.file.Path folder = java.nio.file.Path.of("/home/assistant/projects/shop");
 		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
 				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl", "--tests", TestsLogic.FOLDER.toString(),
+				"--costs", AwsCosts.file(Path.of(System.getProperty("user.home"))).toString(),
 				"--without-aws", "/home/assistant/projects/shop"), new McpProcess("officebuild-mcp").command(folder, true));
 	}
 
@@ -64,6 +66,7 @@ public class McpProcessTest {
 		java.nio.file.Path folder = java.nio.file.Path.of("/home/assistant/projects/shop");
 		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
 				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl", "--tests", TestsLogic.FOLDER.toString(),
+				"--costs", AwsCosts.file(Path.of(System.getProperty("user.home"))).toString(),
 				"--without-aws", "--prototyping", "/home/assistant/projects/shop"),
 				new McpProcess("officebuild-mcp").command(folder, false));
 	}

@@ -1,0 +1,3 @@
+openCosts:
+  class: net.officefloor.assistant.AwsLogic
+  method: openCosts

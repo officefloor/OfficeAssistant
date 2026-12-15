@@ -608,6 +608,24 @@ export async function connectAws(): Promise<void> {
   }
 }
 
+// The account's costs: billing_page when only AWS's Billing page shows them
+export type AwsCosts = { status: 'billing_page' | 'not_read'; address?: string };
+
+export async function fetchAwsCosts(): Promise<AwsCosts> {
+  const response = await fetch('/api/aws/costs');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return response.json();
+}
+
+export async function openAwsCosts(): Promise<void> {
+  const response = await fetch('/api/aws/costs', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`AWS's Billing page could not be opened (${response.status})`);
+  }
+}
+
 export async function disconnectAws(): Promise<void> {
   const response = await fetch('/api/aws', { method: 'DELETE' });
   if (!response.ok) {

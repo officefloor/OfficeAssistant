@@ -65,12 +65,36 @@ public class AwsLogic {
 	}
 
 	/**
+	 * Answers <code>GET /api/aws/costs</code>: the account's costs, read while
+	 * connected the first time each day, as {@link AwsCosts#view()}.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getCosts(ServerHttpConnection connection) throws IOException {
+		AiSessionLogic.writeJson(connection, 200, AwsCosts.json(AwsCosts.get().view()));
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/costs</code>: the person pressed Costs, so
+	 * AWS's Billing page opens in the web window, for an account whose costs are
+	 * only there. Answers the status, as {@link AwsCosts#open()}.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void openCosts(ServerHttpConnection connection) throws IOException {
+		AiSessionLogic.writeJson(connection, 200, Map.of("status", AwsCosts.get().open()));
+	}
+
+	/**
 	 * Answers <code>DELETE /api/aws</code>: the person pressed Disconnect.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 */
 	public void disconnectAws(ServerHttpConnection connection) {
 		AwsConnection.get().disconnect();
+		AwsCosts.get().forget(); // another account's costs are never shown
 		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 

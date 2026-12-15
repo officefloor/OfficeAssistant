@@ -1,0 +1,3 @@
+getCosts:
+  class: net.officefloor.assistant.AwsLogic
+  method: getCosts
