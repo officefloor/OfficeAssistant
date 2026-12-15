@@ -5,6 +5,8 @@ Your small business's own IT team for its online presence.
 OfficeAssistant is an AI assistant that builds, runs and looks after your business's website and applications, talking with you by voice or by typing.
 It builds them on [OfficeFloor](https://officefloor.net) and [OfficeCloud](https://github.com/officefloor/OfficeCloud), tries them with you on your computer, and deploys them into your own AWS account, where a small application costs nothing.
 
+OfficeAssistant is free and open source. You pay only for your own AI subscription and what AWS charges to run your application, often little or nothing for a small business.
+
 You stay in charge of what matters:
 
 * You sign in to each service yourself, such as AWS, Google and your AI.
