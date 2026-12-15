@@ -95,7 +95,7 @@ The AI's browser shows at `127.0.0.1:14501`, through xpra.
 OfficeAssistant shows the AI's name and picture and whether it is signed in. While it is not signed in, the page shows one Sign in button. The button starts the sign in in the AI's own browser. No AI window opens before the button is pressed. OfficeAssistant never handles the sign in page or the credentials.
 The model stays out of the way. When signed in, the AI's picture sits in the top bar. Clicking it shows the model, and lets the person change it when the provider offers more than one.
 
-`OfficeAI_Claude` is the first image. It signs in with an Anthropic API key in production. Development uses Claude account sign in, which Anthropic allows only in products it has approved. OfficeAssistant is free to use and names Anthropic.
+`OfficeAI_Claude` is the first image. It signs in with an Anthropic API key in production. Development uses Claude account sign in, which Anthropic allows only in products it has approved.
 `OfficeAI_Gemini` is the free tier option. It signs in with a Google AI Studio API key. The free tier is enough to try OfficeAssistant, and Google may use free tier content to improve its products.
 OfficeBootstrap asks which AI to use the first time, remembers it, and starts only that image on later starts. Set up again asks all the choices again, so the person can switch.
 The local OfficeBootstrap configuration starts both images. The published configuration adds them when the images are published.
