@@ -6,29 +6,25 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-import net.officefloor.build.mcp.Maven;
-import net.officefloor.build.mcp.OfficeBuildTools;
-import net.officefloor.build.mcp.PasswordPage;
+import net.officefloor.build.deployer.Costs;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
  * <p>
- * The account's running costs, as AWS gives them, read by OfficeBuild's
- * <code>officebuild:costs</code> into a file in the settings folder, which
+ * The account's running costs, as AWS gives them, kept in a file in the
+ * settings folder, where <code>officebuild:costs</code> keeps them, which
  * OfficeBuild's MCP server gives the AI with <code>costs</code>.
  * <p>
- * They are read while connected, the first time OfficeAssistant is opened each
- * day, so AWS is asked nothing more that day. They are read with the person's
- * full sign in, as the narrow role hides which sign up made the account.
- * <p>
- * An account from AWS's new sign up keeps its costs on AWS's Billing page,
- * which only the person sees, so the menu's Costs opens it in the web window,
- * where the person signed in to AWS.
+ * They are worked out with OfficeBuild's {@link Costs} from who signed in, as
+ * the connection already knows them, so AWS is asked nothing. An account from
+ * AWS's new sign up keeps its costs on AWS's Billing page, which only the
+ * person sees, so the menu's Costs opens it in the web window, where the person
+ * signed in to AWS. They are kept again while connected the first time each
+ * day, or once someone else signed in.
  *
  * @author Daniel Sagenschneider
  */
@@ -37,12 +33,12 @@ public class AwsCosts {
 	/**
 	 * Status of costs on AWS's Billing page.
 	 */
-	public static final String BILLING_PAGE = "billing_page";
+	public static final String BILLING_PAGE = Costs.BILLING_PAGE;
 
 	/**
 	 * Status of costs not read.
 	 */
-	public static final String NOT_READ = "not_read";
+	public static final String NOT_READ = Costs.NOT_READ;
 
 	/**
 	 * The costs, as the page is given them.
@@ -51,21 +47,6 @@ public class AwsCosts {
 	 * @param address Address of AWS's Billing page, or <code>null</code>.
 	 */
 	public record View(String status, String address) {
-	}
-
-	/**
-	 * Reads the costs into the file, answering the status read.
-	 */
-	interface Reader {
-
-		/**
-		 * Reads the costs.
-		 *
-		 * @param folder Folder of the project to read them with.
-		 * @param file   File to keep them in.
-		 * @return Status read, or <code>null</code> if not read.
-		 */
-		String read(Path folder, Path file);
 	}
 
 	/**
@@ -80,15 +61,24 @@ public class AwsCosts {
 	 */
 	public static synchronized AwsCosts get() {
 		if (singleton == null) {
-			singleton = new AwsCosts(file(Path.of(System.getProperty("user.home"))), GoingLive::isAwsConnected,
-					() -> Projects.get().activeFolder(), reader(System.getenv(GoingLive.EMULATOR_VARIABLE)),
-					(address) -> WebWindow.get().openPage(address), Clock.systemDefaultZone(), (read) -> {
-						Thread thread = new Thread(read, "Read the costs");
-						thread.setDaemon(true);
-						thread.start();
-					});
+			singleton = new AwsCosts(file(Path.of(System.getProperty("user.home"))), AwsCosts::connectedAs,
+					(address) -> WebWindow.get().openPage(address), Clock.systemDefaultZone());
 		}
 		return singleton;
+	}
+
+	/**
+	 * Obtains who is connected to AWS.
+	 *
+	 * @return Who signed in, as an ARN, or <code>null</code> if not connected.
+	 */
+	static String connectedAs() {
+		try {
+			AwsConnection.View view = AwsConnection.get().view();
+			return "connected".equals(view.state()) ? view.principal() : null;
+		} catch (RuntimeException ex) {
+			return null;
+		}
 	}
 
 	/**
@@ -102,96 +92,51 @@ public class AwsCosts {
 		return home.resolve(".officebuild").resolve("costs.json");
 	}
 
-	/**
-	 * Reads with OfficeBuild's <code>officebuild:costs</code>.
-	 *
-	 * @param emulatorPort Port of AWS Emulator standing in for AWS, or
-	 *                     <code>null</code> for AWS.
-	 * @return {@link Reader}.
-	 */
-	static Reader reader(String emulatorPort) {
-		return (folder, file) -> {
-			Map<String, String> properties = new java.util.HashMap<>();
-			properties.put("officebuild.costsFile", file.toString());
-			if ((emulatorPort != null) && !emulatorPort.isBlank()) {
-				properties.put("officebuild.emulatorPort", emulatorPort.strip());
-			}
-			try (PasswordPage passwords = new PasswordPage()) {
-				// The full sign in, as the narrow role hides which sign up made the account
-				OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords)
-						.readCosts(null, properties, (message) -> {
-						});
-				Object status = outcome.getDetails().get("status");
-				return (status == null) ? null : String.valueOf(status);
-			} catch (Exception ex) {
-				System.err.println("Reading the costs failed: " + ex.getMessage());
-				return null;
-			}
-		};
-	}
-
 	private static final JsonMapper mapper = JsonMapper.builder().build();
 
 	private final Path file;
 
-	private final BooleanSupplier connected;
-
-	private final Supplier<Path> folder;
-
-	private final Reader reader;
+	private final Supplier<String> connected;
 
 	private final Consumer<String> opener;
 
 	private final Clock clock;
 
-	private final Consumer<Runnable> background;
-
-	/**
-	 * Whether the costs are being read.
-	 */
-	private boolean isReading = false;
-
 	/**
 	 * Instantiate.
 	 *
-	 * @param file       File keeping the costs.
-	 * @param connected  Indicates whether connected to AWS.
-	 * @param folder     Folder of the project worked on, or <code>null</code>.
-	 * @param reader     {@link Reader}.
-	 * @param opener     Opens a page in the web window.
-	 * @param clock      {@link Clock}, whose zone says when a day starts.
-	 * @param background Runs the reading in the background.
+	 * @param file      File keeping the costs.
+	 * @param connected Who is connected to AWS, as an ARN, or <code>null</code>
+	 *                  if not connected.
+	 * @param opener    Opens a page in the web window.
+	 * @param clock     {@link Clock}, whose zone says when a day starts.
 	 */
-	AwsCosts(Path file, BooleanSupplier connected, Supplier<Path> folder, Reader reader, Consumer<String> opener,
-			Clock clock, Consumer<Runnable> background) {
+	AwsCosts(Path file, Supplier<String> connected, Consumer<String> opener, Clock clock) {
 		this.file = file;
 		this.connected = connected;
-		this.folder = folder;
-		this.reader = reader;
 		this.opener = opener;
 		this.clock = clock;
-		this.background = background;
 	}
 
 	/**
-	 * Obtains the file keeping the costs, for OfficeBuild's MCP server.
-	 *
-	 * @return File.
-	 */
-	public Path getFile() {
-		return this.file;
-	}
-
-	/**
-	 * Obtains the costs, reading them in the background while connected if not
-	 * yet read today.
+	 * Obtains the costs, keeping them again while connected if not kept today,
+	 * or kept for someone else.
 	 *
 	 * @return {@link View}.
 	 */
-	public View view() {
+	public synchronized View view() {
 		JsonNode kept = this.kept();
-		if (this.connected.getAsBoolean() && !this.isReadToday(kept)) {
-			this.readInBackground();
+		String principal = this.connected.get();
+		if (principal != null) {
+			Map<String, Object> costs = Costs.of(principal, this.clock.instant());
+			if (!this.isReadToday(kept) || !costs.get("status").equals(kept.path("status").asString(""))) {
+				try {
+					Costs.keep(this.file, costs);
+					kept = mapper.valueToTree(costs);
+				} catch (java.io.IOException ex) {
+					System.err.println("The costs could not be kept: " + ex.getMessage());
+				}
+			}
 		}
 		if ((kept != null) && BILLING_PAGE.equals(kept.path("status").asString(""))) {
 			return new View(BILLING_PAGE, kept.path("address").asString(null));
@@ -219,7 +164,7 @@ public class AwsCosts {
 	 * Forgets the costs, as when disconnected, so another account's are never
 	 * shown.
 	 */
-	public void forget() {
+	public synchronized void forget() {
 		try {
 			Files.deleteIfExists(this.file);
 		} catch (java.io.IOException ex) {
@@ -251,31 +196,6 @@ public class AwsCosts {
 		} catch (RuntimeException ex) {
 			return false;
 		}
-	}
-
-	/**
-	 * Reads the costs in the background, once at a time.
-	 */
-	private void readInBackground() {
-		Path folder = this.folder.get();
-		if (folder == null) {
-			return; // read once there is a project
-		}
-		synchronized (this) {
-			if (this.isReading) {
-				return;
-			}
-			this.isReading = true;
-		}
-		this.background.accept(() -> {
-			try {
-				this.reader.read(folder, this.file);
-			} finally {
-				synchronized (this) {
-					this.isReading = false;
-				}
-			}
-		});
 	}
 
 	/**

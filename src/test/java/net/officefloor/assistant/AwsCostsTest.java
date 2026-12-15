@@ -22,49 +22,28 @@ import org.junit.jupiter.api.io.TempDir;
  */
 public class AwsCostsTest {
 
-	private static final String KEPT = "{\"status\":\"billing_page\",\"address\":\"https://settings.aws.com/billing\","
-			+ "\"read\":\"%s\"}";
+	private static final String NEW_SIGN_UP = "arn:aws:sts::123456789012:assumed-role/AccountFullAccessRole/person";
+
+	private static final String ADMINISTRATOR = "arn:aws:iam::123456789012:user/administrator";
 
 	private static final ZoneId PERTH = ZoneId.of("Australia/Perth");
+
+	private static final Instant NOW = Instant.parse("2026-12-15T01:00:00Z");
 
 	@TempDir
 	Path home;
 
-	private boolean isConnected = true;
-
-	private Path project;
-
-	private final List<Path> reads = new ArrayList<>();
+	private String connectedAs = NEW_SIGN_UP;
 
 	private final List<String> opened = new ArrayList<>();
 
-	private final List<Runnable> waiting = new ArrayList<>();
-
 	private AwsCosts costs(Instant now) {
-		this.project = this.home.resolve("shop");
-		Path file = AwsCosts.file(this.home);
-		return new AwsCosts(file, () -> this.isConnected, () -> this.project, (folder, kept) -> {
-			this.reads.add(folder);
-			try {
-				Files.createDirectories(kept.getParent());
-				Files.writeString(kept, String.format(KEPT, now));
-			} catch (Exception ex) {
-				throw new AssertionError(ex);
-			}
-			return AwsCosts.BILLING_PAGE;
-		}, this.opened::add, Clock.fixed(now, PERTH), this.waiting::add);
+		return new AwsCosts(AwsCosts.file(this.home), () -> this.connectedAs, this.opened::add,
+				Clock.fixed(now, PERTH));
 	}
 
-	private void keep(Instant read) throws Exception {
-		Path file = AwsCosts.file(this.home);
-		Files.createDirectories(file.getParent());
-		Files.writeString(file, String.format(KEPT, read));
-	}
-
-	private void runWaiting() {
-		List<Runnable> run = new ArrayList<>(this.waiting);
-		this.waiting.clear();
-		run.forEach(Runnable::run);
+	private String kept() throws Exception {
+		return Files.readString(AwsCosts.file(this.home));
 	}
 
 	@Test
@@ -73,76 +52,70 @@ public class AwsCostsTest {
 	}
 
 	@Test
-	public void readOnceConnected() {
-		Instant now = Instant.parse("2026-12-15T01:00:00Z");
-		AwsCosts costs = this.costs(now);
-		assertEquals(new AwsCosts.View("not_read", null), costs.view(), "Not yet read");
-		assertEquals(1, this.waiting.size(), "Reading in the background");
-		assertEquals(new AwsCosts.View("not_read", null), costs.view());
-		assertEquals(1, this.waiting.size(), "Read once at a time");
-		this.runWaiting();
-		assertEquals(List.of(this.project), this.reads);
-		assertEquals(new AwsCosts.View("billing_page", "https://settings.aws.com/billing"), costs.view());
-		assertTrue(this.waiting.isEmpty(), "Read today, so AWS is asked no more");
+	public void newSignUpOnTheBillingPage() throws Exception {
+		assertEquals(new AwsCosts.View("billing_page", "https://settings.aws.com/billing"), this.costs(NOW).view());
+		assertEquals("{\"status\":\"billing_page\",\"address\":\"https://settings.aws.com/billing\","
+				+ "\"read\":\"2026-12-15T01:00:00Z\"}", this.kept(), "Kept for the AI's costs");
 	}
 
 	@Test
-	public void readAgainTheNextDay() throws Exception {
-		// Read late on the 14th in Perth, so the 15th reads again
-		this.keep(Instant.parse("2026-12-14T15:00:00Z"));
-		AwsCosts costs = this.costs(Instant.parse("2026-12-14T16:30:00Z"));
-		assertEquals("billing_page", costs.view().status(), "Kept is shown while read again");
-		assertEquals(1, this.waiting.size(), "After midnight, read again");
+	public void keptOnceADay() throws Exception {
+		this.costs(Instant.parse("2026-12-14T15:00:00Z")).view(); // 11pm in Perth
+		this.costs(Instant.parse("2026-12-14T15:30:00Z")).view();
+		assertTrue(this.kept().contains("2026-12-14T15:00:00Z"), "Not kept again the same day");
+		this.costs(Instant.parse("2026-12-14T16:30:00Z")).view(); // after midnight in Perth
+		assertTrue(this.kept().contains("2026-12-14T16:30:00Z"), "Kept again the next day");
 	}
 
 	@Test
-	public void notReadUntilConnected() {
-		this.isConnected = false;
-		AwsCosts costs = this.costs(Instant.parse("2026-12-15T01:00:00Z"));
-		assertEquals("not_read", costs.view().status());
-		assertTrue(this.waiting.isEmpty(), "AWS not asked");
+	public void keptAgainForSomeoneElse() throws Exception {
+		this.costs(NOW).view();
+		this.connectedAs = ADMINISTRATOR;
+		assertEquals(new AwsCosts.View("not_read", null), this.costs(NOW).view());
+		assertTrue(this.kept().contains("not_read"), this.kept());
 	}
 
 	@Test
-	public void notReadWithoutAProject() {
-		AwsCosts costs = new AwsCosts(AwsCosts.file(this.home), () -> true, () -> null, (folder, file) -> {
-			throw new AssertionError("Not read");
-		}, this.opened::add, Clock.systemUTC(), this.waiting::add);
-		assertEquals("not_read", costs.view().status());
-		assertTrue(this.waiting.isEmpty(), "Read once there is a project");
+	public void notKeptUntilConnected() {
+		this.connectedAs = null;
+		assertEquals("not_read", this.costs(NOW).view().status());
+		assertTrue(Files.notExists(AwsCosts.file(this.home)), "Nothing kept");
 	}
 
 	@Test
-	public void opensTheBillingPage() throws Exception {
-		Instant now = Instant.parse("2026-12-15T01:00:00Z");
-		this.keep(now);
-		assertEquals("billing_page", this.costs(now).open());
+	public void opensTheBillingPage() {
+		assertEquals("billing_page", this.costs(NOW).open());
 		assertEquals(List.of("https://settings.aws.com/billing"), this.opened);
 	}
 
 	@Test
-	public void opensNothingNotRead() {
-		assertEquals("not_read", this.costs(Instant.parse("2026-12-15T01:00:00Z")).open());
+	public void opensNothingOtherwise() {
+		this.connectedAs = ADMINISTRATOR;
+		assertEquals("not_read", this.costs(NOW).open());
+		this.connectedAs = null;
+		assertEquals("not_read", this.costs(NOW).open());
 		assertTrue(this.opened.isEmpty());
 	}
 
 	@Test
-	public void forgottenOnDisconnect() throws Exception {
-		Instant now = Instant.parse("2026-12-15T01:00:00Z");
-		this.keep(now);
-		AwsCosts costs = this.costs(now);
+	public void forgottenOnDisconnect() {
+		AwsCosts costs = this.costs(NOW);
+		costs.view();
 		costs.forget();
-		this.isConnected = false;
+		this.connectedAs = null;
 		assertEquals("not_read", costs.view().status());
+		assertTrue(Files.notExists(AwsCosts.file(this.home)));
 	}
 
 	@Test
-	public void unreadableIsNotRead() throws Exception {
+	public void unreadableKeptAgain() throws Exception {
 		Path file = AwsCosts.file(this.home);
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, "half written");
-		this.isConnected = false;
-		assertEquals("not_read", this.costs(Instant.parse("2026-12-15T01:00:00Z")).view().status());
+		assertEquals("billing_page", this.costs(NOW).view().status());
+		this.connectedAs = null;
+		Files.writeString(file, "half written");
+		assertEquals("not_read", this.costs(NOW).view().status(), "Unreadable is not read");
 	}
 
 	@Test
