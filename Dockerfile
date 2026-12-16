@@ -142,6 +142,25 @@ ENV PATH=/opt/aws-emulator/bin:$PATH \
     EMULATOR_TELEMETRY=off \
     OFFICECLOUD_EMULATOR_MODE=installed
 
+# PostgreSQL 16, standing in for the person's Aurora DSQL database while they
+# try the application, as AWS Emulator's DSQL can not yet run what JPA sends.
+# DSQL matches PostgreSQL 16, which Debian bookworm does not have, so from
+# PostgreSQL's own packages, pinned. OfficeCloud starts it as the person, with
+# its data in their home, so no database is made here. PostgreSQL licence.
+ARG POSTGRESQL_VERSION=16.16-1.pgdg12+1
+RUN curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+      --output /usr/share/keyrings/postgresql.asc \
+ && echo "deb [signed-by=/usr/share/keyrings/postgresql.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
+      > /etc/apt/sources.list.d/postgresql.list \
+ && mkdir -p /etc/postgresql-common/createcluster.d \
+ && echo "create_main_cluster = false" > /etc/postgresql-common/createcluster.d/no-main-cluster.conf \
+ && apt-get update \
+ && apt-get install --yes --no-install-recommends "postgresql-16=${POSTGRESQL_VERSION}" \
+      "postgresql-client-16=${POSTGRESQL_VERSION}" \
+ && rm -rf /var/lib/apt/lists/* \
+ && /usr/lib/postgresql/16/bin/postgres --version
+ENV OFFICECLOUD_DATABASE_MODE=installed
+
 # The browser the black box tests of the person's applications run in:
 # Playwright's own build of Chromium, headless, with the libraries it needs.
 # Its version is the one OfficeBuild names, which the template's tests are
