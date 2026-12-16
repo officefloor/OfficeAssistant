@@ -1418,6 +1418,11 @@ public class Release {
 	static final String SEED = "seed";
 
 	/**
+	 * Folder of the key value store's seed data, a file for each table.
+	 */
+	static final String SEED_STORE = "seed/store";
+
+	/**
 	 * Status of a stage that passed.
 	 */
 	public static final String PASSED = "passed";
@@ -1449,6 +1454,13 @@ public class Release {
 	 * Status of a stage that changed or removed a test.
 	 */
 	public static final String TESTS_CHANGED = "tests_changed";
+
+	/**
+	 * Status of the clean code stage when a field or key of the key value
+	 * store's seed data on {@link Git#MAIN}, which is live, is gone from the
+	 * change's seed data, so entries already kept may no longer be read.
+	 */
+	public static final String STORE_SHAPE_CHANGED = "store_shape_changed";
 
 	/**
 	 * Status of the clean code stage without a valid {@link #RELEASE_FILE}.
@@ -1759,6 +1771,10 @@ public class Release {
 			return "the tests passed, but the code broke the quality rules, which can not be changed or turned off";
 		case TESTS_CHANGED:
 			return "a test was changed or removed";
+		case STORE_SHAPE_CHANGED:
+			return "a field or key of an entry in `" + SEED_STORE + "` on `main`, which is live, is gone from the"
+					+ " seed data, so what the application already keeps may no longer be read. Put it back, and"
+					+ " read what is kept as Changing what is kept in AGENTS.md says";
 		case NO_SUMMARY:
 			return "`" + RELEASE_FILE + "` is missing, not valid, or has no summary";
 		case NO_REPORT:
@@ -4524,6 +4540,9 @@ public class Release {
 			if (!git.changed(Change.BRANCH + id, TESTS, true).isEmpty()) {
 				return TESTS_CHANGED;
 			}
+			if (!isStoreShapeKept(git, folder)) {
+				return STORE_SHAPE_CHANGED;
+			}
 			if (!isSummary(read(changeFolder.resolve(RELEASE_FILE)))) {
 				return NO_SUMMARY;
 			}
@@ -4538,6 +4557,68 @@ public class Release {
 		}
 		// The code to release, so how much of the change its tests run is measured
 		return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+	}
+
+	/**
+	 * Determines whether the key value store's seed data keeps every field and
+	 * key of each table on {@link Git#MAIN}, as only what went live is there.
+	 *
+	 * @param git    {@link Git}.
+	 * @param folder Project's folder.
+	 * @return <code>true</code> when kept, or when nothing is kept on
+	 *         {@link Git#MAIN}.
+	 * @throws Git.GitException If fails.
+	 */
+	static boolean isStoreShapeKept(Git git, Path folder) throws Git.GitException {
+		if (!git.has(Git.MAIN, SEED_STORE)) {
+			return true;
+		}
+		for (String table : git.files(Git.MAIN, SEED_STORE)) {
+			if (!table.endsWith(".json")) {
+				continue;
+			}
+			JsonNode released;
+			try {
+				released = mapper.readTree(git.read(Git.MAIN, SEED_STORE + "/" + table));
+			} catch (RuntimeException ex) {
+				continue; // Not valid as released, so no shape to keep
+			}
+			Path changed = folder.resolve(SEED_STORE).resolve(table);
+			if (!isShapeKept(released, Files.isRegularFile(changed) ? read(changed) : null)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Determines whether a table's seed data keeps the shape released: each key
+	 * with each of its fields. Keys and fields may be added.
+	 *
+	 * @param released Table's seed data as released.
+	 * @param changed  Table's seed data in the change, or <code>null</code> if
+	 *                 it has none, or none that is valid.
+	 * @return <code>true</code> when kept.
+	 */
+	static boolean isShapeKept(JsonNode released, JsonNode changed) {
+		if ((released == null) || !released.isObject()) {
+			return true;
+		}
+		if ((changed == null) || !changed.isObject()) {
+			return released.isEmpty();
+		}
+		for (Map.Entry<String, JsonNode> entry : released.properties()) {
+			JsonNode kept = changed.get(entry.getKey());
+			if ((kept == null) || !kept.isObject()) {
+				return false;
+			}
+			for (String field : entry.getValue().propertyNames()) {
+				if (!kept.has(field)) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**

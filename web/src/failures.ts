@@ -80,6 +80,7 @@ const RELEASE: Record<string, string> = {
   'tests/joining_main': 'Other changes went live while you made yours, and could not be joined with it by themselves. Your AI is joining them now, then tells you what changed, so you can try your change with them.',
   'clean_code/tests_changed': 'Making your change again cleanly changed its tests.',
   'clean_code/no_summary': 'Making your change again cleanly did not say what changed.',
+  'clean_code/store_shape_changed': 'Your change would stop your application reading what it already keeps.',
   'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
   'clean_code/quality_failed': 'Your change, made again cleanly, did not meet the rules for good code.',
   'security/no_report': 'The security check did not say what it found.',

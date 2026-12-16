@@ -759,6 +759,64 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void goesBackWhenTheStoreLosesAFieldThatIsLive() throws Exception {
+		this.releasedStore();
+		// The prototype renamed a field that is live
+		this.prototypeStore("{ \"order-1\": { \"status\": \"paid\", \"amount\": \"12.50\" } }\n");
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		assertEquals(1 + Release.TRIES, this.instructions.size());
+		assertTrue(this.instructions.get(2).contains("The last try failed: store_shape_changed, a field or key of an"
+				+ " entry in `seed/store` on `main`, which is live, is gone from the seed data"), this.instructions.get(2));
+		assertEquals(1, this.checked.get(), "Only the tests stage checked");
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals("went_back", view.outcome());
+		assertEquals("clean_code", view.stage());
+		assertEquals(Release.STORE_SHAPE_CHANGED, view.status());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void releasesOnceTheStoreKeepsWhatIsLive() throws Exception {
+		this.releasedStore();
+		this.prototypeStore("{ \"order-1\": { \"status\": \"paid\", \"amount\": \"12.50\" } }\n");
+		String kept = "{ \"order-1\": { \"status\": \"paid\", \"total\": \"12.50\", \"delivery\": \"express\" },"
+				+ " \"order-2\": { \"status\": \"new\", \"total\": \"8.00\" }, \"customer-1\": { \"name\": \"Jo\" } }\n";
+		this.ai = (instruction) -> {
+			if (instruction.contains("store_shape_changed")) {
+				// Put back, adding a field and keys
+				this.write("seed/store/data.json", kept);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(kept, this.git("show", "main:seed/store/data.json").stream().reduce((a, b) -> a + "\n" + b)
+				.orElse("") + "\n", "Released as put back");
+	}
+
+	@Test
+	public void storeShape() {
+		tools.jackson.databind.JsonNode live = json("{ \"order-1\": { \"status\": \"paid\", \"total\": \"12.50\" } }");
+		assertTrue(Release.isShapeKept(live, live), "Unchanged");
+		assertTrue(Release.isShapeKept(live, json("{ \"order-1\": { \"status\": \"sent\", \"total\": \"1.00\","
+				+ " \"delivery\": \"express\" }, \"order-2\": { } }")), "Values changed, fields and keys added");
+		assertFalse(Release.isShapeKept(live, json("{ \"order-1\": { \"status\": \"paid\" } }")), "Field removed");
+		assertFalse(Release.isShapeKept(live, json("{ \"order-1\": { \"status\": \"paid\", \"amount\": \"12.50\" } }")),
+				"Field renamed");
+		assertFalse(Release.isShapeKept(live, json("{ \"order-2\": { \"status\": \"paid\", \"total\": \"12.50\" } }")),
+				"Key changed");
+		assertFalse(Release.isShapeKept(live, json("{ \"order-1\": \"paid\" }")), "No longer an entry");
+		assertFalse(Release.isShapeKept(live, null), "Table removed");
+		assertTrue(Release.isShapeKept(json("{ }"), null), "Nothing live to keep");
+		assertTrue(Release.isShapeKept(null, null), "Not valid as released");
+	}
+
+	@Test
 	public void goesBackWhenAFindingIsNotFixed() throws Exception {
 		this.ai = (instruction) -> {
 			if (instruction.contains("the tests stage")) {
@@ -3121,6 +3179,35 @@ public class ReleaseTest {
 
 	private static tools.jackson.databind.JsonNode json(String json) {
 		return tools.jackson.databind.json.JsonMapper.builder().build().readTree(json);
+	}
+
+	/**
+	 * Puts an order in the key value store's seed data on <code>main</code>, as
+	 * live, with the change started from it.
+	 */
+	private void releasedStore() throws Exception {
+		this.git("switch", "--quiet", "main");
+		this.write("seed/store/data.json", "{ \"order-1\": { \"status\": \"paid\", \"total\": \"12.50\" } }\n");
+		this.commitOnly("seed/store", "Go live with the store");
+		this.git("switch", "--quiet", "change/" + ID);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "rebase", "--quiet", "main");
+	}
+
+	/**
+	 * Changes the key value store's seed data while prototyping.
+	 */
+	private void prototypeStore(String content) throws Exception {
+		this.write("seed/store/data.json", content);
+		this.commitOnly("seed/store", "Prompt 0003");
+	}
+
+	/**
+	 * Commits only a path, leaving what else is not yet committed.
+	 */
+	private void commitOnly(String path, String message) throws Exception {
+		this.git("add", path);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--message",
+				message);
 	}
 
 	private void write(String path, String content) {

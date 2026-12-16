@@ -342,6 +342,28 @@ public class Git {
 	}
 
 	/**
+	 * Lists the files in a folder of a branch, not those in folders within it.
+	 *
+	 * @param branch Branch.
+	 * @param path   Folder in the project, such as <code>seed/store</code>.
+	 * @return Names of the files in it.
+	 * @throws GitException If fails, such as the folder not being on the
+	 *                      branch.
+	 */
+	public List<String> files(String branch, String path) throws GitException {
+		String output = this.run("list " + path, "ls-tree", branch + ":" + path);
+		List<String> files = new ArrayList<>();
+		for (String line : output.split("\\R")) {
+			// Each line is its mode, type and object, then a tab and its name
+			int tab = line.indexOf('\t');
+			if ((tab > 0) && line.substring(0, tab).contains(" blob ")) {
+				files.add(line.substring(tab + 1).strip());
+			}
+		}
+		return files;
+	}
+
+	/**
 	 * Obtains what is committed at the top of the project, leaving out a folder,
 	 * so two commits with the same files there give the same.
 	 *
