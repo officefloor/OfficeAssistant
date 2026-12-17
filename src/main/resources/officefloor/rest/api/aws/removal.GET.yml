@@ -1,0 +1,3 @@
+getRemoval:
+  class: net.officefloor.assistant.AwsLogic
+  method: getRemoval

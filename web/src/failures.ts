@@ -236,6 +236,9 @@ export function releaseRefused(reason: unknown): string {
   if (reason === 'joining') {
     return 'Your AI is still joining your change with what went live. Try it once it is done, then press Release again.';
   }
+  if (reason === 'removing_from_aws') {
+    return 'Your application is being removed from AWS. Press Release again once it is done.';
+  }
   if (reason === 'not_connected') {
     return 'Your code is kept in AWS, so the latest of it is brought in before releasing. '
       + 'A window has opened for you to sign in to AWS. Once you are signed in, press Release again.';

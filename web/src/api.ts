@@ -632,3 +632,61 @@ export async function disconnectAws(): Promise<void> {
     throw new Error(`AWS could not be disconnected (${response.status})`);
   }
 }
+
+// Removing the application from AWS, as the person pressed Remove from AWS
+export type RemovalPart = { kind: string; name: string; region?: string };
+export type Removal = {
+  state: 'idle' | 'listing' | 'listed' | 'nothing' | 'removing' | 'removed' | 'failed' | 'advising';
+  application: string | null;
+  found: RemovalPart[];
+  left: RemovalPart[];
+  // Fixed status of a failure: not_connected, stack_not_removed, partly_removed or failed
+  failure: string | null;
+  // What OfficeAssistant advised, once asked for help
+  advice: string | null;
+};
+
+// Why a step of removing could not start, by its fixed reason
+export class RemovalRefused extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
+export async function fetchRemoval(): Promise<Removal> {
+  const response = await fetch('/api/aws/removal');
+  if (!response.ok) {
+    throw new Error(`Removing from AWS could not be read (${response.status})`);
+  }
+  return response.json();
+}
+
+async function removalStep(path: string, method: string, body?: unknown): Promise<void> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  if (!response.ok) {
+    const refused: { reason?: string } = await response.json().catch(() => ({}));
+    throw new RemovalRefused(refused.reason ?? 'failed');
+  }
+}
+
+// Lists what would be removed. Nothing is removed
+export function listRemoval(): Promise<void> {
+  return removalStep('/api/aws/removal', 'POST');
+}
+
+// Removes it for good, once the person typed the application's name
+export function confirmRemoval(name: string, deleteRepository: boolean): Promise<void> {
+  return removalStep('/api/aws/removal/confirm', 'POST', { name, deleteRepository });
+}
+
+export function helpRemoval(): Promise<void> {
+  return removalStep('/api/aws/removal/help', 'POST');
+}
+
+export function closeRemoval(): Promise<void> {
+  return removalStep('/api/aws/removal', 'DELETE');
+}

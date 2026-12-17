@@ -1,0 +1,3 @@
+closeRemoval:
+  class: net.officefloor.assistant.AwsLogic
+  method: closeRemoval

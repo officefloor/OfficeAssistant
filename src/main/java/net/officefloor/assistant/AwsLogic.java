@@ -88,6 +88,78 @@ public class AwsLogic {
 	}
 
 	/**
+	 * Answers <code>GET /api/aws/removal</code>: removing the application from
+	 * AWS, as {@link AwsRemoval#view()}.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getRemoval(ServerHttpConnection connection) throws IOException {
+		AiSessionLogic.writeJson(connection, 200, AwsRemoval.get().view());
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/removal</code>: the person pressed Remove from
+	 * AWS, so what would be removed is listed. Nothing is removed.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void listRemoval(ServerHttpConnection connection) throws IOException {
+		removal(connection, AwsRemoval.get().list(Projects.get().activeFolder(), Projects.get().getActive()));
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/removal/confirm</code>: the person typed the
+	 * application's name and pressed to remove it for good.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to read or write.
+	 */
+	public void confirmRemoval(ServerHttpConnection connection) throws IOException {
+		String name;
+		boolean isDeleteRepository;
+		try {
+			JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			name = body.path("name").asString("");
+			isDeleteRepository = body.path("deleteRepository").asBoolean(false);
+		} catch (JacksonException ex) {
+			name = "";
+			isDeleteRepository = false;
+		}
+		removal(connection, AwsRemoval.get().remove(name, isDeleteRepository));
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/removal/help</code>: some of it could not be
+	 * removed, and the person asked for help.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void helpRemoval(ServerHttpConnection connection) throws IOException {
+		removal(connection, AwsRemoval.get().askForHelp());
+	}
+
+	/**
+	 * Answers <code>DELETE /api/aws/removal</code>: the person closed it.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void closeRemoval(ServerHttpConnection connection) throws IOException {
+		removal(connection, AwsRemoval.get().close());
+	}
+
+	private static void removal(ServerHttpConnection connection, String status) throws IOException {
+		if (AwsRemoval.STARTED.equals(status)) {
+			connection.getResponse().setStatus(HttpStatus.ACCEPTED);
+		} else {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", status));
+		}
+	}
+
+	/**
 	 * Answers <code>DELETE /api/aws</code>: the person pressed Disconnect.
 	 *
 	 * @param connection {@link ServerHttpConnection}.

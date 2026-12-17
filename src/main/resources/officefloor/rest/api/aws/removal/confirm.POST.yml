@@ -1,0 +1,3 @@
+confirmRemoval:
+  class: net.officefloor.assistant.AwsLogic
+  method: confirmRemoval

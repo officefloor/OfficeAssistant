@@ -1,0 +1,3 @@
+helpRemoval:
+  class: net.officefloor.assistant.AwsLogic
+  method: helpRemoval

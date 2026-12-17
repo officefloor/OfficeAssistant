@@ -27,6 +27,12 @@ public class ReleaseLogic {
 	private static final String LARGE_WANTED = "wanted";
 
 	/**
+	 * Reason a release does not start while the application is being removed
+	 * from AWS.
+	 */
+	static final String REMOVING_FROM_AWS = "removing_from_aws";
+
+	/**
 	 * Value of <code>take</code> once the person chose to release the change in
 	 * place of another being released.
 	 */
@@ -56,6 +62,10 @@ public class ReleaseLogic {
 		Path folder = Projects.get().activeFolder();
 		if ((project == null) || (folder == null)) {
 			reason(connection, 409, Release.Status.NOT_PROTOTYPING);
+			return;
+		}
+		if (AwsRemoval.get().isRemoving()) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", REMOVING_FROM_AWS));
 			return;
 		}
 		boolean isLargeWanted = LARGE_WANTED.equals(AiSessionLogic.query(connection, "large"));

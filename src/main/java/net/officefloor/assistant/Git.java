@@ -216,6 +216,67 @@ public class Git {
 	}
 
 	/**
+	 * Removes files from the branch the project is on, and from the project,
+	 * committing only their removal, leaving anything else not yet committed as
+	 * it is.
+	 *
+	 * @param paths   Paths of the files, relative to the project.
+	 * @param message Message of the commit.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void removeFiles(List<String> paths, String message, Author author) throws GitException {
+		List<String> remove = new ArrayList<>(List.of("rm", "--quiet", "--"));
+		remove.addAll(paths);
+		this.run("remove " + paths, remove.toArray(String[]::new));
+		List<String> commit = new ArrayList<>(List.of("commit", "--quiet", "--message", message, "--"));
+		commit.addAll(paths);
+		this.run("commit removing " + paths, Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL",
+				author.email(), "GIT_COMMITTER_NAME", author.name(), "GIT_COMMITTER_EMAIL", author.email()),
+				commit.toArray(String[]::new));
+	}
+
+	/**
+	 * Removes files from another branch, without leaving the branch the project
+	 * is on, so what is being worked on is left as it is.
+	 *
+	 * @param branch  Branch to remove from, such as {@link #MAIN}.
+	 * @param paths   Paths of the files in the branch, relative to the project.
+	 * @param message Message of the commit.
+	 * @param author  {@link Author}.
+	 * @throws GitException If fails.
+	 */
+	public void removeOnto(String branch, List<String> paths, String message, Author author) throws GitException {
+		Path index = null;
+		try {
+			index = Files.createTempFile("officeassistant-index", null);
+			Files.delete(index); // Git makes it
+			Map<String, String> separate = Map.of("GIT_INDEX_FILE", index.toString());
+			this.run("read " + branch, separate, "read-tree", branch);
+			for (String path : paths) {
+				this.run("unstage " + path, separate, "update-index", "--force-remove", "--", path);
+			}
+			String tree = this.run("write the tree", separate, "write-tree").strip();
+			String parent = this.commit(branch);
+			String commit = this.run("commit onto " + branch,
+					Map.of("GIT_AUTHOR_NAME", author.name(), "GIT_AUTHOR_EMAIL", author.email(), "GIT_COMMITTER_NAME",
+							author.name(), "GIT_COMMITTER_EMAIL", author.email()),
+					"commit-tree", tree, "-p", parent, "-m", message).strip();
+			this.run("move " + branch, "update-ref", "refs/heads/" + branch, commit, parent);
+		} catch (IOException ex) {
+			throw new GitException("remove from " + branch);
+		} finally {
+			if (index != null) {
+				try {
+					Files.deleteIfExists(index);
+				} catch (IOException ex) {
+					// Only a temporary file
+				}
+			}
+		}
+	}
+
+	/**
 	 * Merges a branch into the branch the project is on.
 	 *
 	 * @param branch  Branch to merge.

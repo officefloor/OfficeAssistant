@@ -10,7 +10,9 @@ import {
   fetchLive,
   openAwsCosts,
   fetchStatus,
+  listRemoval,
   ProjectRefused,
+  RemovalRefused,
   setAiModel,
   startProject,
   type Folder
@@ -20,6 +22,8 @@ import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
 import { liveLink } from './failures';
 import { AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
+import { Removal } from './Removal';
+import { removalRefused } from './removal';
 import { setReadingAloud, useCanReadAloud, useReadAloud } from './speech';
 import { useProjects } from './Welcome';
 
@@ -179,7 +183,7 @@ function ProjectsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () 
   );
 }
 
-function AwsSection() {
+function AwsSection({ onDone }: { onDone: () => void }) {
   const queryClient = useQueryClient();
   const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['aws'] });
@@ -217,7 +221,32 @@ function AwsSection() {
       )}
       {connect.isError && <p className="problem">Connecting to AWS could not start. Try again.</p>}
       {state === 'connected' && <AwsCostsLink />}
+      {state === 'connected' && <RemoveFromAws onDone={onDone} />}
     </section>
+  );
+}
+
+// Removes the application from AWS, listing what would go first, so the
+// person can start again. Never the AI's to do
+function RemoveFromAws({ onDone }: { onDone: () => void }) {
+  const queryClient = useQueryClient();
+  const list = useMutation({
+    mutationFn: listRemoval,
+    onSuccess: () => onDone(),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['removal'] })
+  });
+  // Kept under Advanced, closed each time the menu opens, so it is never pressed by accident
+  return (
+    <details className="aws-advanced">
+      <summary>Advanced</summary>
+      <p className="detail">Removes your application and everything it made from AWS, so you can start again.</p>
+      <button type="button" className="secondary" disabled={list.isPending} onClick={() => list.mutate()}>
+        Remove from AWS…
+      </button>
+      {list.isError && (
+        <p className="problem">{removalRefused(list.error instanceof RemovalRefused ? list.error.reason : 'failed')}</p>
+      )}
+    </details>
   );
 }
 
@@ -268,7 +297,7 @@ function LiveSection() {
   );
 }
 
-function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+function SettingsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () => void; onDone: () => void }) {
   const status = useQuery({ queryKey: ['status'], queryFn: fetchStatus });
   const readAloud = useReadAloud();
   const canReadAloud = useCanReadAloud();
@@ -306,7 +335,7 @@ function SettingsMenu({ open, onToggle }: { open: boolean; onToggle: () => void 
             Read answers aloud
           </label>
           <LiveSection />
-          <AwsSection />
+          <AwsSection onDone={onDone} />
           <h3>OfficeAssistant is running</h3>
           {status.isPending && (
             <div className="checking">
@@ -363,7 +392,12 @@ export function TopBar() {
         onDone={() => setMenu(null)}
       />
       <AgentMenu open={menu === 'agent'} onToggle={() => setMenu(menu === 'agent' ? null : 'agent')} />
-      <SettingsMenu open={menu === 'settings'} onToggle={() => setMenu(menu === 'settings' ? null : 'settings')} />
+      <SettingsMenu
+        open={menu === 'settings'}
+        onToggle={() => setMenu(menu === 'settings' ? null : 'settings')}
+        onDone={() => setMenu(null)}
+      />
+      <Removal />
     </div>
   );
 }

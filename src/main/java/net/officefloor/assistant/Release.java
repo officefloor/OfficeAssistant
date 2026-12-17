@@ -3332,6 +3332,38 @@ public class Release {
 	}
 
 	/**
+	 * Forgets the application was in AWS, once the person removed it from AWS:
+	 * {@link #LIVE_FILE} and {@link #PIPELINE_FILE} are removed from the branch
+	 * the project is on and from {@link Git#MAIN}, and what was kept of going
+	 * live, so the next release sets it up again from the start.
+	 *
+	 * @param folder Folder of the project.
+	 * @throws IOException      If fails.
+	 * @throws Git.GitException If fails.
+	 */
+	public void forgetAws(Path folder) throws IOException, Git.GitException {
+		Git git = new Git(folder);
+		String message = "Removed from AWS";
+		Git.Author author = this.author(Person.OFFICEASSISTANT);
+		List<String> records = List.of(LIVE_FILE, PIPELINE_FILE);
+		String branch = git.branch();
+		List<String> here = records.stream().filter((path) -> git.has(branch, path)).toList();
+		if (!here.isEmpty()) {
+			git.removeFiles(here, message, author);
+		}
+		if (!Git.MAIN.equals(branch)) {
+			List<String> onMain = records.stream().filter((path) -> git.has(Git.MAIN, path)).toList();
+			if (!onMain.isEmpty()) {
+				git.removeOnto(Git.MAIN, onMain, message, author);
+			}
+		}
+		Files.deleteIfExists(folder.resolve(LIVE_FILE));
+		Path work = folder.resolve(WORK_FOLDER);
+		Files.deleteIfExists(work.resolve(ADMINISTRATOR_FILE));
+		Files.deleteIfExists(work.resolve(GOING_LIVE_FILE));
+	}
+
+	/**
 	 * Reads {@link #PIPELINE_FILE} on {@link Git#MAIN}.
 	 *
 	 * @param git {@link Git} of the project.
