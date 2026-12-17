@@ -1047,6 +1047,29 @@ public class Release {
 		}
 
 		/**
+		 * What {@link #history(Path)} read.
+		 *
+		 * @param status  {@link #READ}, {@link #NOT_DEPLOYED},
+		 *                {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 * @param applied Migrations applied, in order, each with its
+		 *                <code>version</code>, <code>script</code> and
+		 *                <code>checksum</code>, once read.
+		 */
+		record History(String status, List<Map<String, Object>> applied) {
+		}
+
+		/**
+		 * Reads the migrations applied to the database that is live, with the
+		 * person's full sign in, only reading.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link History}.
+		 */
+		default History history(Path folder) {
+			return new History(NOT_DEPLOYED, List.of());
+		}
+
+		/**
 		 * Deletes a branch from where the code is kept, in the narrow sign in,
 		 * such as the release branch once released. One not there is deleted.
 		 *
@@ -1215,6 +1238,32 @@ public class Release {
 		 *         {@link Release#NOT_CHECKED}.
 		 */
 		String checkBefore(String before);
+
+		/**
+		 * Checks the project's migrations can be applied while the code that is
+		 * live keeps running, as OfficeBuild's <code>officebuild:schema</code>.
+		 *
+		 * @param folder  Folder of the project.
+		 * @param live    Commit of the code that is live.
+		 * @param history File of the migrations applied to the database that is
+		 *                live.
+		 * @return {@link Schema}.
+		 */
+		default Schema checkSchema(Path folder, String live, Path history) {
+			return new Schema(CHECKED, null);
+		}
+	}
+
+	/**
+	 * What {@link Checker#checkSchema(Path, String, Path)} answered.
+	 *
+	 * @param status  {@link Release#CHECKED}, one of
+	 *                {@link Release#SCHEMA_STATUSES}, or another when not
+	 *                checked.
+	 * @param message What is wrong, naming the migration, for the AI, or
+	 *                <code>null</code>.
+	 */
+	public record Schema(String status, String message) {
 	}
 
 	/**
@@ -1463,6 +1512,84 @@ public class Release {
 	public static final String STORE_SHAPE_CHANGED = "store_shape_changed";
 
 	/**
+	 * Folder of the database's migrations, in the project.
+	 */
+	public static final String MIGRATIONS = "app/src/main/resources/db/migration";
+
+	/**
+	 * Status of the clean code stage when a migration already applied to the
+	 * database that is live was changed, rather than followed by a new one.
+	 */
+	public static final String MIGRATION_CHANGED = "migration_changed";
+
+	/**
+	 * Status of the clean code stage when a migration already applied to the
+	 * database that is live is gone.
+	 */
+	public static final String MIGRATION_MISSING = "migration_missing";
+
+	/**
+	 * Status of the clean code stage when a new migration is older than one
+	 * already applied, so would never be applied.
+	 */
+	public static final String MIGRATION_OUT_OF_ORDER = "migration_out_of_order";
+
+	/**
+	 * Status of the clean code stage when a migration does what DSQL refuses.
+	 */
+	public static final String MIGRATION_REFUSED = "migration_refused";
+
+	/**
+	 * Status of the clean code stage when, part way along the path from the
+	 * code that is live to the change's migrations, the code that is live no
+	 * longer matches the tables, so a table or column it maps is removed too
+	 * soon.
+	 */
+	public static final String SCHEMA_CLEANED_TOO_SOON = "schema_cleaned_too_soon";
+
+	/**
+	 * Status of the clean code stage when the tables made along the path from
+	 * the code that is live differ from those made by all the change's
+	 * migrations from empty.
+	 */
+	public static final String SCHEMA_PATH_DIFFERS = "schema_path_differs";
+
+	/**
+	 * Status of the clean code stage when the migrations could not be checked
+	 * against the code that is live.
+	 */
+	public static final String SCHEMA_NOT_CHECKED = "schema_not_checked";
+
+	/**
+	 * Statuses of checking the migrations against what is live.
+	 */
+	static final List<String> SCHEMA_STATUSES = List.of(MIGRATION_CHANGED, MIGRATION_MISSING, MIGRATION_OUT_OF_ORDER,
+			MIGRATION_REFUSED, SCHEMA_CLEANED_TOO_SOON, SCHEMA_PATH_DIFFERS, SCHEMA_NOT_CHECKED);
+
+	/**
+	 * File in {@link #WORK_FOLDER} giving OfficeBuild the migrations applied to
+	 * the database that is live.
+	 */
+	public static final String HISTORY_FILE = "history.json";
+
+	/**
+	 * Folder in the person's settings keeping the migrations last read as
+	 * applied to each project's database that is live, so checking needs no
+	 * sign in to AWS.
+	 */
+	public static final String KEPT_HISTORY_FOLDER = ".officeassistant/history";
+
+	/**
+	 * Status of the history read, as OfficeBuild answers it.
+	 */
+	public static final String READ = "read";
+
+	/**
+	 * Status of the history read when nothing is deployed.
+	 */
+	public static final String NOT_DEPLOYED = "not_deployed";
+
+	/**
 	 * Status of the clean code stage without a valid {@link #RELEASE_FILE}.
 	 */
 	public static final String NO_SUMMARY = "no_summary";
@@ -1560,6 +1687,11 @@ public class Release {
 				@Override
 				public String checkBefore(String before) {
 					return Application.checkBefore(before);
+				}
+
+				@Override
+				public Schema checkSchema(Path folder, String live, Path history) {
+					return Application.checkSchema(folder, live, history);
 				}
 			}, new Tools() {
 
@@ -1775,6 +1907,26 @@ public class Release {
 			return "a field or key of an entry in `" + SEED_STORE + "` on `main`, which is live, is gone from the"
 					+ " seed data, so what the application already keeps may no longer be read. Put it back, and"
 					+ " read what is kept as Changing what is kept in AGENTS.md says";
+		case MIGRATION_CHANGED:
+			return "a migration already applied to the database that is live was changed. Put it back as it was,"
+					+ " and make the change in a new migration, as Changing what is kept in AGENTS.md says";
+		case MIGRATION_MISSING:
+			return "a migration already applied to the database that is live is gone. Put it back as it was";
+		case MIGRATION_OUT_OF_ORDER:
+			return "a new migration is older than one already applied to the database that is live, so would never"
+					+ " be applied. Give it the next version";
+		case MIGRATION_REFUSED:
+			return "a migration does what DSQL refuses, or is not named V<number>__<what>.sql";
+		case SCHEMA_CLEANED_TOO_SOON:
+			return "after a migration, the code that is live no longer matches the database, so a table or column it"
+					+ " maps is removed too soon. Keep it, stop mapping it in this release, and remove it in a later"
+					+ " one, as Changing what is kept in AGENTS.md says";
+		case SCHEMA_PATH_DIFFERS:
+			return "the migrations make different tables depending on how many were already applied. Make them give"
+					+ " the same tables either way";
+		case SCHEMA_NOT_CHECKED:
+			return "the migrations could not be checked against the code that is live. Make sure the application"
+					+ " builds, then use check until it passes";
 		case NO_SUMMARY:
 			return "`" + RELEASE_FILE + "` is missing, not valid, or has no summary";
 		case NO_REPORT:
@@ -1811,6 +1963,18 @@ public class Release {
 	 * {@link Live}.
 	 */
 	private volatile Live live = Live.WORKS;
+
+	/**
+	 * Folder keeping the migrations last read as applied to each project's
+	 * database that is live.
+	 */
+	private volatile Path keptHistory = Path.of(System.getProperty("user.home")).resolve(KEPT_HISTORY_FOLDER);
+
+	/**
+	 * What checking the migrations last found wrong, for the AI, or
+	 * <code>null</code>.
+	 */
+	private volatile String schemaMessage = null;
 
 	/**
 	 * Obtains the AI's provider, such as <code>claude</code>.
@@ -2061,6 +2225,18 @@ public class Release {
 	 */
 	public Release live(Live live) {
 		this.live = live;
+		return this;
+	}
+
+	/**
+	 * Specifies the folder keeping the migrations last read as applied to each
+	 * project's database that is live, in place of the person's settings.
+	 *
+	 * @param folder Folder.
+	 * @return <code>this</code>.
+	 */
+	public Release keptHistory(Path folder) {
+		this.keptHistory = folder;
 		return this;
 	}
 
@@ -2630,7 +2806,9 @@ public class Release {
 	 * Obtains the instruction of a turn.
 	 */
 	private String instructionOf(Stage stage, String id, String failed, boolean carryOn) {
-		return instruction(stage, id, failed, carryOn, this.settings.followUp());
+		String instruction = instruction(stage, id, failed, carryOn, this.settings.followUp());
+		String message = this.schemaMessage;
+		return ((message != null) && SCHEMA_STATUSES.contains(failed)) ? instruction + " " + message : instruction;
 	}
 
 	/**
@@ -2960,6 +3138,11 @@ public class Release {
 				git.commitAll("Keep what was tried of the change " + id + " before its release",
 						this.author(Person.OFFICEASSISTANT));
 			}
+			Held held = this.held;
+			if ((stage == Stage.TESTS) && !carryOn && (held != null) && (pipeline(git) != null)) {
+				// Released in place of another, so what its release applied is kept on main
+				this.keepApplied(folder, git, KEPT_RELEASE, held.id());
+			}
 			String taken = ((stage == Stage.TESTS) && !carryOn) ? this.takeKeptMainInto(folder, git, id) : null;
 			if (taken != null) {
 				// Moved on in a way that is joined in prototyping first, or can not be
@@ -3128,7 +3311,11 @@ public class Release {
 	private void back(Git git, Path folder, String id, Stage stage) throws Git.GitException, IOException {
 		if (((stage == Stage.GOING_LIVE) || (pipeline(git) != null)) && this.live.isConnected()
 				&& this.isHeldBy(folder, git, id)) {
-			// Not released, so the release branch is let go, for another to take
+			// Not released, so the release branch is let go, for another to take,
+			// keeping on main the migrations it applied to the database
+			if (stage == Stage.GOING_LIVE) {
+				this.keepApplied(folder, git, Change.RELEASE_BRANCH, id);
+			}
 			String deleted = this.live.deleteBranch(folder, Change.RELEASE_BRANCH);
 			if (!DELETED.equals(deleted)) {
 				System.err.println("The release branch could not be removed where the code is kept: " + deleted);
@@ -3272,8 +3459,20 @@ public class Release {
 				continue;
 			}
 
+			// Checked again under the release branch, as another may have released since
+			if (this.keepHistory(git, folder) != null) {
+				String schema = this.schema(git, folder);
+				if (schema != null) {
+					return new Tried(false, false, schema);
+				}
+			}
+
 			// Deployed by the pipeline, in a run started here, as a push starts none
 			Live.Run run = this.follow(folder, git.commit(releaseBranch), isRunAgain, isPipelineMade);
+			if (!NOT_CONNECTED.equals(run.run())) {
+				// What the run applied, so the next check starts from it
+				this.keepHistory(git, folder);
+			}
 			if (RUN_SUCCEEDED.equals(run.run())) {
 				this.wentLive(folder, git, id);
 				return new Tried(true, false, PASSED);
@@ -3358,6 +3557,7 @@ public class Release {
 			}
 		}
 		Files.deleteIfExists(folder.resolve(LIVE_FILE));
+		Files.deleteIfExists(this.keptHistoryFile(folder));
 		Path work = folder.resolve(WORK_FOLDER);
 		Files.deleteIfExists(work.resolve(ADMINISTRATOR_FILE));
 		Files.deleteIfExists(work.resolve(GOING_LIVE_FILE));
@@ -4575,6 +4775,10 @@ public class Release {
 			if (!isStoreShapeKept(git, folder)) {
 				return STORE_SHAPE_CHANGED;
 			}
+			String schema = this.schema(git, folder);
+			if (schema != null) {
+				return schema;
+			}
 			if (!isSummary(read(changeFolder.resolve(RELEASE_FILE)))) {
 				return NO_SUMMARY;
 			}
@@ -4651,6 +4855,204 @@ public class Release {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * <p>
+	 * Checks the change's migrations can be applied while the code that is live
+	 * keeps running, as the deploy migrates before the new code answers.
+	 * <p>
+	 * The start is the application's version: the commit that last went live,
+	 * on {@link Git#MAIN}. Every migration on {@link Git#MAIN} went live or was
+	 * applied by a release that failed after migrating, so must be kept as it
+	 * is. The level the database is at is the history last read, else the
+	 * migrations on {@link Git#MAIN}. OfficeBuild then checks the path from the
+	 * start, through what is applied, to each new migration.
+	 * <p>
+	 * Nothing is checked while nothing is live, or the application has no
+	 * migrations.
+	 *
+	 * @param git    {@link Git}.
+	 * @param folder Project's folder.
+	 * @return <code>null</code> when the migrations can be applied, else one of
+	 *         {@link #SCHEMA_STATUSES}.
+	 * @throws Git.GitException If fails.
+	 */
+	String schema(Git git, Path folder) throws Git.GitException {
+		this.schemaMessage = null;
+		if (!git.has(Git.MAIN, LIVE_FILE)) {
+			return null; // nothing live, so nothing kept
+		}
+		String live = git.commitWith(TRAILER, Set.of(Stage.GOING_LIVE.id()), true, Git.MAIN);
+		if ((live == null) || !isDatabase(git, folder, live)) {
+			return null;
+		}
+
+		// Those on main went live, or were applied, so are kept as they are
+		Path migrations = folder.resolve(MIGRATIONS);
+		if (git.has(Git.MAIN, MIGRATIONS)) {
+			for (String file : git.files(Git.MAIN, MIGRATIONS)) {
+				Path kept = migrations.resolve(file);
+				if (!Files.isRegularFile(kept)) {
+					this.schemaMessage = "Migration " + file + " is gone.";
+					return MIGRATION_MISSING;
+				}
+				String applied = git.read(Git.MAIN, MIGRATIONS + "/" + file);
+				try {
+					if ((applied == null) || !applied.strip().equals(Files.readString(kept).strip())) {
+						this.schemaMessage = "Migration " + file + " was changed.";
+						return MIGRATION_CHANGED;
+					}
+				} catch (IOException ex) {
+					this.schemaMessage = "Migration " + file + " could not be read.";
+					return SCHEMA_NOT_CHECKED;
+				}
+			}
+		}
+
+		// The level the database is at, and the path from what is live to the change
+		Path history = folder.resolve(WORK_FOLDER).resolve(HISTORY_FILE);
+		try {
+			Files.createDirectories(history.getParent());
+			Files.writeString(history, mapper.writeValueAsString(this.level(git, folder)) + "\n",
+					StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			return SCHEMA_NOT_CHECKED;
+		}
+		Schema checked = this.checker.checkSchema(folder, live, history);
+		if (CHECKED.equals(checked.status())) {
+			return null;
+		}
+		this.schemaMessage = checked.message();
+		return SCHEMA_STATUSES.contains(checked.status()) ? checked.status() : SCHEMA_NOT_CHECKED;
+	}
+
+	/**
+	 * Indicates whether the application has a database to check, its
+	 * migrations being in the code that is live, on {@link Git#MAIN} or in the
+	 * project.
+	 */
+	private static boolean isDatabase(Git git, Path folder, String live) {
+		return Files.isDirectory(folder.resolve(MIGRATIONS)) || git.has(Git.MAIN, MIGRATIONS)
+				|| ((live != null) && git.has(live, MIGRATIONS));
+	}
+
+	/**
+	 * Obtains the level the database that is live is at: the history last read,
+	 * else the migrations on {@link Git#MAIN}, with no checksums.
+	 */
+	private Map<String, Object> level(Git git, Path folder) throws Git.GitException {
+		Path kept = this.keptHistoryFile(folder);
+		if (Files.isRegularFile(kept)) {
+			JsonNode history = read(kept);
+			if ((history != null) && history.path("applied").isArray()) {
+				return Map.of("applied", mapper.convertValue(history.path("applied"), List.class));
+			}
+		}
+		List<Object> applied = new ArrayList<>();
+		if (git.has(Git.MAIN, MIGRATIONS)) {
+			for (String file : git.files(Git.MAIN, MIGRATIONS)) {
+				applied.add(Map.of("script", file));
+			}
+		}
+		return Map.of("applied", applied);
+	}
+
+	/**
+	 * Obtains the file keeping the migrations last read as applied to the
+	 * project's database that is live.
+	 */
+	private Path keptHistoryFile(Path folder) {
+		return this.keptHistory.resolve(folder.getFileName().toString() + ".json");
+	}
+
+	/**
+	 * Reads the migrations applied to the database that is live, keeping them
+	 * once read, when the application has a database.
+	 *
+	 * @return {@link Live.History}, or <code>null</code> when there is no
+	 *         database.
+	 */
+	private Live.History keepHistory(Git git, Path folder) {
+		try {
+			String live = git.commitWith(TRAILER, Set.of(Stage.GOING_LIVE.id()), true, Git.MAIN);
+			if (!isDatabase(git, folder, live) && !git.has(Change.RELEASE_BRANCH, MIGRATIONS)) {
+				return null;
+			}
+		} catch (Git.GitException ex) {
+			return null;
+		}
+		Live.History read = this.live.history(folder);
+		if (READ.equals(read.status())) {
+			try {
+				Path kept = this.keptHistoryFile(folder);
+				Files.createDirectories(kept.getParent());
+				Map<String, Object> history = new LinkedHashMap<>();
+				history.put("version", 1);
+				history.put("applied", (read.applied() == null) ? List.of() : read.applied());
+				Files.writeString(kept, mapper.writeValueAsString(history) + "\n", StandardCharsets.UTF_8);
+			} catch (IOException ex) {
+				System.err.println("The migrations applied could not be kept: " + ex.getMessage());
+			}
+		} else {
+			System.err.println("The migrations applied could not be read: " + read.status());
+		}
+		return read;
+	}
+
+	/**
+	 * Name of a migration's file, so one named in the history is only ever a
+	 * file of the migrations' folder.
+	 */
+	private static final java.util.regex.Pattern MIGRATION_FILE = java.util.regex.Pattern
+			.compile("V[0-9][A-Za-z0-9_.-]*\\.sql");
+
+	/**
+	 * <p>
+	 * Puts on {@link Git#MAIN} the migrations of a release branch being let go
+	 * that are applied to the database that is live, as read from its history
+	 * now, so a release that failed after migrating leaves them for the next.
+	 * The rest of the change goes back to prototyping as before.
+	 * <p>
+	 * Anything that stops them being kept is only told, as the next release's
+	 * check finds them missing.
+	 *
+	 * @param branch Release branch, or where it was fetched to.
+	 * @param id     Identifier of the change whose release it is.
+	 */
+	private void keepApplied(Path folder, Git git, String branch, String id) {
+		if (!git.has(branch, MIGRATIONS)) {
+			return;
+		}
+		Live.History read = this.keepHistory(git, folder);
+		if ((read == null) || !READ.equals(read.status()) || (read.applied() == null)) {
+			return;
+		}
+		try {
+			for (Map<String, Object> applied : read.applied()) {
+				String script = String.valueOf(applied.get("script"));
+				String path = MIGRATIONS + "/" + script;
+				if (!MIGRATION_FILE.matcher(script).matches() || git.has(Git.MAIN, path) || !git.has(branch, path)) {
+					continue;
+				}
+				String message = "Keep the migration " + script + ", applied by the release of the change " + id;
+				Path content = Files.createTempFile("officeassistant-migration", ".sql");
+				try {
+					Files.writeString(content, git.read(branch, path), StandardCharsets.UTF_8);
+					if (Git.MAIN.equals(git.branch())) {
+						Files.createDirectories(folder.resolve(MIGRATIONS));
+						Files.copy(content, folder.resolve(path), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+						git.commitFile(path, message, this.author(Person.OFFICEASSISTANT));
+					} else {
+						git.commitOnto(Git.MAIN, path, content, message, this.author(Person.OFFICEASSISTANT));
+					}
+				} finally {
+					Files.deleteIfExists(content);
+				}
+			}
+		} catch (IOException | Git.GitException ex) {
+			System.err.println("The migrations applied could not be kept on main: " + ex.getMessage());
+		}
 	}
 
 	/**

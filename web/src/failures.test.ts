@@ -99,6 +99,15 @@ describe('one change released at a time', () => {
     expect(releaseRefused('release_deploying')).toContain('Press Release again once it is live');
     expect(releaseFailure('clean_code', 'release_taken')).toContain('released in place of yours');
   });
+
+  it('says what a change would do to the database that is live', () => {
+    for (const status of ['migration_changed', 'migration_missing', 'migration_out_of_order', 'migration_refused',
+      'schema_cleaned_too_soon', 'schema_path_differs', 'schema_not_checked']) {
+      expect(releaseFailure('clean_code', status)).toContain('database');
+      expect(releaseFailure('going_live', status)).toContain('so it was not put live');
+    }
+    expect(releaseFailure('clean_code', 'schema_cleaned_too_soon')).toContain('still uses');
+  });
 });
 
 describe('trying again', () => {

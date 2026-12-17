@@ -12,6 +12,9 @@ import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
+import net.officefloor.build.mcp.Maven;
+import net.officefloor.build.mcp.OfficeBuildTools;
+import net.officefloor.build.mcp.PasswordPage;
 
 /**
  * <p>
@@ -375,6 +378,29 @@ public class Application {
 			System.err.println("The tests could not be checked against the code before the change, as OfficeBuild's"
 					+ " MCP server did not answer: " + ex);
 			return "not_checked";
+		}
+	}
+
+	/**
+	 * Checks the project's migrations can be applied while the code that is
+	 * live keeps running, with OfficeBuild, in a folder of its own.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param live    Commit of the code that is live.
+	 * @param history File of the migrations applied to the database that is
+	 *                live.
+	 * @return {@link Release.Schema}.
+	 */
+	public static Release.Schema checkSchema(Path folder, String live, Path history) {
+		try (PasswordPage passwords = new PasswordPage()) {
+			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords)
+					.checkSchema(live, history, (message) -> System.out.println("Checking the migrations: " + message));
+			Object status = outcome.getDetails().get("status");
+			return new Release.Schema((status == null) ? Release.SCHEMA_NOT_CHECKED : String.valueOf(status),
+					outcome.isSuccess() ? null : outcome.getMessage());
+		} catch (Exception ex) {
+			System.err.println("The migrations could not be checked against the code that is live: " + ex);
+			return new Release.Schema(Release.SCHEMA_NOT_CHECKED, null);
 		}
 	}
 

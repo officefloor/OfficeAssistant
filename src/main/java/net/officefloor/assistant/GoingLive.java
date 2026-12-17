@@ -539,6 +539,35 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public History history(Path folder) {
+		if (!this.isConnected()) {
+			return new History(Release.NOT_CONNECTED, null);
+		}
+		// Connecting to the database needs the full sign in, though only reading
+		OfficeBuildTools.Outcome outcome = run(folder, "Reading the migrations applied",
+				(tools) -> tools.history(null, this.properties, GoingLive::progress));
+		String status = status(outcome);
+		if ((outcome != null) && outcome.isSuccess() && Release.READ.equals(status)) {
+			Object applied = outcome.getDetails().get("applied");
+			java.util.List<java.util.Map<String, Object>> migrations = new java.util.ArrayList<>();
+			if (applied instanceof java.util.List<?> list) {
+				for (Object each : list) {
+					if (each instanceof java.util.Map<?, ?> migration) {
+						java.util.Map<String, Object> copy = new java.util.LinkedHashMap<>();
+						migration.forEach((key, value) -> copy.put(String.valueOf(key), value));
+						migrations.add(copy);
+					}
+				}
+			}
+			return new History(Release.READ, migrations);
+		} else if ((outcome != null) && outcome.isSuccess()) {
+			return new History(Release.NOT_DEPLOYED, java.util.List.of());
+		}
+		System.err.println("The migrations applied could not be read: " + message(outcome));
+		return new History(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
+	}
+
+	@Override
 	public String addAdministrator(Path folder, String username, String password) {
 		if (!this.isConnected()) {
 			return Release.NOT_CONNECTED;

@@ -194,6 +194,17 @@ public class ReleaseTest {
 	 */
 	private final List<String> checkedBefore = new ArrayList<>();
 
+	/**
+	 * Each check of the migrations: the commit that is live, then the level
+	 * of the database given.
+	 */
+	private final List<String> schemaChecks = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+	/**
+	 * What each check of the migrations answers, else checked.
+	 */
+	private final List<Release.Schema> schemas = new java.util.concurrent.CopyOnWriteArrayList<>();
+
 	private final AtomicInteger after = new AtomicInteger();
 
 	/**
@@ -334,6 +345,18 @@ public class ReleaseTest {
 				ReleaseTest.this.checkedBefore.add(before);
 				return ReleaseTest.this.before;
 			}
+
+			@Override
+			public Release.Schema checkSchema(Path folder, String live, Path history) {
+				assertEquals(ReleaseTest.this.project, folder);
+				try {
+					ReleaseTest.this.schemaChecks.add(live + " " + Files.readString(history).strip());
+				} catch (IOException ex) {
+					throw new RuntimeException(ex);
+				}
+				return ReleaseTest.this.schemas.isEmpty() ? new Release.Schema(Release.CHECKED, null)
+						: ReleaseTest.this.schemas.remove(0);
+			}
 		};
 		Release release = new Release(Person.of("jsmith", "Jo Smith", "assistant"), settings, () -> "claude",
 				standIn, checker, new Release.Tools() {
@@ -352,6 +375,7 @@ public class ReleaseTest {
 						ReleaseTest.this.ran.incrementAndGet();
 					}
 				}, this.after::incrementAndGet, this.captured::add);
+		release.keptHistory(this.home.resolve("history"));
 		release.busyWait(Duration.ofMillis(10));
 		release.following(Duration.ofMillis(1), Duration.ZERO);
 		return release;
@@ -797,6 +821,254 @@ public class ReleaseTest {
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals(kept, this.git("show", "main:seed/store/data.json").stream().reduce((a, b) -> a + "\n" + b)
 				.orElse("") + "\n", "Released as put back");
+	}
+
+	private static final String V1 = "V1__create_order.sql";
+
+	private static final String V2 = "V2__add_order_total.sql";
+
+	private static final String MIGRATION_V1 = "CREATE TABLE orders (id UUID PRIMARY KEY, status TEXT);\n";
+
+	private static final String MIGRATION_V2 = "ALTER TABLE orders ADD COLUMN total NUMERIC(10, 2);\n";
+
+	/**
+	 * Puts the database's first migration on <code>main</code>, as gone live,
+	 * with the change started from it.
+	 *
+	 * @return Commit that went live.
+	 */
+	private String releasedDatabase() throws Exception {
+		boolean changed = !this.git("status", "--porcelain").isEmpty();
+		if (changed) {
+			this.git("stash", "--include-untracked", "--quiet");
+		}
+		this.git("switch", "--quiet", "main");
+		this.write(Release.MIGRATIONS + "/" + V1, MIGRATION_V1);
+		this.write(Release.LIVE_FILE, "{\"version\":1,\"address\":\"https://shop.example.com\"}\n");
+		this.git("add", Release.MIGRATIONS, Release.LIVE_FILE);
+		this.commit("Go live with the change 2026-12-01T08-00-00Z\n\n" + Release.TRAILER + ": going_live");
+		String live = this.git("rev-parse", "HEAD").get(0);
+		this.git("switch", "--quiet", "change/" + ID);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "rebase", "--quiet", "main");
+		if (changed) {
+			this.git("stash", "pop", "--quiet");
+		}
+		return live;
+	}
+
+	/**
+	 * Adds a migration while prototyping.
+	 */
+	private void prototypeMigration(String file, String content) throws Exception {
+		this.write(Release.MIGRATIONS + "/" + file, content);
+		this.commitOnly(Release.MIGRATIONS, "Prompt 0003");
+		this.madeAgain.put(Release.MIGRATIONS + "/" + file, content);
+	}
+
+	/**
+	 * Files the AI writes as it makes the change again in the clean code stage,
+	 * an empty one being removed.
+	 */
+	private final Map<String, String> madeAgain = new java.util.LinkedHashMap<>();
+
+	private void passStages() {
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+	}
+
+	@Test
+	public void checksTheMigrationsAgainstWhatIsLive() throws Exception {
+		String live = this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.passStages();
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+
+		// In the clean code stage, then again going live, from the migrations on main
+		String level = live + " {\"applied\":[{\"script\":\"" + V1 + "\"}]}";
+		assertEquals(List.of(level, level), this.schemaChecks);
+		assertEquals(MIGRATION_V2, this.git("show", "main:" + Release.MIGRATIONS + "/" + V2).get(0) + "\n");
+	}
+
+	@Test
+	public void notCheckedWhileNothingIsLive() throws Exception {
+		this.prototypeMigration(V1, MIGRATION_V1);
+		this.passStages();
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of(), this.schemaChecks);
+	}
+
+	@Test
+	public void goesBackWhenAMigrationThatIsLiveIsRemoved() throws Exception {
+		this.releasedDatabase();
+		this.git("rm", "--quiet", "-r", Release.MIGRATIONS);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--message",
+				"Prompt 0003");
+		this.madeAgain.put(Release.MIGRATIONS + "/" + V1, "");
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.MIGRATION_MISSING),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.instructions.get(2).endsWith("Migration " + V1 + " is gone."), this.instructions.get(2));
+		assertEquals(List.of(), this.schemaChecks, "Found from main, so OfficeBuild is not asked");
+	}
+
+	@Test
+	public void goesBackWhenAMigrationThatIsLiveIsChanged() throws Exception {
+		this.releasedDatabase();
+		this.prototypeMigration(V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n");
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.MIGRATION_CHANGED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.instructions.get(2).contains("The last try failed: migration_changed, a migration already"
+				+ " applied to the database that is live was changed."), this.instructions.get(2));
+		assertTrue(this.instructions.get(2).endsWith("Migration " + V1 + " was changed."), this.instructions.get(2));
+		assertEquals(List.of(), this.schemaChecks, "Found from main, so OfficeBuild is not asked");
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void goesBackWhenRemovedTooSoon() throws Exception {
+		this.releasedDatabase();
+		this.prototypeMigration(V2, "ALTER TABLE orders DROP COLUMN status;\n");
+		String message = "After migration " + V2 + ", the code that is live no longer matches the database.";
+		for (int i = 0; i < Release.TRIES; i++) {
+			this.schemas.add(new Release.Schema(Release.SCHEMA_CLEANED_TOO_SOON, message));
+		}
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.SCHEMA_CLEANED_TOO_SOON),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.instructions.get(2).contains("The last try failed: schema_cleaned_too_soon, after a migration,"
+				+ " the code that is live no longer matches the database"), this.instructions.get(2));
+		assertTrue(this.instructions.get(2).endsWith(message), this.instructions.get(2));
+		assertEquals(Release.TRIES, this.schemaChecks.size());
+		this.assertAsItWas();
+	}
+
+	@Test
+	public void notCheckedIsATry() throws Exception {
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.schemas.add(new Release.Schema("not_checked", "The code that is live could not be built"));
+		this.passStages();
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertTrue(this.instructions.get(2).contains("The last try failed: schema_not_checked"), this.instructions.get(2));
+	}
+
+	@Test
+	public void historyReadIsTheLevel() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		Map<String, Object> applied1 = new java.util.LinkedHashMap<>();
+		applied1.put("version", "1");
+		applied1.put("script", V1);
+		applied1.put("checksum", 7);
+		live.applied = List.of(applied1);
+		this.release.live(live);
+		String commit = this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+
+		// Read under the release branch, then after the run, and kept
+		assertEquals(2, live.historyReads.get());
+		String applied = "{\"version\":1,\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\",\"checksum\":7}]}";
+		assertEquals(commit + " {\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\",\"checksum\":7}]}",
+				this.schemaChecks.get(this.schemaChecks.size() - 1));
+		assertEquals(applied, Files.readString(this.home.resolve("history").resolve(PROJECT + ".json")).strip());
+	}
+
+	@Test
+	public void checkedAgainUnderTheReleaseBranch() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.applied = List.of(Map.of("version", "1", "script", V1));
+		this.release.live(live);
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.ready();
+		// Another computer released since, so what is applied no longer allows it
+		this.schemas.add(new Release.Schema(Release.MIGRATION_OUT_OF_ORDER, "Migration " + V2 + " is older."));
+		String main = this.git("rev-parse", "main").get(0);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.MIGRATION_OUT_OF_ORDER),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(List.of(), live.ran, "Never deployed");
+		assertEquals(main, this.git("rev-parse", "main").get(0));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+	}
+
+	@Test
+	public void lettingGoKeepsTheMigrationsApplied() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.runs.addAll(List.of(Release.DEPLOY_FAILED, Release.DEPLOY_FAILED, Release.DEPLOY_FAILED));
+		this.release.live(live);
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.prototypeMigration("V3__add_order_note.sql", "ALTER TABLE orders ADD COLUMN note TEXT;\n");
+		this.ready();
+		// Each deploy migrated as far as V2, then its stack failed
+		live.applied = List.of(Map.of("version", "1", "script", V1), Map.of("version", "2", "script", V2));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.DEPLOY_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+
+		// Only what the database reached is put on main, the rest goes back with the change
+		assertEquals(MIGRATION_V2, this.git("show", "main:" + Release.MIGRATIONS + "/" + V2).get(0) + "\n");
+		assertFalse(new Git(this.project).has(Git.MAIN, Release.MIGRATIONS + "/V3__add_order_note.sql"));
+		assertEquals("Keep the migration " + V2 + ", applied by the release of the change " + ID,
+				this.git("log", "-1", "--format=%s", "main").get(0));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void releasedInPlaceOfAnotherKeepsWhatItApplied() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.releasedDatabase();
+		String other = "2026-12-01T09-00-00Z";
+
+		// The other's release applied its migration, then failed
+		String on = this.git("branch", "--show-current").get(0);
+		this.git("stash", "--include-untracked", "--quiet");
+		this.git("switch", "--quiet", "--create", "other", "main");
+		this.write(Release.MIGRATIONS + "/V2__add_order_note.sql", "ALTER TABLE orders ADD COLUMN note TEXT;\n");
+		this.git("add", Release.MIGRATIONS);
+		this.commit("Release the change " + other + "\n\n" + Change.RELEASE_CHANGE + ": " + other);
+		live.branches.put(Change.RELEASE_BRANCH, this.git("rev-parse", "HEAD").get(0));
+		this.git("switch", "--quiet", on);
+		this.git("branch", "--quiet", "-D", "other");
+		this.git("stash", "pop", "--quiet");
+		live.applied = List.of(Map.of("version", "1", "script", V1),
+				Map.of("version", "2", "script", "V2__add_order_note.sql"));
+
+		// Released in its place
+		assertEquals(Release.Status.RELEASE_HELD, this.release.start(this.project, PROJECT, true, false));
+		this.passStages();
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, true, true));
+		this.runCaptured();
+		assertEquals("ALTER TABLE orders ADD COLUMN note TEXT;",
+				this.git("show", "main:" + Release.MIGRATIONS + "/V2__add_order_note.sql").get(0));
+		assertTrue(Files.isRegularFile(this.project.resolve(Release.MIGRATIONS + "/V2__add_order_note.sql")),
+				"Taken into the change, so it follows it");
 	}
 
 	@Test
@@ -1611,6 +1883,20 @@ public class ReleaseTest {
 		private final List<String> accounts = new ArrayList<>();
 
 		private final java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+
+		/**
+		 * Migrations applied to the database that is live, else none deployed.
+		 */
+		private volatile List<Map<String, Object>> applied = null;
+
+		private final AtomicInteger historyReads = new AtomicInteger();
+
+		@Override
+		public History history(Path folder) {
+			this.historyReads.incrementAndGet();
+			return (this.applied == null) ? new History(Release.NOT_DEPLOYED, List.of())
+					: new History(Release.READ, this.applied);
+		}
 
 		@Override
 		public String checkAccount() {
@@ -3192,6 +3478,17 @@ public class ReleaseTest {
 		if (instruction.contains("the tests stage")) {
 			this.write("tests/orders.spec.ts", "orders\n");
 		} else if (instruction.contains("the clean code stage")) {
+			this.madeAgain.forEach((path, content) -> {
+				if (content.isEmpty()) {
+					try {
+						Files.deleteIfExists(this.project.resolve(path));
+					} catch (IOException ex) {
+						throw new RuntimeException(ex);
+					}
+				} else {
+					this.write(path, content);
+				}
+			});
 			this.write("changes/" + ID + "/release.json", "{ \"version\": 1, \"summary\": \"Cake orders.\" }");
 		} else {
 			this.write("changes/" + ID + "/security.json", NOTHING_FOUND);
