@@ -171,7 +171,7 @@ function ProjectsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () 
                 <button type="submit" disabled={!name || start.isPending}>
                   {start.isPending ? 'Starting…' : 'Start'}
                 </button>
-                <button type="button" className="secondary" onClick={() => setStarting(false)}>
+                <button type="button" className="danger" onClick={() => setStarting(false)}>
                   Cancel
                 </button>
               </div>
@@ -240,7 +240,7 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
     <details className="aws-advanced">
       <summary>Advanced</summary>
       <p className="detail">Removes your application and everything it made from AWS, so you can start again.</p>
-      <button type="button" className="secondary" disabled={list.isPending} onClick={() => list.mutate()}>
+      <button type="button" className="danger" disabled={list.isPending} onClick={() => list.mutate()}>
         Remove from AWS…
       </button>
       {list.isError && (

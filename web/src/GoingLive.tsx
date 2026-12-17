@@ -133,7 +133,7 @@ export function GoingLive({ release }: { release: Release }) {
         <>
           <p className="detail">{`Setting your application to run in ${regionName(region)}, nearest you…`}</p>
           {choose.isError ? (
-            <button type="button" onClick={() => choose.mutate()}>
+            <button type="button" className="go" onClick={() => choose.mutate()}>
               Try again
             </button>
           ) : (
@@ -147,7 +147,7 @@ export function GoingLive({ release }: { release: Release }) {
           <p className="detail">{needsAws(release.status)}</p>
           {AWS_SETUP_VIDEO && (
             <p className="detail">
-              <a href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
+              <a className="link-button" href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
             </p>
           )}
           <ConnectAws />

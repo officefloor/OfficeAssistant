@@ -1165,7 +1165,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               <p className="detail">{releasePaused(release.status)}</p>
               {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
                 <p className="detail">
-                  <a href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
+                  <a className="link-button" href={AWS_SETUP_VIDEO} target="_blank" rel="noreferrer">Watch how to set up AWS</a>
                 </p>
               )}
             </div>
@@ -1345,7 +1345,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           disabled={blocked || voice !== 'idle'}
         />
           {speaking && (
-            <button type="button" className="bar-button" onClick={cancelSpeaking}>
+            <button type="button" className="bar-button danger" onClick={cancelSpeaking}>
               <CancelMark />
               <span>Cancel</span>
             </button>
@@ -1403,7 +1403,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             <p className="detail">
               {cancelWarning(release?.stage)}
             </p>
-            <button type="button" onClick={() => void pressCancel()}>
+            <button type="button" className="danger" onClick={() => void pressCancel()}>
               Yes, cancel the release
             </button>{' '}
             <button type="button" onClick={() => setConfirmingCancel(false)}>
@@ -1418,7 +1418,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               {heldRelease.held ? ` It is: ${heldRelease.held}` : ''} You can release yours in its place, which
               stops that release, so it is pressed again once yours is live.
             </p>
-            <button type="button" onClick={() => void pressRelease(false, true)} disabled={!canRelease}>
+            <button type="button" className="go" onClick={() => void pressRelease(false, true)} disabled={!canRelease}>
               Release mine in its place
             </button>{' '}
             <button type="button" onClick={() => setHeldRelease(null)}>
@@ -1434,7 +1434,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               plan's allowance, and leaves more for you to check before it goes live. You can still release it, or
               keep trying it and release it in smaller steps.
             </p>
-            <button type="button" onClick={() => void pressRelease(true)} disabled={!canRelease}>
+            <button type="button" className="go" onClick={() => void pressRelease(true)} disabled={!canRelease}>
               Release anyway
             </button>{' '}
             <button type="button" onClick={() => setLargeChange(null)}>

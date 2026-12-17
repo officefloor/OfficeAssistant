@@ -40,6 +40,50 @@ body {
   color: var(--text);
 }
 
+/* Every button, and every link to press, is blue with rounded edges.
+   Going on with a release is green, and cancelling or removing is red.
+   Kept with no weight, so the buttons styled on their own keep their look */
+:where(button, a.live-link, a.link-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.55rem 1.1rem;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--background);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+:where(button:not(:disabled):hover, a.live-link:hover, a.link-button:hover) {
+  filter: brightness(1.1);
+}
+
+:where(button:disabled) {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:where(button:focus-visible, a.live-link:focus-visible, a.link-button:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button.go {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+
+button.danger {
+  background: var(--problem);
+  border-color: var(--problem);
+}
+
 .page {
   max-width: 76rem;
   margin: 0 auto;
@@ -336,7 +380,6 @@ h1 {
 /* Released: its live website, opened in a new tab */
 .release-live .live-link {
   font-weight: 700;
-  color: var(--accent);
 }
 
 .release-live .live-address {
@@ -442,7 +485,6 @@ h1 {
 }
 
 .web button {
-  font: inherit;
   padding: 0.6rem 1.1rem;
 }
 
@@ -472,10 +514,10 @@ h1 {
   font-size: 0.9rem;
   font-weight: 600;
   padding: 0.6rem 0.9rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--accent);
   border-radius: 8px;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--accent);
+  color: var(--background);
   cursor: pointer;
 }
 
@@ -519,7 +561,6 @@ a.foot-button {
 }
 
 .release button {
-  font: inherit;
   padding: 0.6rem 1.1rem;
 }
 
@@ -673,7 +714,6 @@ a.foot-button {
 }
 
 .ai-options button {
-  font: inherit;
   padding: 0.45rem 0.9rem;
   cursor: pointer;
 }
@@ -727,7 +767,6 @@ a.foot-button {
 }
 
 .sign-in button {
-  font: inherit;
   padding: 0.6rem 1.1rem;
   cursor: pointer;
 }
@@ -918,8 +957,7 @@ p.problem {
 
 .project-new,
 .project-form button {
-  font: inherit;
-  cursor: pointer;
+  font-size: 0.95rem;
 }
 
 .project-form label {
@@ -1003,11 +1041,7 @@ p.problem {
 }
 
 .settings-menu .live-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
   font-weight: 600;
-  color: var(--accent);
 }
 
 .settings-menu .live-link svg {
@@ -1162,12 +1196,7 @@ p.problem {
   flex-wrap: wrap;
 }
 
-button.danger {
-  background: var(--problem);
-  border-color: var(--problem);
-  color: #ffffff;
-}
-
-button.danger:disabled {
-  opacity: 0.5;
+/* Red, as removing can not be undone */
+.aws-advanced button.danger {
+  font-size: 0.9rem;
 }
