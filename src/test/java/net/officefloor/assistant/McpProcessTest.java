@@ -58,7 +58,8 @@ public class McpProcessTest {
 		assertEquals(java.util.List.of("officebuild-mcp", "--http", String.valueOf(McpProcess.PORT), "--window",
 				ApplicationWindow.DEBUGGING_ADDRESS, "--requests", "/home/assistant/projects/shop/.release/requests.jsonl", "--tests", TestsLogic.FOLDER.toString(),
 				"--costs", AwsCosts.file(Path.of(System.getProperty("user.home"))).toString(),
-				"--without-aws", "/home/assistant/projects/shop"), new McpProcess("officebuild-mcp").command(folder, true));
+				"--without-aws", "--history", "/home/assistant/projects/shop/.release/history.json",
+				"/home/assistant/projects/shop"), new McpProcess("officebuild-mcp").command(folder, true));
 	}
 
 	@Test

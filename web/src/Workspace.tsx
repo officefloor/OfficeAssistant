@@ -200,6 +200,7 @@ const RELEASE_DOING: Record<string, string> = {
   checking_again: 'A test did not pass, so checking once more, in case it was only a hiccup…',
   starting: 'Starting your application, to check it is safe from attack…',
   checking_account: 'Checking your AWS account is ready for your application…',
+  reading_live: 'Reading what is live in your AWS account, so nothing already there is changed…',
   deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
   deploy_application: 'Setting up your application on AWS. The first time this can take ten minutes or more, as AWS puts it near people all around the world…',
   keeping_code: 'Keeping your code safe in your AWS account, which starts putting it live…',
@@ -336,6 +337,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const [working, setWorking] = useState<string | null>(null);
   const [turn, setTurn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // Release was pressed before signing in to AWS, so its sign in is shown with the problem
+  const [releaseNeedsAws, setReleaseNeedsAws] = useState(false);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'working'>('idle');
   const [spoken, setSpoken] = useState(0);
   const recording = useRef<Recording | null>(null);
@@ -609,6 +612,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const pressRelease = async (largeWanted = false, take = takeWanted) => {
     hush();
     setProblem(null);
+    setReleaseNeedsAws(false);
     setLargeChange(null);
     setHeldRelease(null);
     setTakeWanted(take);
@@ -629,7 +633,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       await queryClient.invalidateQueries({ queryKey: ['release'] });
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch (failure) {
-      setProblem(releaseRefused(failure instanceof ReleaseRefused ? failure.reason : 'failed'));
+      const reason = failure instanceof ReleaseRefused ? failure.reason : 'failed';
+      setProblem(releaseRefused(reason));
+      setReleaseNeedsAws(reason === 'not_connected');
     } finally {
       if (mounted.current) {
         setPressingRelease(false);
@@ -1387,6 +1393,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           )}
         </div>
         {problem && <p className="problem">{problem}</p>}
+        {problem && releaseNeedsAws && <ConnectAws />}
         {web?.takeOver ? (
           <div className="web">
             <p className="detail">

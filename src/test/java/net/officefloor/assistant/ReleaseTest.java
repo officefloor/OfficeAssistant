@@ -375,7 +375,6 @@ public class ReleaseTest {
 						ReleaseTest.this.ran.incrementAndGet();
 					}
 				}, this.after::incrementAndGet, this.captured::add);
-		release.keptHistory(this.home.resolve("history"));
 		release.busyWait(Duration.ofMillis(10));
 		release.following(Duration.ofMillis(1), Duration.ZERO);
 		return release;
@@ -844,7 +843,8 @@ public class ReleaseTest {
 		}
 		this.git("switch", "--quiet", "main");
 		this.write(Release.MIGRATIONS + "/" + V1, MIGRATION_V1);
-		this.write(Release.LIVE_FILE, "{\"version\":1,\"address\":\"https://shop.example.com\"}\n");
+		this.write(Release.LIVE_FILE, "{\"version\":1,\"address\":\"https://shop.example.com\",\"applied\":[{\"version\":\"1\",\"script\":\""
+				+ V1 + "\"}]}\n");
 		this.git("add", Release.MIGRATIONS, Release.LIVE_FILE);
 		this.commit("Go live with the change 2026-12-01T08-00-00Z\n\n" + Release.TRAILER + ": going_live");
 		String live = this.git("rev-parse", "HEAD").get(0);
@@ -854,6 +854,31 @@ public class ReleaseTest {
 			this.git("stash", "pop", "--quiet");
 		}
 		return live;
+	}
+
+	/**
+	 * Stands in for AWS with the database that is live at the first migration,
+	 * as read from its history.
+	 */
+	private StandInLive liveDatabase() {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.applied = List.of(migration("1", V1, null));
+		this.release.live(live);
+		return live;
+	}
+
+	/**
+	 * A migration applied, as the history reads it, in a fixed order.
+	 */
+	private static Map<String, Object> migration(String version, String script, Integer checksum) {
+		Map<String, Object> migration = new java.util.LinkedHashMap<>();
+		migration.put("version", version);
+		migration.put("script", script);
+		if (checksum != null) {
+			migration.put("checksum", checksum);
+		}
+		return migration;
 	}
 
 	/**
@@ -880,14 +905,16 @@ public class ReleaseTest {
 
 	@Test
 	public void checksTheMigrationsAgainstWhatIsLive() throws Exception {
+		this.liveDatabase();
 		String live = this.releasedDatabase();
 		this.prototypeMigration(V2, MIGRATION_V2);
 		this.passStages();
 		this.releaseAll();
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 
-		// In the clean code stage, then again going live, from the migrations on main
-		String level = live + " {\"applied\":[{\"script\":\"" + V1 + "\"}]}";
+		// In the clean code stage, then again going live, from what AWS holds
+		String level = live + " {\"version\":1,\"status\":\"live\",\"applied\":[{\"version\":\"1\",\"script\":\"" + V1
+				+ "\"}]}";
 		assertEquals(List.of(level, level), this.schemaChecks);
 		assertEquals(MIGRATION_V2, this.git("show", "main:" + Release.MIGRATIONS + "/" + V2).get(0) + "\n");
 	}
@@ -902,7 +929,89 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void notCheckedWhileAwsHasNoDatabase() throws Exception {
+		// Live before, as main says, but AWS has no database, such as once removed from AWS
+		StandInLive live = this.liveDatabase();
+		live.applied = null;
+		this.releasedDatabase();
+		this.prototypeMigration(V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n");
+		this.passStages();
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of(), this.schemaChecks);
+	}
+
+	@Test
+	public void checkedFromAwsWithoutAnAddress() throws Exception {
+		// Gone live without an address, so live.json is no guide, but AWS is
+		this.liveDatabase();
+		this.releasedDatabase();
+		this.git("switch", "--quiet", "main");
+		this.git("rm", "--quiet", Release.LIVE_FILE);
+		this.commit("Live without an address");
+		this.git("switch", "--quiet", "change/" + ID);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "rebase", "--quiet", "main");
+		this.prototypeMigration(V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n");
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.MIGRATION_CHANGED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+	}
+
+	@Test
+	public void readsWhatIsLiveAsTheReleaseStarts() throws Exception {
+		StandInLive live = this.liveDatabase();
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		String[] told = new String[1];
+		this.ai = (instruction) -> {
+			if (instruction.contains("the tests stage") && (told[0] == null)) {
+				try {
+					told[0] = Files.readString(this.project.resolve(Release.WORK_FOLDER).resolve(Release.HISTORY_FILE));
+				} catch (IOException ex) {
+					throw new RuntimeException(ex);
+				}
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("{\"version\":1,\"status\":\"live\",\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\"}]}",
+				told[0].strip(), "Read before the tests are written");
+		assertEquals(1, live.historyReads.get());
+	}
+
+	@Test
+	public void signsInToAwsBeforeTheFirstRelease() throws Exception {
+		StandInLive live = new StandInLive();
+		live.connected = false;
+		this.release.live(live);
+		this.passStages();
+		assertEquals(Release.Status.NOT_CONNECTED, this.release.start(this.project, PROJECT));
+		assertEquals(1, live.connects.get(), "AWS's sign in opened");
+		assertEquals(List.of(), this.instructions, "Nothing started");
+	}
+
+	@Test
+	public void notReadFromAwsIsNotChecked() throws Exception {
+		StandInLive live = this.liveDatabase();
+		live.historyFailed = true;
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.SCHEMA_NOT_CHECKED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(this.instructions.get(2).endsWith("could not be read from AWS."), this.instructions.get(2));
+		assertEquals(List.of(), this.schemaChecks);
+	}
+
+	@Test
 	public void goesBackWhenAMigrationThatIsLiveIsRemoved() throws Exception {
+		this.liveDatabase();
 		this.releasedDatabase();
 		this.git("rm", "--quiet", "-r", Release.MIGRATIONS);
 		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--message",
@@ -919,6 +1028,7 @@ public class ReleaseTest {
 
 	@Test
 	public void goesBackWhenAMigrationThatIsLiveIsChanged() throws Exception {
+		this.liveDatabase();
 		this.releasedDatabase();
 		this.prototypeMigration(V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n");
 		this.passStages();
@@ -935,6 +1045,7 @@ public class ReleaseTest {
 
 	@Test
 	public void goesBackWhenRemovedTooSoon() throws Exception {
+		this.liveDatabase();
 		this.releasedDatabase();
 		this.prototypeMigration(V2, "ALTER TABLE orders DROP COLUMN status;\n");
 		String message = "After migration " + V2 + ", the code that is live no longer matches the database.";
@@ -955,6 +1066,7 @@ public class ReleaseTest {
 
 	@Test
 	public void notCheckedIsATry() throws Exception {
+		this.liveDatabase();
 		this.releasedDatabase();
 		this.prototypeMigration(V2, MIGRATION_V2);
 		this.schemas.add(new Release.Schema("not_checked", "The code that is live could not be built"));
@@ -981,12 +1093,14 @@ public class ReleaseTest {
 		this.runCaptured();
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 
-		// Read under the release branch, then after the run, and kept
-		assertEquals(2, live.historyReads.get());
-		String applied = "{\"version\":1,\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\",\"checksum\":7}]}";
-		assertEquals(commit + " {\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\",\"checksum\":7}]}",
+		// Read as the release started, under the release branch, then after the run
+		assertEquals(3, live.historyReads.get());
+		String applied = "[{\"version\":\"1\",\"script\":\"" + V1 + "\",\"checksum\":7}]";
+		assertEquals(commit + " {\"version\":1,\"status\":\"live\",\"applied\":" + applied + "}",
 				this.schemaChecks.get(this.schemaChecks.size() - 1));
-		assertEquals(applied, Files.readString(this.home.resolve("history").resolve(PROJECT + ".json")).strip());
+		// Kept on main for prototyping, with where it is live
+		String kept = this.git("show", "main:" + Release.LIVE_FILE).get(0);
+		assertTrue(kept.endsWith(",\"applied\":" + applied + "}"), kept);
 	}
 
 	@Test
@@ -1032,8 +1146,11 @@ public class ReleaseTest {
 		// Only what the database reached is put on main, the rest goes back with the change
 		assertEquals(MIGRATION_V2, this.git("show", "main:" + Release.MIGRATIONS + "/" + V2).get(0) + "\n");
 		assertFalse(new Git(this.project).has(Git.MAIN, Release.MIGRATIONS + "/V3__add_order_note.sql"));
-		assertEquals("Keep the migration " + V2 + ", applied by the release of the change " + ID,
-				this.git("log", "-1", "--format=%s", "main").get(0));
+		assertEquals(List.of("The database that is live is at " + V2,
+				"Keep the migration " + V2 + ", applied by the release of the change " + ID),
+				this.git("log", "-2", "--format=%s", "main"));
+		// So prototyping keeps it too, without AWS
+		assertTrue(this.git("show", "main:" + Release.LIVE_FILE).get(0).contains("\"script\":\"" + V2 + "\""));
 		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
 		this.assertTakenBack();
 	}
@@ -1594,14 +1711,33 @@ public class ReleaseTest {
 		Git git = new Git(this.project);
 		Git.Author author = new Git.Author("OfficeAssistant", "officeassistant@officefloor.net");
 		this.git("switch", "--quiet", "--create", "live-test");
-		Release.commitLive(git, "https://one.example.com", author);
+		Release.commitLive(git, "https://one.example.com", null, author);
 		String first = git.commit("HEAD");
-		Release.commitLive(git, "https://one.example.com", author);
+		Release.commitLive(git, "https://one.example.com", null, author);
 		assertEquals(first, git.commit("HEAD"), "Unchanged, so not committed again");
-		Release.commitLive(git, null, author);
+		Release.commitLive(git, null, null, author);
 		assertEquals(first, git.commit("HEAD"), "Not known, so kept as it was");
-		Release.commitLive(git, "https://www.example.com", author);
+		Release.commitLive(git, null, List.of(), author);
+		assertEquals(first, git.commit("HEAD"), "No database, so nothing to say of it");
+		Release.commitLive(git, "https://www.example.com", null, author);
 		assertEquals(List.of("Live at https://www.example.com"), this.git("log", "-1", "--format=%s"));
+
+		// The migrations applied, kept with where it is live, even with no address known
+		Release.commitLive(git, null, List.of(migration("1", V1, 7)), author);
+		assertEquals(List.of("The database that is live is at " + V1), this.git("log", "-1", "--format=%s"));
+		assertEquals("{\"version\":1,\"address\":\"https://www.example.com\",\"applied\":[{\"version\":\"1\",\"script\":\""
+				+ V1 + "\",\"checksum\":7}]}", Files.readString(this.project.resolve(Release.LIVE_FILE)).strip());
+	}
+
+	@Test
+	public void keepsTheMigrationsLiveWithoutAnAddress() throws Exception {
+		assertEquals("{\"version\":1,\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\"}]}\n",
+				Release.liveContent(null, null, List.of(migration("1", V1, null))));
+		assertNull(Release.liveContent(null, null, null), "Nothing known");
+		assertEquals("{\"version\":1,\"applied\":[]}\n",
+				Release.liveContent("{\"version\":1,\"applied\":[{\"version\":\"1\",\"script\":\"" + V1 + "\"}]}\n", null,
+						List.of()),
+				"The database no longer has any, so said so");
 	}
 
 	@Test
@@ -1891,9 +2027,17 @@ public class ReleaseTest {
 
 		private final AtomicInteger historyReads = new AtomicInteger();
 
+		/**
+		 * Whether reading the history fails.
+		 */
+		private volatile boolean historyFailed = false;
+
 		@Override
 		public History history(Path folder) {
 			this.historyReads.incrementAndGet();
+			if (this.historyFailed) {
+				return new History(Release.FAILED, null);
+			}
 			return (this.applied == null) ? new History(Release.NOT_DEPLOYED, List.of())
 					: new History(Release.READ, this.applied);
 		}
@@ -2142,9 +2286,10 @@ public class ReleaseTest {
 	@Test
 	public void goesLiveOnceConnectedInTheRegionChosen() throws Exception {
 		StandInLive live = new StandInLive();
-		live.connected = false;
 		this.release.live(live);
 		this.ready();
+		// Signed in as Release was pressed, then AWS's session ended
+		live.connected = false;
 		String main = this.git("rev-parse", "main").get(0);
 
 		// Looks good, so secured, then waits for AWS
@@ -2902,9 +3047,10 @@ public class ReleaseTest {
 	@Test
 	public void cancelledWhileWaitingForAwsKeepsTheCleanChange() throws Exception {
 		StandInLive live = new StandInLive();
-		live.connected = false;
 		this.release.live(live);
 		this.ready();
+		// Signed in as Release was pressed, then AWS's session ended
+		live.connected = false;
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals("needs_aws", this.release.view(this.project, PROJECT).outcome());
@@ -3050,9 +3196,10 @@ public class ReleaseTest {
 	public void stoppedOnceMergedFinishesGoingLive() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
-		live.connected = false;
 		this.release.live(live);
 		this.ready();
+		// Signed in as Release was pressed, then AWS's session ended
+		live.connected = false;
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals("needs_aws", this.release.view(this.project, PROJECT).outcome());

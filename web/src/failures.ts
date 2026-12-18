@@ -254,8 +254,8 @@ export function releaseRefused(reason: unknown): string {
     return 'Your application is being removed from AWS. Press Release again once it is done.';
   }
   if (reason === 'not_connected') {
-    return 'Your code is kept in AWS, so the latest of it is brought in before releasing. '
-      + 'A window has opened for you to sign in to AWS. Once you are signed in, press Release again.';
+    return 'Releasing first reads what is live in your AWS account, so nothing already there is changed. '
+      + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.';
   }
   return 'Your change could not be released. Try again.';
 }

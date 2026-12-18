@@ -13,9 +13,11 @@ import { awsAdministratorRefused, awsSignInAs, awsWords } from './aws';
 import { administratorRefused, needsAws, AWS_SETUP_VIDEO } from './failures';
 import { regionName, suggestRegion } from './regions';
 
-// While going live waits for AWS, its sign in is already open. This only opens
-// it again, should the person have closed it. It is shown in the release's
-// progress, whose bar is greyed while it waits for the person.
+// While going live waits for AWS, or Release was pressed before signing in, its
+// sign in is already open. This only opens it again, should the person have
+// closed it. Signed in as the account's root user, the person makes their
+// administrator here. It is shown in the release's progress, whose bar is
+// greyed while it waits for the person, or below why Release did not start.
 export function ConnectAws() {
   const queryClient = useQueryClient();
   const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 }).data;

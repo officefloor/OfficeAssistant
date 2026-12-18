@@ -227,8 +227,9 @@ public class Release {
 		SYNCING,
 
 		/**
-		 * The code is kept in AWS, so the person connects first, for the latest
-		 * code to be taken in before releasing. AWS's sign in is opened.
+		 * The person connects to AWS first, so what is live is read from AWS
+		 * itself, and the latest code kept there taken in before releasing.
+		 * AWS's sign in is opened.
 		 */
 		NOT_CONNECTED,
 
@@ -492,6 +493,12 @@ public class Release {
 	public static final String CHECKING_ACCOUNT = "checking_account";
 
 	/**
+	 * What is being done while OfficeAssistant reads from AWS what is live, as
+	 * the release starts.
+	 */
+	public static final String READING_LIVE = "reading_live";
+
+	/**
 	 * Status of going live when deploying failed.
 	 */
 	public static final String DEPLOY_FAILED = "deploy_failed";
@@ -728,10 +735,14 @@ public class Release {
 	public static final String NO_USERNAME = "no_username";
 
 	/**
-	 * File keeping where the application is live, committed in the project, so
-	 * whoever has the project, on any computer, can open it, such as
-	 * <code>{"version":1,"address":"https://..."}</code>. Written by going live,
-	 * never by the AI.
+	 * File keeping what is live, committed in the project, so whoever has the
+	 * project, on any computer, knows it without AWS: where the application is
+	 * live, once known, and the migrations applied to its database that is
+	 * live, such as
+	 * <code>{"version":1,"address":"https://...","applied":[{"version":"1","script":"V1__create_product.sql","checksum":7}]}</code>.
+	 * Written on {@link Git#MAIN} by going live, and as a release that applied
+	 * migrations is let go, never by the AI. It serves prototyping only: a
+	 * release reads what is live from AWS itself.
 	 */
 	public static final String LIVE_FILE = "live.json";
 
@@ -1567,17 +1578,32 @@ public class Release {
 			MIGRATION_REFUSED, SCHEMA_CLEANED_TOO_SOON, SCHEMA_PATH_DIFFERS, SCHEMA_NOT_CHECKED);
 
 	/**
-	 * File in {@link #WORK_FOLDER} giving OfficeBuild the migrations applied to
-	 * the database that is live.
+	 * File in {@link #WORK_FOLDER} keeping the migrations applied to the
+	 * database that is live, as read from AWS as the release started, then
+	 * again going live. OfficeBuild checks the change against it, and its
+	 * <code>live_migrations</code> answers the AI from it while releasing.
+	 * It holds a status, {@link #DATABASE_LIVE}, {@link #NO_DATABASE} or
+	 * {@link #NOT_READ}, and what is applied.
 	 */
 	public static final String HISTORY_FILE = "history.json";
 
 	/**
-	 * Folder in the person's settings keeping the migrations last read as
-	 * applied to each project's database that is live, so checking needs no
-	 * sign in to AWS.
+	 * Status of the migrations that are live when the database is live, with
+	 * migrations applied.
 	 */
-	public static final String KEPT_HISTORY_FOLDER = ".officeassistant/history";
+	public static final String DATABASE_LIVE = "live";
+
+	/**
+	 * Status of the migrations that are live when the application has no
+	 * database that is live, so every migration is still the change's own.
+	 */
+	public static final String NO_DATABASE = "no_database";
+
+	/**
+	 * Status of the migrations that are live when they could not be read from
+	 * AWS.
+	 */
+	public static final String NOT_READ = "not_read";
 
 	/**
 	 * Status of the history read, as OfficeBuild answers it.
@@ -1965,12 +1991,6 @@ public class Release {
 	private volatile Live live = Live.WORKS;
 
 	/**
-	 * Folder keeping the migrations last read as applied to each project's
-	 * database that is live.
-	 */
-	private volatile Path keptHistory = Path.of(System.getProperty("user.home")).resolve(KEPT_HISTORY_FOLDER);
-
-	/**
 	 * What checking the migrations last found wrong, for the AI, or
 	 * <code>null</code>.
 	 */
@@ -2228,18 +2248,6 @@ public class Release {
 		return this;
 	}
 
-	/**
-	 * Specifies the folder keeping the migrations last read as applied to each
-	 * project's database that is live, in place of the person's settings.
-	 *
-	 * @param folder Folder.
-	 * @return <code>this</code>.
-	 */
-	public Release keptHistory(Path folder) {
-		this.keptHistory = folder;
-		return this;
-	}
-
 	synchronized void busyWait(Duration wait) {
 		this.busyWait = wait;
 	}
@@ -2378,8 +2386,9 @@ public class Release {
 					if (git.isMerging()) {
 						return Status.JOINING;
 					}
-					if ((pipeline(git) != null) && !this.live.isConnected()) {
-						// The latest code is taken in first, as another may have released
+					if (!this.live.isConnected()) {
+						// Signed in first, so what is live is read from AWS itself, and the
+						// latest code taken in, as another may have released
 						this.live.connect();
 						return Status.NOT_CONNECTED;
 					}
@@ -3151,6 +3160,11 @@ public class Release {
 			}
 			if ((stage == Stage.TESTS) && !carryOn) {
 				this.lock(folder, git, id);
+				// What is live, read from AWS itself before anything is written, so the
+				// AI is told which migrations it must keep, and the change checked
+				this.doing(READING_LIVE);
+				this.readHistory(git, folder);
+				this.doing(null);
 			}
 			for (; (stage != Stage.REVIEW) && (stage != Stage.GOING_LIVE)
 					&& (stage != Stage.READY); stage = Stage.values()[stage.ordinal() + 1]) {
@@ -3459,19 +3473,19 @@ public class Release {
 				continue;
 			}
 
-			// Checked again under the release branch, as another may have released since
-			if (this.keepHistory(git, folder) != null) {
-				String schema = this.schema(git, folder);
-				if (schema != null) {
-					return new Tried(false, false, schema);
-				}
+			// Read from AWS again and checked under the release branch, as another
+			// may have released since
+			this.readHistory(git, folder);
+			String schema = this.schema(git, folder);
+			if (schema != null) {
+				return new Tried(false, false, schema);
 			}
 
 			// Deployed by the pipeline, in a run started here, as a push starts none
 			Live.Run run = this.follow(folder, git.commit(releaseBranch), isRunAgain, isPipelineMade);
 			if (!NOT_CONNECTED.equals(run.run())) {
 				// What the run applied, so the next check starts from it
-				this.keepHistory(git, folder);
+				this.readHistory(git, folder);
 			}
 			if (RUN_SUCCEEDED.equals(run.run())) {
 				this.wentLive(folder, git, id);
@@ -3557,8 +3571,8 @@ public class Release {
 			}
 		}
 		Files.deleteIfExists(folder.resolve(LIVE_FILE));
-		Files.deleteIfExists(this.keptHistoryFile(folder));
 		Path work = folder.resolve(WORK_FOLDER);
+		Files.deleteIfExists(work.resolve(HISTORY_FILE));
 		Files.deleteIfExists(work.resolve(ADMINISTRATOR_FILE));
 		Files.deleteIfExists(work.resolve(GOING_LIVE_FILE));
 	}
@@ -3892,13 +3906,15 @@ public class Release {
 		boolean isAsked = !Files.isRegularFile(administrator) || ((known != null) && known.isAdministratorNeeded());
 		Live.Answer deployed = this.live.deployed(folder, isAsked);
 		if (DEPLOYED.equals(deployed.status())) {
-			commitLive(git, deployed.address(), this.author(Person.OFFICEASSISTANT));
 			if (isAsked) {
 				administratorNeeded(folder, deployed.isAdministratorNeeded());
 			}
 		} else {
 			System.err.println("What was deployed could not be read: " + deployed.status());
 		}
+		// What is live, for prototyping, as the migrations read once the run ended
+		commitLive(git, DEPLOYED.equals(deployed.status()) ? deployed.address() : null, appliedRead(folder),
+				this.author(Person.OFFICEASSISTANT));
 		Live.Answer kept = this.live.push(folder, Git.MAIN);
 		if (!PUSHED.equals(kept.status())) {
 			// Live, and kept here, so pushed with the next release
@@ -4336,28 +4352,88 @@ public class Release {
 	}
 
 	/**
-	 * Commits where the application is live onto the branch the project is on,
+	 * Commits what is live onto the branch the project is on,
 	 * {@link Git#MAIN}, when it is new or has changed, so it goes wherever the
-	 * code goes.
+	 * code goes: where the application is live, and the migrations applied to
+	 * its database that is live.
 	 *
 	 * @param git     {@link Git} of the project.
 	 * @param address Address, or <code>null</code> when not known, so kept as
 	 *                it was.
+	 * @param applied Migrations applied, or <code>null</code> when not known,
+	 *                so kept as they were.
 	 * @param author  {@link Git.Author}.
 	 */
-	static void commitLive(Git git, String address, Git.Author author) throws IOException, Git.GitException {
-		if ((address == null) || address.isBlank()) {
+	static void commitLive(Git git, String address, List<Map<String, Object>> applied, Git.Author author)
+			throws IOException, Git.GitException {
+		Path file = git.folder().resolve(LIVE_FILE);
+		String was = Files.isRegularFile(file) ? Files.readString(file) : null;
+		String content = liveContent(was, address, applied);
+		if ((content == null) || content.equals(was)) {
 			return;
 		}
-		Path file = git.folder().resolve(LIVE_FILE);
-		if (address.equals(readAddress(Files.isRegularFile(file) ? Files.readString(file) : null))) {
-			return;
+		Files.writeString(file, content, StandardCharsets.UTF_8);
+		boolean isMoved = (address != null) && !address.isBlank() && !address.equals(readAddress(was));
+		git.commitFile(LIVE_FILE, isMoved ? "Live at " + address
+				: "The database that is live is at " + level(readApplied(content)), author);
+	}
+
+	/**
+	 * Obtains what {@link #LIVE_FILE} holds once what is known is put in it.
+	 *
+	 * @param was     What it held, or <code>null</code>.
+	 * @param address Address, or <code>null</code> to keep it as it was.
+	 * @param applied Migrations applied, or <code>null</code> to keep them as
+	 *                they were.
+	 * @return Content, or <code>was</code> when nothing is known to keep.
+	 */
+	static String liveContent(String was, String address, List<Map<String, Object>> applied) {
+		String keptAddress = ((address != null) && !address.isBlank()) ? address : readAddress(was);
+		List<Map<String, Object>> wasApplied = readApplied(was);
+		List<Map<String, Object>> keptApplied = (applied != null) ? applied : wasApplied;
+		if ((keptApplied != null) && keptApplied.isEmpty() && ((wasApplied == null) || wasApplied.isEmpty())) {
+			keptApplied = null; // no database, so nothing to say of it
+		}
+		if ((keptAddress == null) && (keptApplied == null)) {
+			return was;
 		}
 		Map<String, Object> live = new LinkedHashMap<>();
 		live.put("version", 1);
-		live.put("address", address);
-		Files.writeString(file, mapper.writeValueAsString(live) + "\n", StandardCharsets.UTF_8);
-		git.commitFile(LIVE_FILE, "Live at " + address, author);
+		if (keptAddress != null) {
+			live.put("address", keptAddress);
+		}
+		if (keptApplied != null) {
+			List<Map<String, Object>> migrations = new ArrayList<>();
+			for (Map<String, Object> each : keptApplied) {
+				Map<String, Object> migration = new LinkedHashMap<>();
+				for (String key : List.of("version", "script", "checksum")) {
+					if (each.get(key) != null) {
+						migration.put(key, each.get(key));
+					}
+				}
+				migrations.add(migration);
+			}
+			live.put("applied", migrations);
+		}
+		return mapper.writeValueAsString(live) + "\n";
+	}
+
+	/**
+	 * Reads the migrations applied from the content of {@link #LIVE_FILE}.
+	 *
+	 * @return Migrations applied, or <code>null</code> when it names none.
+	 */
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> readApplied(String content) {
+		if ((content == null) || content.isBlank()) {
+			return null;
+		}
+		try {
+			JsonNode applied = mapper.readTree(content).path("applied");
+			return applied.isArray() ? mapper.convertValue(applied, List.class) : null;
+		} catch (RuntimeException ex) {
+			return null;
+		}
 	}
 
 	/**
@@ -4862,15 +4938,15 @@ public class Release {
 	 * Checks the change's migrations can be applied while the code that is live
 	 * keeps running, as the deploy migrates before the new code answers.
 	 * <p>
-	 * The start is the application's version: the commit that last went live,
-	 * on {@link Git#MAIN}. Every migration on {@link Git#MAIN} went live or was
+	 * What is live is read from AWS itself, as the release started, or now
+	 * should it not have been read, never from {@link #LIVE_FILE}. The start is
+	 * the application's version: the commit that last went live, on
+	 * {@link Git#MAIN}. Every migration on {@link Git#MAIN} went live or was
 	 * applied by a release that failed after migrating, so must be kept as it
-	 * is. The level the database is at is the history last read, else the
-	 * migrations on {@link Git#MAIN}. OfficeBuild then checks the path from the
-	 * start, through what is applied, to each new migration.
+	 * is. OfficeBuild then checks the path from the start, through what is
+	 * applied, to each new migration.
 	 * <p>
-	 * Nothing is checked while nothing is live, or the application has no
-	 * migrations.
+	 * Nothing is checked while the application has no database that is live.
 	 *
 	 * @param git    {@link Git}.
 	 * @param folder Project's folder.
@@ -4880,12 +4956,21 @@ public class Release {
 	 */
 	String schema(Git git, Path folder) throws Git.GitException {
 		this.schemaMessage = null;
-		if (!git.has(Git.MAIN, LIVE_FILE)) {
+		Path history = folder.resolve(WORK_FOLDER).resolve(HISTORY_FILE);
+		String status = historyStatus(read(history));
+		if ((status == null) || NOT_READ.equals(status)) {
+			status = this.readHistory(git, folder);
+		}
+		if (NO_DATABASE.equals(status)) {
 			return null; // nothing live, so nothing kept
+		} else if (!DATABASE_LIVE.equals(status)) {
+			this.schemaMessage = "The migrations applied to the database that is live could not be read from AWS.";
+			return SCHEMA_NOT_CHECKED;
 		}
 		String live = git.commitWith(TRAILER, Set.of(Stage.GOING_LIVE.id()), true, Git.MAIN);
-		if ((live == null) || !isDatabase(git, folder, live)) {
-			return null;
+		if (live == null) {
+			this.schemaMessage = "The database is live, but no code that went live is on main.";
+			return SCHEMA_NOT_CHECKED;
 		}
 
 		// Those on main went live, or were applied, so are kept as they are
@@ -4910,15 +4995,7 @@ public class Release {
 			}
 		}
 
-		// The level the database is at, and the path from what is live to the change
-		Path history = folder.resolve(WORK_FOLDER).resolve(HISTORY_FILE);
-		try {
-			Files.createDirectories(history.getParent());
-			Files.writeString(history, mapper.writeValueAsString(this.level(git, folder)) + "\n",
-					StandardCharsets.UTF_8);
-		} catch (IOException ex) {
-			return SCHEMA_NOT_CHECKED;
-		}
+		// The path from what is live, through what is applied, to the change
 		Schema checked = this.checker.checkSchema(folder, live, history);
 		if (CHECKED.equals(checked.status())) {
 			return null;
@@ -4928,76 +5005,103 @@ public class Release {
 	}
 
 	/**
-	 * Indicates whether the application has a database to check, its
-	 * migrations being in the code that is live, on {@link Git#MAIN} or in the
-	 * project.
+	 * Indicates whether the application may have a database, its migrations
+	 * being in the code that last went live, on {@link Git#MAIN}, in the
+	 * project or on the release branch. With none, no database was ever made,
+	 * as {@link Git#MAIN} holds every migration that went live or was applied.
 	 */
-	private static boolean isDatabase(Git git, Path folder, String live) {
+	private static boolean isDatabase(Git git, Path folder) throws Git.GitException {
+		String live = git.commitWith(TRAILER, Set.of(Stage.GOING_LIVE.id()), true, Git.MAIN);
 		return Files.isDirectory(folder.resolve(MIGRATIONS)) || git.has(Git.MAIN, MIGRATIONS)
-				|| ((live != null) && git.has(live, MIGRATIONS));
+				|| ((live != null) && git.has(live, MIGRATIONS)) || git.has(Change.RELEASE_BRANCH, MIGRATIONS);
 	}
 
 	/**
-	 * Obtains the level the database that is live is at: the history last read,
-	 * else the migrations on {@link Git#MAIN}, with no checksums.
-	 */
-	private Map<String, Object> level(Git git, Path folder) throws Git.GitException {
-		Path kept = this.keptHistoryFile(folder);
-		if (Files.isRegularFile(kept)) {
-			JsonNode history = read(kept);
-			if ((history != null) && history.path("applied").isArray()) {
-				return Map.of("applied", mapper.convertValue(history.path("applied"), List.class));
-			}
-		}
-		List<Object> applied = new ArrayList<>();
-		if (git.has(Git.MAIN, MIGRATIONS)) {
-			for (String file : git.files(Git.MAIN, MIGRATIONS)) {
-				applied.add(Map.of("script", file));
-			}
-		}
-		return Map.of("applied", applied);
-	}
-
-	/**
-	 * Obtains the file keeping the migrations last read as applied to the
-	 * project's database that is live.
-	 */
-	private Path keptHistoryFile(Path folder) {
-		return this.keptHistory.resolve(folder.getFileName().toString() + ".json");
-	}
-
-	/**
-	 * Reads the migrations applied to the database that is live, keeping them
-	 * once read, when the application has a database.
+	 * Obtains the status of what {@link #HISTORY_FILE} holds.
 	 *
-	 * @return {@link Live.History}, or <code>null</code> when there is no
-	 *         database.
+	 * @param history Content of {@link #HISTORY_FILE}, or <code>null</code>.
+	 * @return {@link #DATABASE_LIVE}, {@link #NO_DATABASE}, {@link #NOT_READ},
+	 *         or <code>null</code> when none is kept.
 	 */
-	private Live.History keepHistory(Git git, Path folder) {
-		try {
-			String live = git.commitWith(TRAILER, Set.of(Stage.GOING_LIVE.id()), true, Git.MAIN);
-			if (!isDatabase(git, folder, live) && !git.has(Change.RELEASE_BRANCH, MIGRATIONS)) {
-				return null;
-			}
-		} catch (Git.GitException ex) {
+	static String historyStatus(JsonNode history) {
+		if ((history == null) || !history.isObject()) {
 			return null;
 		}
-		Live.History read = this.live.history(folder);
-		if (READ.equals(read.status())) {
-			try {
-				Path kept = this.keptHistoryFile(folder);
-				Files.createDirectories(kept.getParent());
-				Map<String, Object> history = new LinkedHashMap<>();
-				history.put("version", 1);
-				history.put("applied", (read.applied() == null) ? List.of() : read.applied());
-				Files.writeString(kept, mapper.writeValueAsString(history) + "\n", StandardCharsets.UTF_8);
-			} catch (IOException ex) {
-				System.err.println("The migrations applied could not be kept: " + ex.getMessage());
-			}
-		} else {
-			System.err.println("The migrations applied could not be read: " + read.status());
+		String status = history.path("status").asString(null);
+		return (DATABASE_LIVE.equals(status) || NO_DATABASE.equals(status)) ? status : NOT_READ;
+	}
+
+	/**
+	 * Obtains the migrations applied, as {@link #HISTORY_FILE} holds them.
+	 */
+	@SuppressWarnings("unchecked")
+	private static List<Map<String, Object>> applied(JsonNode history) {
+		if ((history == null) || !history.path("applied").isArray()) {
+			return List.of();
 		}
-		return read;
+		return mapper.convertValue(history.path("applied"), List.class);
+	}
+
+	/**
+	 * <p>
+	 * Reads from AWS the migrations applied to the database that is live,
+	 * keeping them in {@link #HISTORY_FILE}, so the change is checked against
+	 * what AWS holds, never against {@link #LIVE_FILE}.
+	 * <p>
+	 * An application whose code never held a migration has no database, so
+	 * nothing is asked of AWS.
+	 *
+	 * @return {@link #DATABASE_LIVE}, {@link #NO_DATABASE} or {@link #NOT_READ}.
+	 */
+	String readHistory(Git git, Path folder) {
+		String status;
+		List<Map<String, Object>> applied = List.of();
+		boolean isDatabase;
+		try {
+			isDatabase = isDatabase(git, folder);
+		} catch (Git.GitException ex) {
+			isDatabase = true; // so asked of AWS
+		}
+		if (!isDatabase) {
+			status = NO_DATABASE;
+		} else {
+			Live.History read = this.live.history(folder);
+			if (READ.equals(read.status()) && (read.applied() != null) && !read.applied().isEmpty()) {
+				status = DATABASE_LIVE;
+				applied = read.applied();
+			} else if (READ.equals(read.status()) || NOT_DEPLOYED.equals(read.status())) {
+				status = NO_DATABASE;
+			} else {
+				System.err.println("The migrations applied could not be read: " + read.status());
+				status = NOT_READ;
+			}
+		}
+		Path history = folder.resolve(WORK_FOLDER).resolve(HISTORY_FILE);
+		try {
+			Map<String, Object> kept = new LinkedHashMap<>();
+			kept.put("version", 1);
+			kept.put("status", status);
+			kept.put("applied", applied);
+			Files.createDirectories(history.getParent());
+			Files.writeString(history, mapper.writeValueAsString(kept) + "\n", StandardCharsets.UTF_8);
+		} catch (IOException ex) {
+			System.err.println("The migrations applied could not be kept: " + ex.getMessage());
+			return NOT_READ;
+		}
+		return status;
+	}
+
+	/**
+	 * Obtains the migrations last read from AWS as applied to the database that
+	 * is live, or <code>null</code> when they could not be read.
+	 */
+	private static List<Map<String, Object>> appliedRead(Path folder) {
+		JsonNode history = read(folder.resolve(WORK_FOLDER).resolve(HISTORY_FILE));
+		String status = historyStatus(history);
+		if (DATABASE_LIVE.equals(status)) {
+			return applied(history);
+		}
+		return NO_DATABASE.equals(status) ? List.of() : null;
 	}
 
 	/**
@@ -5012,7 +5116,9 @@ public class Release {
 	 * Puts on {@link Git#MAIN} the migrations of a release branch being let go
 	 * that are applied to the database that is live, as read from its history
 	 * now, so a release that failed after migrating leaves them for the next.
-	 * The rest of the change goes back to prototyping as before.
+	 * {@link #LIVE_FILE} on {@link Git#MAIN} then names them, so prototyping
+	 * keeps them too. The rest of the change goes back to prototyping as
+	 * before.
 	 * <p>
 	 * Anything that stops them being kept is only told, as the next release's
 	 * check finds them missing.
@@ -5024,34 +5130,70 @@ public class Release {
 		if (!git.has(branch, MIGRATIONS)) {
 			return;
 		}
-		Live.History read = this.keepHistory(git, folder);
-		if ((read == null) || !READ.equals(read.status()) || (read.applied() == null)) {
+		if (!DATABASE_LIVE.equals(this.readHistory(git, folder))) {
 			return;
 		}
+		List<Map<String, Object>> read = appliedRead(folder);
 		try {
-			for (Map<String, Object> applied : read.applied()) {
+			for (Map<String, Object> applied : read) {
 				String script = String.valueOf(applied.get("script"));
 				String path = MIGRATIONS + "/" + script;
 				if (!MIGRATION_FILE.matcher(script).matches() || git.has(Git.MAIN, path) || !git.has(branch, path)) {
 					continue;
 				}
 				String message = "Keep the migration " + script + ", applied by the release of the change " + id;
-				Path content = Files.createTempFile("officeassistant-migration", ".sql");
-				try {
-					Files.writeString(content, git.read(branch, path), StandardCharsets.UTF_8);
-					if (Git.MAIN.equals(git.branch())) {
-						Files.createDirectories(folder.resolve(MIGRATIONS));
-						Files.copy(content, folder.resolve(path), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-						git.commitFile(path, message, this.author(Person.OFFICEASSISTANT));
-					} else {
-						git.commitOnto(Git.MAIN, path, content, message, this.author(Person.OFFICEASSISTANT));
-					}
-				} finally {
-					Files.deleteIfExists(content);
-				}
+				this.commitOnMain(folder, git, path, git.read(branch, path), message);
 			}
+			this.commitLiveOnMain(folder, git, null, read, "The database that is live is at " + level(read));
 		} catch (IOException | Git.GitException ex) {
 			System.err.println("The migrations applied could not be kept on main: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Names the last migration applied, for a commit's message.
+	 */
+	private static String level(List<Map<String, Object>> applied) {
+		return ((applied == null) || applied.isEmpty()) ? "no migration"
+				: String.valueOf(applied.get(applied.size() - 1).get("script"));
+	}
+
+	/**
+	 * Commits a file onto {@link Git#MAIN}, whichever branch the project is on.
+	 */
+	private void commitOnMain(Path folder, Git git, String path, String content, String message)
+			throws IOException, Git.GitException {
+		Path file = Files.createTempFile("officeassistant-main", ".tmp");
+		try {
+			Files.writeString(file, content, StandardCharsets.UTF_8);
+			if (Git.MAIN.equals(git.branch())) {
+				Path target = folder.resolve(path);
+				Files.createDirectories(target.getParent());
+				Files.copy(file, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				git.commitFile(path, message, this.author(Person.OFFICEASSISTANT));
+			} else {
+				git.commitOnto(Git.MAIN, path, file, message, this.author(Person.OFFICEASSISTANT));
+			}
+		} finally {
+			Files.deleteIfExists(file);
+		}
+	}
+
+	/**
+	 * Commits {@link #LIVE_FILE} onto {@link Git#MAIN}, when what it holds
+	 * changes, whichever branch the project is on.
+	 *
+	 * @param address Where the application is live, or <code>null</code> to
+	 *                keep it as it was.
+	 * @param applied Migrations applied to the database that is live, or
+	 *                <code>null</code> to keep them as they were.
+	 */
+	private void commitLiveOnMain(Path folder, Git git, String address, List<Map<String, Object>> applied,
+			String message) throws IOException, Git.GitException {
+		String was = git.read(Git.MAIN, LIVE_FILE);
+		String content = liveContent(was, address, applied);
+		if ((content != null) && !content.equals(was)) {
+			this.commitOnMain(folder, git, LIVE_FILE, content, message);
 		}
 	}
 

@@ -127,7 +127,12 @@ public class McpProcess implements Projects.McpFolder {
 				"--costs", AwsCosts.file(Path.of(System.getProperty("user.home"))).toString(),
 				// OfficeAssistant deploys, as the person presses, never the AI
 				"--without-aws"));
-		if (!isReleasing) {
+		if (isReleasing) {
+			// What is live, as read from AWS as the release started, so the AI is
+			// told the migrations it must keep. Prototyping is told from live.json.
+			command.add("--history");
+			command.add(folder.toAbsolutePath().resolve(Release.WORK_FOLDER).resolve(Release.HISTORY_FILE).toString());
+		} else {
 			command.add("--prototyping");
 		}
 		command.add(folder.toAbsolutePath().toString());
