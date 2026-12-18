@@ -822,6 +822,60 @@ public class ReleaseTest {
 				.orElse("") + "\n", "Released as put back");
 	}
 
+	@Test
+	public void theSecurityStageMayNotLoseAFieldThatIsLive() throws Exception {
+		this.releasedStore();
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			if (instruction.contains("the security stage")) {
+				// Fixing what it found, it drops a field that is live
+				this.write("seed/store/data.json", "{ \"order-1\": { \"status\": \"paid\" } }\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("security", "went_back", Release.STORE_SHAPE_CHANGED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		String last = this.instructions.get(this.instructions.size() - 1);
+		assertTrue(last.contains("the security stage") && last.contains("The last try failed: store_shape_changed"),
+				last);
+		this.assertTakenBack();
+	}
+
+	@Test
+	public void theSecurityStagePutsBackAFieldThatIsLive() throws Exception {
+		this.releasedStore();
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			if (instruction.contains("the security stage") && !instruction.contains("store_shape_changed")) {
+				this.write("seed/store/data.json", "{ \"order-1\": { \"status\": \"paid\" } }\n");
+			} else if (instruction.contains("store_shape_changed")) {
+				this.write("seed/store/data.json", "{ \"order-1\": { \"status\": \"paid\", \"total\": \"12.50\" } }\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void goesBackWhenAFixLosesAFieldThatIsLive() throws Exception {
+		this.releasedStore();
+		this.ready();
+		int asked = this.instructions.size();
+		this.fix("seed/store/data.json", "{ \"order-1\": { \"status\": \"paid\", \"amount\": \"12.50\" } }\n",
+				"0003");
+		this.release.review(this.project, PROJECT);
+		this.runCaptured();
+		Release.View back = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "went_back", Release.STORE_SHAPE_CHANGED),
+				Arrays.asList(back.stage(), back.outcome(), back.status()));
+		assertEquals(asked, this.instructions.size(), "Got right while prototyping, so the AI is not asked");
+		this.assertTakenBack();
+		assertTrue(this.read("seed/store/data.json").contains("amount"), "The fix is kept");
+	}
+
 	private static final String V1 = "V1__create_order.sql";
 
 	private static final String V2 = "V2__add_order_total.sql";
@@ -912,10 +966,10 @@ public class ReleaseTest {
 		this.releaseAll();
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 
-		// In the clean code stage, then again going live, from what AWS holds
+		// In the clean code and security stages, then again going live, from what AWS holds
 		String level = live + " {\"version\":1,\"status\":\"live\",\"applied\":[{\"version\":\"1\",\"script\":\"" + V1
 				+ "\"}]}";
-		assertEquals(List.of(level, level), this.schemaChecks);
+		assertEquals(List.of(level, level, level), this.schemaChecks);
 		assertEquals(MIGRATION_V2, this.git("show", "main:" + Release.MIGRATIONS + "/" + V2).get(0) + "\n");
 	}
 
@@ -1007,6 +1061,21 @@ public class ReleaseTest {
 				Arrays.asList(view.stage(), view.outcome(), view.status()));
 		assertTrue(this.instructions.get(2).endsWith("could not be read from AWS."), this.instructions.get(2));
 		assertEquals(List.of(), this.schemaChecks);
+	}
+
+	@Test
+	public void goesBackWhenAFixChangesAMigrationThatIsLive() throws Exception {
+		this.liveDatabase();
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.ready();
+		this.fix(Release.MIGRATIONS + "/" + V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n", "0004");
+		this.release.review(this.project, PROJECT);
+		this.runCaptured();
+		Release.View back = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("review", "went_back", Release.MIGRATION_CHANGED),
+				Arrays.asList(back.stage(), back.outcome(), back.status()));
+		this.assertTakenBack();
 	}
 
 	@Test
@@ -1131,7 +1200,9 @@ public class ReleaseTest {
 		this.releasedDatabase();
 		this.prototypeMigration(V2, MIGRATION_V2);
 		this.ready();
-		// Another computer released since, so what is applied no longer allows it
+		// The security stage passes, then another computer released since, so what
+		// is applied no longer allows it
+		this.schemas.add(new Release.Schema(Release.CHECKED, null));
 		this.schemas.add(new Release.Schema(Release.MIGRATION_OUT_OF_ORDER, "Migration " + V2 + " is older."));
 		String main = this.git("rev-parse", "main").get(0);
 		this.release.start(this.project, PROJECT);

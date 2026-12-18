@@ -108,6 +108,14 @@ describe('one change released at a time', () => {
     }
     expect(releaseFailure('clean_code', 'schema_cleaned_too_soon')).toContain('still uses');
   });
+
+  it('says the same once checked again after the security stage and final review', () => {
+    for (const stage of ['security', 'review']) {
+      expect(releaseFailure(stage, 'store_shape_changed')).toContain('reading what it already keeps');
+      expect(releaseFailure(stage, 'migration_changed')).toContain('database');
+      expect(releaseFailure(stage, 'store_shape_changed')).toContain('made again cleanly with its fixes');
+    }
+  });
 });
 
 describe('trying again', () => {

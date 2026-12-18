@@ -115,6 +115,13 @@ const RELEASE: Record<string, string> = {
   'review/not_fixed': 'Your fix has a security problem that could not be fixed.'
 };
 
+// What is kept is checked again after the security stage and final review's fixes, in the same words
+for (const status of ['store_shape_changed', 'migration_changed', 'migration_missing', 'migration_out_of_order',
+  'migration_refused', 'schema_cleaned_too_soon', 'schema_path_differs', 'schema_not_checked']) {
+  RELEASE[`security/${status}`] = RELEASE[`clean_code/${status}`];
+  RELEASE[`review/${status}`] = RELEASE[`clean_code/${status}`];
+}
+
 // Back from final review or after it, the change keeps the change made again cleanly, and its fixes
 const REVIEW_BACK = 'Your change, made again cleanly with its fixes, is back to being tried, so you can keep trying it, then press Release again.';
 

@@ -1578,6 +1578,13 @@ public class Release {
 			MIGRATION_REFUSED, SCHEMA_CLEANED_TOO_SOON, SCHEMA_PATH_DIFFERS, SCHEMA_NOT_CHECKED);
 
 	/**
+	 * Statuses of a change not keeping what the application that is live
+	 * already keeps.
+	 */
+	static final List<String> KEPT_STATUSES = Stream
+			.concat(Stream.of(STORE_SHAPE_CHANGED), SCHEMA_STATUSES.stream()).toList();
+
+	/**
 	 * File in {@link #WORK_FOLDER} keeping the migrations applied to the
 	 * database that is live, as read from AWS as the release started, then
 	 * again going live. OfficeBuild checks the change against it, and its
@@ -4742,6 +4749,10 @@ public class Release {
 				this.doing(CHECKING);
 				status = this.judge(stage, git, folder, id);
 			}
+			if ((stage == Stage.REVIEW) && KEPT_STATUSES.contains(status)) {
+				// A fix changing what is kept is got right while prototyping
+				break;
+			}
 			if (PASSED.equals(status)) {
 				if (stage != Stage.REVIEW) {
 					git.commitAll(commitMessage(stage, id) + "\n\n" + TRAILER + ": " + stage.id(),
@@ -4850,12 +4861,9 @@ public class Release {
 			if (!git.changed(Change.BRANCH + id, TESTS, true).isEmpty()) {
 				return TESTS_CHANGED;
 			}
-			if (!isStoreShapeKept(git, folder)) {
-				return STORE_SHAPE_CHANGED;
-			}
-			String schema = this.schema(git, folder);
-			if (schema != null) {
-				return schema;
+			String kept = this.kept(git, folder);
+			if (kept != null) {
+				return kept;
 			}
 			if (!isSummary(read(changeFolder.resolve(RELEASE_FILE)))) {
 				return NO_SUMMARY;
@@ -4864,6 +4872,11 @@ public class Release {
 		case SECURITY:
 			return this.judgeSecurity(git, folder, changeFolder);
 		case REVIEW:
+			// A fix may change what is kept, after clean code checked it
+			String fixKept = this.kept(git, folder);
+			if (fixKept != null) {
+				return fixKept;
+			}
 			// Every test, with the quality, as the security stage comes after
 			return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
 		default:
@@ -4871,6 +4884,24 @@ public class Release {
 		}
 		// The code to release, so how much of the change its tests run is measured
 		return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+	}
+
+	/**
+	 * Checks the change keeps what the application that is live already keeps:
+	 * the key value store's shape, and the migrations against what is live,
+	 * with the schema's path. Clean code checks it first, and the security
+	 * stage and final review again, as each may change the code after.
+	 *
+	 * @param git    {@link Git}.
+	 * @param folder Project's folder.
+	 * @return <code>null</code> when kept, else one of {@link #KEPT_STATUSES}.
+	 * @throws Git.GitException If fails.
+	 */
+	private String kept(Git git, Path folder) throws Git.GitException {
+		if (!isStoreShapeKept(git, folder)) {
+			return STORE_SHAPE_CHANGED;
+		}
+		return this.schema(git, folder);
 	}
 
 	/**
@@ -5212,6 +5243,11 @@ public class Release {
 		}
 		if (!git.changed("HEAD", TESTS, false).isEmpty()) {
 			return TESTS_CHANGED;
+		}
+		// A fix may change what is kept, after clean code checked it
+		String keeps = this.kept(git, folder);
+		if (keeps != null) {
+			return keeps;
 		}
 		List<String> endpoints = endpoints(folder);
 		if (!isAttacked(report, endpoints, seedUsers(folder))
