@@ -2817,7 +2817,9 @@ public class Release {
 	private String instructionOf(Stage stage, String id, String failed, boolean carryOn) {
 		String instruction = instruction(stage, id, failed, carryOn, this.settings.followUp());
 		String message = this.schemaMessage;
-		return ((message != null) && SCHEMA_STATUSES.contains(failed)) ? instruction + " " + message : instruction;
+		// The first try has no failure, as a list of statuses can not hold one
+		return ((message != null) && (failed != null) && SCHEMA_STATUSES.contains(failed)) ? instruction + " " + message
+				: instruction;
 	}
 
 	/**

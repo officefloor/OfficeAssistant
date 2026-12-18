@@ -1044,6 +1044,25 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void releasedAgainAfterAMigrationThatIsLiveWasChanged() throws Exception {
+		this.liveDatabase();
+		this.releasedDatabase();
+		this.prototypeMigration(V2, MIGRATION_V2);
+		this.madeAgain.put(Release.MIGRATIONS + "/" + V1, "CREATE TABLE orders (id UUID PRIMARY KEY, state TEXT);\n");
+		this.passStages();
+		this.releaseAll();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("clean_code", "went_back", Release.MIGRATION_CHANGED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+
+		// Made again cleanly as it was, so it goes live
+		this.madeAgain.put(Release.MIGRATIONS + "/" + V1, MIGRATION_V1);
+		this.releaseAll();
+		view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("ready", "live", null), Arrays.asList(view.stage(), view.outcome(), view.status()));
+	}
+
+	@Test
 	public void goesBackWhenRemovedTooSoon() throws Exception {
 		this.liveDatabase();
 		this.releasedDatabase();
