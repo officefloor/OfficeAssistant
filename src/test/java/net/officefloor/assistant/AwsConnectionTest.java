@@ -359,6 +359,12 @@ public class AwsConnectionTest {
 
 		// Only a role is written
 		assertThrowsIo(() -> this.connection.narrow("not a role\n[default]"));
+
+		// Forgotten once its stack is removed from AWS, keeping all else
+		this.connection.forgetNarrow();
+		written = Files.readAllLines(this.connection.getConfigFile());
+		assertTrue(written.stream().noneMatch((line) -> line.contains(AwsConnection.NARROW_PROFILE)), written.toString());
+		assertTrue(written.containsAll(List.of("[profile other]", "login_session = " + PRINCIPAL)), "Keeps all else");
 	}
 
 	@Test

@@ -7,6 +7,7 @@ import type { RemovalPart } from './api';
 export const REMOVAL_WARNING = [
   'This removes your application from AWS for good. Its web site, its data, its files, its users, '
     + 'its release pipeline and everything listed below are deleted, and can not be got back.',
+  'Your code is deleted too, both in AWS and on this computer, so you start again from nothing.',
   'It is best effort. It finds only what OfficeAssistant made, by the names it gives them now. '
     + 'Anything you changed or added yourself in AWS, or that an older version named another way, may be left, '
     + 'and may keep costing money.',
@@ -27,16 +28,6 @@ const KINDS: Record<string, string> = {
 export function removalPart(part: RemovalPart): string {
   const kind = Object.hasOwn(KINDS, part.kind) ? KINDS[part.kind] : 'Something';
   return `${kind}: ${part.name}${part.region ? ` in ${part.region}` : ''}`;
-}
-
-// The parts listed to remove, leaving out the code kept in AWS, which the person chooses
-export function removalParts(found: RemovalPart[]): RemovalPart[] {
-  return found.filter((part) => part.kind !== 'repository');
-}
-
-// Whether the code is kept in AWS, so the person chooses whether it goes too
-export function hasCodeInAws(found: RemovalPart[]): boolean {
-  return found.some((part) => part.kind === 'repository');
 }
 
 // Why some of it could not be removed, by its fixed status

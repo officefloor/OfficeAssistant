@@ -111,23 +111,21 @@ public class AwsLogic {
 
 	/**
 	 * Answers <code>POST /api/aws/removal/confirm</code>: the person typed the
-	 * application's name and pressed to remove it for good.
+	 * application's name and pressed to remove it for good, from AWS and from
+	 * this computer.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to read or write.
 	 */
 	public void confirmRemoval(ServerHttpConnection connection) throws IOException {
 		String name;
-		boolean isDeleteRepository;
 		try {
 			JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
 			name = body.path("name").asString("");
-			isDeleteRepository = body.path("deleteRepository").asBoolean(false);
 		} catch (JacksonException ex) {
 			name = "";
-			isDeleteRepository = false;
 		}
-		removal(connection, AwsRemoval.get().remove(name, isDeleteRepository));
+		removal(connection, AwsRemoval.get().remove(name));
 	}
 
 	/**

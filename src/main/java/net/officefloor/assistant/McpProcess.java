@@ -184,6 +184,16 @@ public class McpProcess implements Projects.McpFolder {
 	}
 
 	/**
+	 * Stops the MCP server, as its project is deleted. It is started again in
+	 * the next project worked on.
+	 */
+	@Override
+	public synchronized void leave() {
+		this.stop();
+		this.folder = null;
+	}
+
+	/**
 	 * Starts the MCP server in the folder, returning once it answers.
 	 */
 	private void start(Path folder, boolean isReleasing) {

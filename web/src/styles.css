@@ -1175,15 +1175,11 @@ p.problem {
   font-size: 0.9rem;
 }
 
-.removal-code,
 .removal-name {
   display: flex;
+  flex-direction: column;
   gap: 0.5rem;
   margin: 0 0 1rem;
-}
-
-.removal-name {
-  flex-direction: column;
 }
 
 .removal-advice {

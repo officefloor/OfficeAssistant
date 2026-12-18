@@ -17,7 +17,8 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * Tests {@link AwsRemoval}: listed first, removed only once the application's
- * name is typed, forgotten once removed, and help asked of the AI when some of
+ * name is typed, with its code, the project deleted from this computer once
+ * removed, and help asked of the AI when some of
  * it could not be removed.
  *
  * @author Daniel Sagenschneider
@@ -41,7 +42,7 @@ public class AwsRemovalTest {
 	 */
 	private final List<Map<String, Object>> answers = new ArrayList<>();
 
-	private final List<Path> forgotten = new ArrayList<>();
+	private final List<String> deleted = new ArrayList<>();
 
 	private final List<String> instructions = new ArrayList<>();
 
@@ -57,7 +58,7 @@ public class AwsRemovalTest {
 		this.removal = new AwsRemoval(() -> this.connected, () -> this.releasing, (folder, properties) -> {
 			this.runs.add(properties);
 			return this.answers.isEmpty() ? null : this.answers.remove(0);
-		}, this.forgotten::add, new Release.Ai() {
+		}, this.deleted::add, new Release.Ai() {
 
 			@Override
 			public Release.Turn turn(String project, String instruction) {
@@ -86,20 +87,20 @@ public class AwsRemovalTest {
 		assertEquals("listed", view.state());
 		assertEquals("shop", view.application());
 		assertEquals(2, view.found().size());
-		assertEquals("true", this.runs.get(0).get("officebuild.deleteRepository"), "Repository listed, to choose");
+		assertEquals("true", this.runs.get(0).get("officebuild.deleteRepository"), "Repository listed, as it goes too");
 		assertNull(this.runs.get(0).get("officebuild.confirm"), "Nothing removed");
 
 		// Only the application's name removes it
-		assertEquals(AwsRemoval.WRONG_NAME, this.removal.remove("sho", false));
-		assertEquals(AwsRemoval.WRONG_NAME, this.removal.remove("", false));
+		assertEquals(AwsRemoval.WRONG_NAME, this.removal.remove("sho"));
+		assertEquals(AwsRemoval.WRONG_NAME, this.removal.remove(""));
 		assertEquals(1, this.runs.size(), "Not removed");
 
 		this.answers.add(answer("removed"));
-		assertEquals(AwsRemoval.STARTED, this.removal.remove("shop", false));
+		assertEquals(AwsRemoval.STARTED, this.removal.remove("shop"));
 		assertEquals("shop", this.runs.get(1).get("officebuild.confirm"));
-		assertEquals("false", this.runs.get(1).get("officebuild.deleteRepository"), "Code kept, as chosen");
+		assertEquals("true", this.runs.get(1).get("officebuild.deleteRepository"), "Code in AWS goes too");
 		assertEquals("removed", this.removal.view().state());
-		assertEquals(List.of(this.project), this.forgotten, "Next release starts afresh");
+		assertEquals(List.of("shop"), this.deleted, "Deleted from this computer, to start again");
 
 		// Closed, so nothing is shown
 		assertEquals(AwsRemoval.STARTED, this.removal.close());
@@ -108,7 +109,7 @@ public class AwsRemovalTest {
 
 	@Test
 	public void removedOnlyOnceListed() {
-		assertEquals(AwsRemoval.NOT_LISTED, this.removal.remove("shop", true));
+		assertEquals(AwsRemoval.NOT_LISTED, this.removal.remove("shop"));
 		assertTrue(this.runs.isEmpty());
 	}
 
@@ -117,7 +118,7 @@ public class AwsRemovalTest {
 		this.answers.add(answer("nothing_found"));
 		this.removal.list(this.project, "shop");
 		assertEquals("nothing", this.removal.view().state());
-		assertTrue(this.forgotten.isEmpty());
+		assertTrue(this.deleted.isEmpty(), "Nothing confirmed, so kept");
 	}
 
 	@Test
@@ -137,13 +138,13 @@ public class AwsRemovalTest {
 		this.removal.list(this.project, "shop");
 		this.answers.add(answer("stack_not_removed", Map.of("kind", "stack", "name", "shop", "region", "eu-west-2",
 				"reason", "Files (AWS::S3::Bucket): The bucket you tried to delete is not empty")));
-		this.removal.remove("shop", true);
+		this.removal.remove("shop");
 		AwsRemoval.View view = this.removal.view();
 		assertEquals("failed", view.state());
 		assertEquals("stack_not_removed", view.failure());
 		assertEquals(List.of(Map.of("kind", "stack", "name", "shop", "region", "eu-west-2")), view.left(),
 				"AWS's reason only for the AI");
-		assertTrue(this.forgotten.isEmpty(), "Still in AWS");
+		assertTrue(this.deleted.isEmpty(), "Still in AWS, so kept on this computer");
 
 		// Asked for help, the AI is told what is left and why
 		assertEquals(AwsRemoval.STARTED, this.removal.askForHelp());

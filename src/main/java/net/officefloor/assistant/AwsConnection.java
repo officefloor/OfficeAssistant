@@ -679,9 +679,42 @@ public class AwsConnection {
 		if ((role == null) || !role.matches("arn:aws:iam::\\d{12}:role/[\\w+=,.@/-]+")) {
 			throw new IOException("Not a role: " + role);
 		}
+		List<String> written = withoutNarrow(config);
+		written.addAll(List.of("[profile " + NARROW_PROFILE + "]", "role_arn = " + role, "source_profile = default",
+				"duration_seconds = 3600", "region = " + region));
+		Files.createDirectories(config.getParent());
+		Files.write(config, written, StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Forgets the narrow sign in, as the operations stack with its role was
+	 * removed from AWS.
+	 *
+	 * @throws IOException If fails to write.
+	 */
+	public synchronized void forgetNarrow() throws IOException {
+		removeNarrow(this.getConfigFile());
+	}
+
+	/**
+	 * Removes the narrow profile from the configuration, keeping all else.
+	 *
+	 * @param config File of the configuration.
+	 * @throws IOException If fails to write.
+	 */
+	static void removeNarrow(Path config) throws IOException {
+		if (Files.isRegularFile(config)) {
+			Files.write(config, withoutNarrow(config), StandardCharsets.UTF_8);
+		}
+	}
+
+	/**
+	 * Reads the lines of the configuration, leaving out the narrow profile.
+	 */
+	private static List<String> withoutNarrow(Path config) throws IOException {
 		List<String> lines = Files.isRegularFile(config) ? Files.readAllLines(config, StandardCharsets.UTF_8)
 				: new ArrayList<>();
-		List<String> written = new ArrayList<>();
+		List<String> kept = new ArrayList<>();
 		boolean isNarrow = false;
 		for (String line : lines) {
 			String trimmed = line.trim();
@@ -689,13 +722,10 @@ public class AwsConnection {
 				isNarrow = ("[profile " + NARROW_PROFILE + "]").equals(trimmed.replaceAll("\\s+", " "));
 			}
 			if (!isNarrow) {
-				written.add(line);
+				kept.add(line);
 			}
 		}
-		written.addAll(List.of("[profile " + NARROW_PROFILE + "]", "role_arn = " + role, "source_profile = default",
-				"duration_seconds = 3600", "region = " + region));
-		Files.createDirectories(config.getParent());
-		Files.write(config, written, StandardCharsets.UTF_8);
+		return kept;
 	}
 
 	/**

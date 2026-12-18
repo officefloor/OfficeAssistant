@@ -2800,47 +2800,6 @@ public class ReleaseTest {
 		assertTrue(this.git("status", "--porcelain").isEmpty());
 	}
 
-	@Test
-	public void forgetsAwsOnceRemoved() throws Exception {
-		this.pipelineOnMain();
-		this.write(Release.LIVE_FILE, "{\"version\":1,\"address\":\"https://shop.example.test\"}\n");
-		this.commit("Live at https://shop.example.test");
-		this.git("switch", "--quiet", "main");
-		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "--quiet", "--no-edit",
-				"change/" + ID);
-		this.git("switch", "--quiet", "change/" + ID);
-		this.write(Release.WORK_FOLDER + "/" + Release.ADMINISTRATOR_FILE, "{}");
-		this.write("working.txt", "not yet committed\n");
-
-		this.release().forgetAws(this.project);
-
-		// Forgotten here and on main, so the next release sets it up again
-		Git git = new Git(this.project);
-		assertNull(Release.pipeline(git), "No release pipeline");
-		assertFalse(git.has(Git.MAIN, Release.LIVE_FILE), "Not live on main");
-		assertFalse(git.has("change/" + ID, Release.LIVE_FILE), "Not live here");
-		assertFalse(Files.exists(this.project.resolve(Release.LIVE_FILE)));
-		assertFalse(Files.exists(this.project.resolve(Release.WORK_FOLDER).resolve(Release.ADMINISTRATOR_FILE)));
-		assertEquals(List.of("Removed from AWS"), this.git("log", "-1", "--format=%s", "main"));
-
-		// What is being worked on is left as it is
-		List<String> status = this.git("status", "--porcelain");
-		assertTrue(status.contains("?? working.txt"), status.toString());
-		assertTrue(status.stream().allMatch((line) -> line.startsWith("??")), "Only what is not yet committed: " + status);
-
-		// Again, nothing to forget
-		this.release().forgetAws(this.project);
-	}
-
-	@Test
-	public void forgetsAwsOnMain() throws Exception {
-		this.pipelineOnMain();
-		this.git("switch", "--quiet", "main");
-		this.release().forgetAws(this.project);
-		assertNull(Release.pipeline(new Git(this.project)), "No release pipeline");
-		assertTrue(this.git("status", "--porcelain").stream().allMatch((line) -> line.startsWith("??")), "Committed");
-	}
-
 	/**
 	 * Keeps the code in AWS, as once the release pipeline is set up.
 	 */

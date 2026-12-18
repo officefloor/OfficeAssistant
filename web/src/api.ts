@@ -678,9 +678,9 @@ export function listRemoval(): Promise<void> {
   return removalStep('/api/aws/removal', 'POST');
 }
 
-// Removes it for good, once the person typed the application's name
-export function confirmRemoval(name: string, deleteRepository: boolean): Promise<void> {
-  return removalStep('/api/aws/removal/confirm', 'POST', { name, deleteRepository });
+// Removes it for good, from AWS and this computer, once the person typed the application's name
+export function confirmRemoval(name: string): Promise<void> {
+  return removalStep('/api/aws/removal/confirm', 'POST', { name });
 }
 
 export function helpRemoval(): Promise<void> {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasCodeInAws, removalFailure, removalPart, removalParts, removalRefused, REMOVAL_WARNING } from './removal';
+import { removalFailure, removalPart, removalRefused, REMOVAL_WARNING } from './removal';
 
 const found = [
   { kind: 'stack', name: 'shop', region: 'eu-west-2' },
@@ -13,19 +13,15 @@ describe('removing from AWS', () => {
     const warning = REMOVAL_WARNING.join(' ');
     expect(warning).toContain('for good');
     expect(warning).toContain('best effort');
+    expect(warning).toContain('Your code is deleted too, both in AWS and on this computer');
     expect(warning).toContain('Check in the AWS console yourself');
   });
 
   it('says each part in plain words', () => {
     expect(removalPart(found[0])).toBe('Part of your application: shop in eu-west-2');
+    expect(removalPart(found[1])).toBe('Your code kept in AWS: shop in eu-west-2');
     expect(removalPart(found[2])).toBe('Files: shop-files');
     expect(removalPart(found[3])).toBe('Something: shop-thing');
-  });
-
-  it('lets the person choose whether the code kept in AWS goes', () => {
-    expect(hasCodeInAws(found)).toBe(true);
-    expect(removalParts(found).map((part) => part.kind)).toEqual(['stack', 'bucket', 'something_new']);
-    expect(hasCodeInAws([found[0]])).toBe(false);
   });
 
   it('says why, by fixed status', () => {

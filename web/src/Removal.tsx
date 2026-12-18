@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { closeRemoval, confirmRemoval, fetchRemoval, helpRemoval, RemovalRefused } from './api';
-import { hasCodeInAws, removalFailure, removalPart, removalParts, removalRefused, REMOVAL_WARNING } from './removal';
+import { removalFailure, removalPart, removalRefused, REMOVAL_WARNING } from './removal';
 
 function Warning() {
   return (
@@ -30,20 +30,17 @@ function refusedWords(error: unknown): string | null {
     : removalRefused(error instanceof RemovalRefused ? error.reason : 'failed');
 }
 
-// Removing the application from AWS, as the person pressed Remove from AWS in
-// the menu. Shown apart from the menu, so it stays while AWS takes its time
+// Removing the application from AWS, then from this computer, as the person
+// pressed Remove from AWS in the menu. Shown apart from the menu, so it stays
+// while AWS takes its time
 export function Removal() {
   const queryClient = useQueryClient();
   const removal = useQuery({ queryKey: ['removal'], queryFn: fetchRemoval, refetchInterval: 1000 });
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['removal'] });
-  const confirm = useMutation({
-    mutationFn: ({ name, code }: { name: string; code: boolean }) => confirmRemoval(name, code),
-    onSettled: refresh
-  });
+  const confirm = useMutation({ mutationFn: confirmRemoval, onSettled: refresh });
   const help = useMutation({ mutationFn: helpRemoval, onSettled: refresh });
   const close = useMutation({ mutationFn: closeRemoval, onSettled: refresh });
   const [typed, setTyped] = useState('');
-  const [code, setCode] = useState(false);
 
   if (!removal.isSuccess || removal.data.state === 'idle') {
     return null;
@@ -53,8 +50,8 @@ export function Removal() {
   const done = () => {
     void queryClient.invalidateQueries({ queryKey: ['live'] });
     void queryClient.invalidateQueries({ queryKey: ['release'] });
+    void queryClient.invalidateQueries({ queryKey: ['projects'] });
     setTyped('');
-    setCode(false);
     close.mutate();
   };
 
@@ -69,25 +66,17 @@ export function Removal() {
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              confirm.mutate({ name: typed, code });
+              confirm.mutate(typed);
             }}
           >
             <Warning />
-            <p>This is removed from AWS:</p>
+            <p>This is removed for good:</p>
             <ul className="removal-parts">
-              {removalParts(found).map((part) => (
+              {found.map((part) => (
                 <li key={`${part.kind} ${part.name} ${part.region ?? ''}`}>{removalPart(part)}</li>
               ))}
+              <li>Your code on this computer: {name}</li>
             </ul>
-            {hasCodeInAws(found) && (
-              <label className="removal-code">
-                <input type="checkbox" checked={code} onChange={(event) => setCode(event.target.checked)} />
-                <span>
-                  Also delete your code kept in AWS. Only the copy on this computer is then left, and it is put in AWS
-                  again on your next release. Left unticked, your code in AWS is kept.
-                </span>
-              </label>
-            )}
             <label className="removal-name">
               <span>
                 To remove it for good, type <strong>{name}</strong>
@@ -130,7 +119,7 @@ export function Removal() {
 
         {state === 'removed' && (
           <>
-            <p>Removed {name} from AWS. Your next release sets it up again from the start.</p>
+            <p>Removed {name} from AWS and from this computer. You start again with a new project.</p>
             <Warning />
             <button type="button" onClick={done}>
               Close

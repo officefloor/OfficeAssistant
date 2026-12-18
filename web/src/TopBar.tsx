@@ -239,7 +239,10 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
   return (
     <details className="aws-advanced">
       <summary>Advanced</summary>
-      <p className="detail">Removes your application and everything it made from AWS, so you can start again.</p>
+      <p className="detail">
+        Removes your application and everything it made from AWS, and its code from this computer, so you can start
+        again.
+      </p>
       <button type="button" className="danger" disabled={list.isPending} onClick={() => list.mutate()}>
         Remove from AWS…
       </button>

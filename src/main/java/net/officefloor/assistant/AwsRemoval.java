@@ -1,5 +1,6 @@
 package net.officefloor.assistant;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -17,15 +18,16 @@ import net.officefloor.build.mcp.Project;
 /**
  * <p>
  * Removes the application from the person's AWS account, as they press Remove
- * from AWS, so they can release it again from a clean start, with OfficeBuild's
+ * from AWS, so they can start again from a clean start, with OfficeBuild's
  * <code>destroy</code>, run by OfficeAssistant itself with the person's full
  * AWS session. Never through the AI, which can not start it.
  * <p>
  * First it lists what would be removed. Only once the person types the
- * application's name is it removed. Once removed, the project forgets it was
- * in AWS, as {@link Release#forgetAws(Path)}, so the next release sets it up
- * again. When some of it could not be removed, the person may ask for help,
- * and the AI is told what was left and AWS's reasons, to explain what to do.
+ * application's name is it removed, its code in AWS too. Once removed, the
+ * project is deleted from this computer, as {@link Projects#delete(String)},
+ * so nothing is left of it. When some of it could not be removed, the project
+ * is kept, and the person may ask for help, and the AI is told what was left
+ * and AWS's reasons, to explain what to do.
  * <p>
  * Every answer is a state or a fixed status. The page chooses the words.
  *
@@ -102,17 +104,17 @@ public class AwsRemoval {
 	}
 
 	/**
-	 * Forgets the application was in AWS, as {@link Release#forgetAws(Path)}.
+	 * Deletes the project from this computer, once removed from AWS.
 	 */
-	public interface Forget {
+	public interface Delete {
 
 		/**
-		 * Forgets.
+		 * Deletes the project.
 		 *
-		 * @param folder Folder of the project.
+		 * @param project Name of the project.
 		 * @throws Exception If fails.
 		 */
-		void forget(Path folder) throws Exception;
+		void delete(String project) throws Exception;
 	}
 
 	/**
@@ -140,7 +142,7 @@ public class AwsRemoval {
 	public static synchronized AwsRemoval get() {
 		if (singleton == null) {
 			singleton = new AwsRemoval(GoingLive::isAwsConnected, () -> Release.get().isRunning(),
-					AwsRemoval::destroyWithOfficeBuild, (folder) -> Release.get().forgetAws(folder),
+					AwsRemoval::destroyWithOfficeBuild, AwsRemoval::deleteProject,
 					new ReleaseAi(AiClient.getAiUrl()), (task) -> {
 						Thread thread = new Thread(task, "Removing from AWS");
 						thread.setDaemon(true);
@@ -156,7 +158,7 @@ public class AwsRemoval {
 
 	private final Destroy destroy;
 
-	private final Forget forget;
+	private final Delete delete;
 
 	private final Release.Ai ai;
 
@@ -184,16 +186,16 @@ public class AwsRemoval {
 	 * @param connected Whether connected to AWS.
 	 * @param releasing Whether a release is running or paused.
 	 * @param destroy   Runs OfficeBuild's <code>destroy</code>.
-	 * @param forget    Forgets the application was in AWS.
+	 * @param delete    Deletes the project from this computer.
 	 * @param ai        The AI, asked for help.
 	 * @param executor  Runs each step in the background.
 	 */
-	public AwsRemoval(BooleanSupplier connected, BooleanSupplier releasing, Destroy destroy, Forget forget,
+	public AwsRemoval(BooleanSupplier connected, BooleanSupplier releasing, Destroy destroy, Delete delete,
 			Release.Ai ai, Executor executor) {
 		this.connected = connected;
 		this.releasing = releasing;
 		this.destroy = destroy;
-		this.forget = forget;
+		this.delete = delete;
 		this.ai = ai;
 		this.executor = executor;
 	}
@@ -241,7 +243,7 @@ public class AwsRemoval {
 		this.application = application;
 		this.state = State.LISTING;
 		this.executor.execute(() -> {
-			// Lists the code's repository too, so the person chooses whether it goes
+			// The code's repository goes too, as the project leaves this computer
 			Map<String, Object> answer = this.run(folder, Map.of("officebuild.deleteRepository", "true"));
 			synchronized (this) {
 				String status = status(answer);
@@ -259,14 +261,14 @@ public class AwsRemoval {
 	}
 
 	/**
-	 * Removes what was listed, as the person typed the application's name and
-	 * pressed to remove it.
+	 * Removes what was listed, its code in AWS included, as the person typed the
+	 * application's name and pressed to remove it. Once removed, the project is
+	 * deleted from this computer.
 	 *
-	 * @param name               Name typed.
-	 * @param isDeleteRepository Whether the code's repository is deleted too.
+	 * @param name Name typed.
 	 * @return {@link #STARTED}, or why not.
 	 */
-	public synchronized String remove(String name, boolean isDeleteRepository) {
+	public synchronized String remove(String name) {
 		if (this.state != State.LISTED) {
 			return NOT_LISTED;
 		}
@@ -278,16 +280,17 @@ public class AwsRemoval {
 			return refused;
 		}
 		Path folder = this.folder;
+		String project = this.project;
 		this.state = State.REMOVING;
 		this.executor.execute(() -> {
-			Map<String, Object> answer = this.run(folder, Map.of("officebuild.confirm", name,
-					"officebuild.deleteRepository", String.valueOf(isDeleteRepository)));
+			Map<String, Object> answer = this.run(folder,
+					Map.of("officebuild.confirm", name, "officebuild.deleteRepository", "true"));
 			String status = status(answer);
 			if ("removed".equals(status) || "nothing_found".equals(status)) {
 				try {
-					this.forget.forget(folder);
+					this.delete.delete(project);
 				} catch (Exception ex) {
-					System.err.println("Removed from AWS, but the project still says it is there: " + ex.getMessage());
+					System.err.println("Removed from AWS, but the project could not be deleted: " + ex.getMessage());
 				}
 			}
 			synchronized (this) {
@@ -463,6 +466,17 @@ public class AwsRemoval {
 			shown.add(entry);
 		}
 		return shown;
+	}
+
+	/**
+	 * Deletes the project from this computer, and the AWS profile taking its
+	 * operations stack's narrow role, which is gone with it.
+	 */
+	private static void deleteProject(String project) throws Exception {
+		AwsConnection.get().forgetNarrow();
+		if (!Projects.get().delete(project)) {
+			throw new IOException("Not deleted: " + project);
+		}
 	}
 
 	/**

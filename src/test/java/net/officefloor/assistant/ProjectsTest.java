@@ -180,6 +180,59 @@ public class ProjectsTest {
 	}
 
 	@Test
+	public void deletesAProjectThenWorksOnTheNext() throws Exception {
+		project(this.work, "cake-orders");
+		project(this.work, "flower-shop");
+		Files.createDirectories(this.work.resolve("flower-shop/.git/objects"));
+		Files.writeString(this.work.resolve("flower-shop/.git/objects/pack"), "read only");
+		this.work.resolve("flower-shop/.git/objects/pack").toFile().setReadOnly();
+		List<String> left = new CopyOnWriteArrayList<>();
+		Projects projects = new Projects(this.work, this.home, ProjectsTest::seed, new Projects.McpFolder() {
+
+			@Override
+			public void workIn(Path folder) {
+				ProjectsTest.this.mcp.add(folder);
+			}
+
+			@Override
+			public void leave() {
+				left.add(String.valueOf(ProjectsTest.this.mcp.get(ProjectsTest.this.mcp.size() - 1).getFileName()));
+			}
+		});
+		projects.view();
+		assertTrue(projects.activate("flower-shop"));
+
+		// Left before it is deleted, then the next is worked on
+		assertTrue(projects.delete("flower-shop"));
+		assertEquals(List.of("flower-shop"), left);
+		assertFalse(Files.exists(this.work.resolve("flower-shop")));
+		assertFalse(Files.exists(this.home.resolve(Projects.ACTIVE_FILE)), "The one kept is gone");
+		Projects.View view = projects.view();
+		assertEquals("cake-orders", view.active());
+		assertEquals(List.of("cake-orders"), view.projects());
+		assertEquals(this.work.resolve("cake-orders"), this.mcp.get(this.mcp.size() - 1));
+
+		// Only a project is deleted
+		assertFalse(projects.delete("missing"));
+		assertFalse(projects.delete("../cake-orders"));
+		assertTrue(Files.exists(this.work.resolve("cake-orders")));
+	}
+
+	@Test
+	public void deletesTheLastProjectSoTheFirstIsSeededAgain() throws Exception {
+		Projects projects = this.projects(ProjectsTest::seed);
+		waitWhileSeeding(projects);
+		assertEquals(Seeding.Status.RENAMED, projects.rename(Projects.DEFAULT_NAME, "cake-orders"));
+		assertTrue(projects.delete("cake-orders"));
+		Projects.View view = waitWhileSeeding(projects);
+		assertEquals("ready", view.state());
+		assertEquals(Projects.DEFAULT_NAME, view.active());
+		assertEquals(List.of(Projects.DEFAULT_NAME), view.projects());
+		assertFalse(view.named(), "Starting again");
+		assertEquals(this.work.resolve(Projects.DEFAULT_NAME), this.mcp.get(this.mcp.size() - 1));
+	}
+
+	@Test
 	public void renamesTheFirstProject() throws Exception {
 		Projects projects = this.projects(ProjectsTest::seed);
 		waitWhileSeeding(projects);

@@ -1,10 +1,12 @@
 package net.officefloor.assistant;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -84,6 +86,13 @@ public class Projects {
 		default void serve(Path folder, boolean isReleasing) {
 			// Nothing served, such as in tests
 		}
+
+		/**
+		 * Stops working in the project, as it is deleted.
+		 */
+		default void leave() {
+			// Nothing served, such as in tests
+		}
 	}
 
 	/**
@@ -160,6 +169,12 @@ public class Projects {
 					// Started again by the release once it ends
 					Application.get().stop();
 					mcp.serve(project, isReleasing);
+				}
+
+				@Override
+				public void leave() {
+					Application.get().stop();
+					mcp.leave();
 				}
 			};
 			singleton = new Projects(StatusLogic.getWorkFolder(), Path.of(System.getProperty("user.home")),
@@ -529,6 +544,47 @@ public class Projects {
 			return false;
 		}
 		this.setActive(name);
+		return true;
+	}
+
+	/**
+	 * <p>
+	 * Deletes a project from this computer, once removed from AWS, so the person
+	 * starts again.
+	 * <p>
+	 * The MCP server and the application stop working in it first. The project
+	 * worked on is then the first left, or with none left, the first is seeded
+	 * again with its default name.
+	 *
+	 * @param name Name of the project.
+	 * @return <code>true</code> if deleted.
+	 */
+	public synchronized boolean delete(String name) {
+		if ((this.seeding != null) || !this.list().contains(name)) {
+			return false;
+		}
+		if (name.equals(this.mcpProject)) {
+			this.mcpProject = null;
+			this.mcp.leave();
+		}
+		if (name.equals(this.active(this.list()))) {
+			this.chosen = null;
+			try {
+				Files.deleteIfExists(this.home.resolve(ACTIVE_FILE));
+			} catch (IOException ex) {
+				// The first left is worked on, as the one kept is gone
+			}
+		}
+		this.prepareFailed.remove(name);
+		Path folder = this.work.resolve(name);
+		try (Stream<Path> paths = Files.walk(folder)) {
+			for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+				Files.delete(path);
+			}
+		} catch (IOException | UncheckedIOException ex) {
+			System.err.println("The project " + name + " could not be deleted: " + ex.getMessage());
+			return false;
+		}
 		return true;
 	}
 
