@@ -18,6 +18,11 @@ import {
   TestRun,
   showApplication,
   sendAiMessage,
+  sendExample,
+  sendExamplesMessage,
+  fetchExamples,
+  removeExample,
+  ExampleRefused,
   sendVoice,
   startRelease,
   AiRefused,
@@ -55,7 +60,10 @@ import {
   partsFilled,
   releaseFilled,
   partsMade,
-  liveLink
+  liveLink,
+  exampleFailure,
+  fileSize,
+  gaveWords
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -126,6 +134,15 @@ function WebMark() {
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
       <circle cx="12" cy="12" r="9" />
       <path d="M3 12h18M12 3c2.5 2.5 3.8 5.5 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.5-3.8-9S9.5 5.5 12 3z" />
+    </svg>
+  );
+}
+
+function FileMark() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M14 3v4h4M12 11v6M9 14l3-3 3 3" />
     </svg>
   );
 }
@@ -431,6 +448,19 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     });
   }, [tests]);
   const [showingApplication, setShowingApplication] = useState(false);
+
+  // The files the person gave while prototyping, such as a spreadsheet of their
+  // prices, kept only on this computer
+  const examples = useQuery({
+    queryKey: ['examples'],
+    queryFn: fetchExamples,
+    refetchInterval: 5000,
+    enabled: stage === 'prototyping'
+  }).data;
+  // Each file being given, with how much is sent
+  const [giving, setGiving] = useState<{ name: string; sent: number }[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const filePicker = useRef<HTMLInputElement>(null);
 
   // The release run, which runs in OfficeAssistant, so carries on whatever the
   // page does. Still asked once released, as going live merges before it pushes,
@@ -1058,6 +1088,63 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     }
   };
 
+  // Gives files to OfficeAssistant, then asks it to look at them, as a prompt
+  // of the change
+  const giveFiles = async (files: File[]) => {
+    if (files.length === 0) {
+      return;
+    }
+    if (!canGive) {
+      setProblem('Give your files once OfficeAssistant has finished what it is doing.');
+      return;
+    }
+    hush();
+    setProblem(null);
+    setGiving(files.map((file) => ({ name: file.name, sent: 0 })));
+    const given: string[] = [];
+    const problems: string[] = [];
+    for (const [index, file] of files.entries()) {
+      try {
+        const kept = await sendExample(file, file.name, (sent) => {
+          setGiving((current) => current.map((shown, at) => (at === index ? { ...shown, sent } : shown)));
+        });
+        if (!given.includes(kept.name)) {
+          given.push(kept.name);
+        }
+      } catch (failure) {
+        problems.push(exampleFailure(file.name, failure instanceof ExampleRefused ? failure.status : 'failed'));
+      }
+    }
+    setGiving([]);
+    void queryClient.invalidateQueries({ queryKey: ['examples'] });
+    if (problems.length > 0) {
+      setProblem(problems.join(' '));
+    }
+    if (given.length === 0 || !sessionId) {
+      return;
+    }
+    showSaid(gaveWords(given));
+    turnHadMessage.current = false;
+    setTurn(true);
+    setWaiting(true);
+    try {
+      await sendExamplesMessage(sessionId, given);
+    } catch (failure) {
+      setWaiting(false);
+      setTurn(false);
+      setProblem(messageFailure(failure instanceof AiRefused ? failure.status : 0));
+    }
+  };
+
+  const pressRemove = async (name: string) => {
+    try {
+      await removeExample(name);
+    } catch {
+      setProblem(`${name} could not be removed. Try again.`);
+    }
+    void queryClient.invalidateQueries({ queryKey: ['examples'] });
+  };
+
   // Answers the AI's question, with an option or the person's own words
   const answer = async (option: string) => {
     const current = question;
@@ -1093,6 +1180,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     || (releasing && !finalReview && !goingLive) || (goingLive && (release?.advising === true || asking));
   // Released only once the change has built and runs, with nothing under way
   const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
+  // Files are given while prototyping, once nothing is under way
+  const showGiveButton = stage === 'prototyping' && !releasing;
+  const canGive = showGiveButton && !blocked && voice === 'idle' && giving.length === 0;
   const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
   // Cancelled from where Release was, while running or paused
   const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
@@ -1120,7 +1210,32 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const sending = speaking || !recordable || prompt.trim() !== '';
 
   return (
-    <section className="card workspace">
+    <section
+      className={dragging ? 'card workspace dropping' : 'card workspace'}
+      onDragOver={(event) => {
+        // Never opened by the browser in place of the page
+        if (event.dataTransfer.types.includes('Files')) {
+          event.preventDefault();
+          setDragging(showGiveButton);
+        }
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length > 0) {
+          event.preventDefault();
+          setDragging(false);
+          if (showGiveButton) {
+            void giveFiles(Array.from(event.dataTransfer.files));
+          } else {
+            setProblem(exampleFailure('Your files', 'not_prototyping'));
+          }
+        }
+      }}
+    >
       {/* A browser lets a page talk only once the person has pressed on it.
           Pressing this is that press, so the reading starts, and it goes. */}
       {holdingSpeech && (
@@ -1449,6 +1564,42 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             </button>
           </div>
         )}
+        {showGiveButton && ((examples?.length ?? 0) > 0 || giving.length > 0) && (
+          <div className="examples">
+            <p className="detail">
+              Your files, kept only on this computer. OfficeAssistant learns their shape, never copying what is in
+              them.
+            </p>
+            <ul className="example-files">
+              {(examples ?? []).filter((file) => !giving.some((shown) => shown.name === file.name)).map((file) => (
+                <li key={file.name} className="example-file">
+                  <span className="example-name">{file.name}</span>
+                  <span className="example-size">{fileSize(file.size)}</span>
+                  <button
+                    type="button"
+                    className="example-remove"
+                    onClick={() => void pressRemove(file.name)}
+                    disabled={giving.length > 0}
+                    aria-label={`Remove ${file.name}`}
+                    title={`Remove ${file.name} from this computer.`}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+              {giving.map((shown) => (
+                <li key={`giving-${shown.name}`} className="example-file example-giving">
+                  <span className="example-name">{shown.name}</span>
+                  <div className="progress-track" role="progressbar" aria-label={`Giving ${shown.name}`}
+                    aria-valuenow={Math.round(shown.sent * 100)} aria-valuemin={0} aria-valuemax={100}>
+                    <div className="progress-fill progress-made" style={{ width: `${Math.max(5, shown.sent * 100)}%` }} />
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {dragging && <p className="detail drop-here">Drop your files to give them to OfficeAssistant.</p>}
         {/* A row of smaller buttons along the foot, in the style of Speak.
             Release is green, as what to press once the change is done. */}
         {/* A row of smaller buttons along the foot, in the style of Speak: on
@@ -1486,6 +1637,32 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             <WebMark />
             <span>Browse the web</span>
           </button>
+          {showGiveButton && (
+            <>
+              <button
+                type="button"
+                className="foot-button"
+                disabled={!canGive}
+                onClick={() => filePicker.current?.click()}
+                title="Give OfficeAssistant a file you use, such as a spreadsheet of your prices or your order form, so what it builds matches how you work. You can also drop files here."
+              >
+                <FileMark />
+                <span>Give a file</span>
+              </button>
+              <input
+                ref={filePicker}
+                type="file"
+                multiple
+                hidden
+                aria-label="Give a file"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = '';
+                  void giveFiles(files);
+                }}
+              />
+            </>
+          )}
           {releaseCancellable && !confirmingCancel && release?.outcome === 'paused' && (
             <button
               type="button"

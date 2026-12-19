@@ -191,6 +191,70 @@ public class OfficeAssistantTest {
 	}
 
 	@Test
+	public void examplesGivenInParts() throws Exception {
+		Path project = this.work.resolve("cake-orders");
+		String[] prototyping = { "2026-12-18T01-00-00Z" };
+		ExampleFiles.use(new ExampleFiles(new ExampleFiles.Project() {
+
+			@Override
+			public Path folder() {
+				return project;
+			}
+
+			@Override
+			public String prototyping() {
+				return prototyping[0];
+			}
+		}, new Person("sam", "Sam Baker"), java.time.Clock.systemUTC()));
+		try {
+			MockHttpResponse first = this.server.send(MockHttpServer.mockRequest("/api/examples?name=prices.csv&last=false")
+					.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("name,"));
+			String entity = first.getEntity(null);
+			assertEquals(200, first.getStatus().getStatusCode(), entity);
+			String id = mapper.readTree(entity).get("id").asString();
+			MockHttpResponse last = this.server.send(MockHttpServer.mockRequest("/api/examples?upload=" + id + "&last=true")
+					.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("price\n"));
+			entity = last.getEntity(null);
+			assertEquals(200, last.getStatus().getStatusCode(), entity);
+			JsonNode saved = mapper.readTree(entity);
+			assertEquals("saved", saved.get("status").asString());
+			assertEquals("text/csv", saved.get("file").get("kind").asString());
+			assertEquals(11, saved.get("file").get("size").asInt());
+			assertEquals("name,price\n", Files.readString(project.resolve(".examples/prices.csv")));
+
+			// Listed, and asked of the AI by its name
+			JsonNode listed = mapper.readTree(this.server.send(MockHttpServer.mockRequest("/api/examples")).getEntity(null));
+			assertEquals("prices.csv", listed.get("files").get(0).get("name").asString());
+			assertEquals(ExampleFiles.prompt(List.of("prices.csv")),
+					AiSessionLogic.examplesPrompt(mapper.readTree("[\"prices.csv\", \"prices.csv\"]")));
+			assertEquals(null, AiSessionLogic.examplesPrompt(mapper.readTree("[\"menu.pdf\"]")),
+					"Only a file given");
+
+			// A part of a file not being given
+			MockHttpResponse unknown = this.server.send(MockHttpServer.mockRequest("/api/examples?upload=" + id + "&last=true")
+					.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("more"));
+			assertEquals(404, unknown.getStatus().getStatusCode());
+
+			// Removed
+			assertEquals(204, this.server.send(MockHttpServer.mockRequest("/api/examples?name=prices.csv")
+					.method(HttpMethod.DELETE)).getStatus().getStatusCode());
+			assertEquals(404, this.server.send(MockHttpServer.mockRequest("/api/examples?name=prices.csv")
+					.method(HttpMethod.DELETE)).getStatus().getStatusCode());
+
+			// Only while prototyping
+			prototyping[0] = null;
+			MockHttpResponse refused = this.server.send(MockHttpServer.mockRequest("/api/examples?name=prices.csv&last=true")
+					.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("name"));
+			entity = refused.getEntity(null);
+			assertEquals(409, refused.getStatus().getStatusCode(), entity);
+			assertEquals("not_prototyping", mapper.readTree(entity).get("status").asString());
+			assertEquals(null, AiSessionLogic.examplesPrompt(mapper.readTree("[\"prices.csv\"]")));
+		} finally {
+			ExampleFiles.use(null);
+		}
+	}
+
+	@Test
 	public void voiceWhenWhisperIsNotInstalled() throws Exception {
 		assumeFalse(Files.isExecutable(VoiceLogic.getWhisper()), "Whisper is installed");
 		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/api/voice?last=true")

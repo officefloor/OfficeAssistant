@@ -1,0 +1,3 @@
+addExample:
+  class: net.officefloor.assistant.ExamplesLogic
+  method: addExample

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   attemptWords,
+  exampleFailure,
+  fileSize,
+  gaveWords,
   carryOnWords,
   liveLink,
   partsFilled,
@@ -150,5 +153,27 @@ describe("the release's bar", () => {
   it('is empty with no stage', () => {
     expect(releaseFilled(null, 30)).toBe(0);
     expect(releaseFilled('ready', 30)).toBe(0);
+  });
+});
+
+describe('example files', () => {
+  it('says why a file was not given, by its fixed status', () => {
+    expect(exampleFailure('prices.xlsx', 'too_large')).toBe(
+      'prices.xlsx: That file is larger than 10 MB, so it can not be given. Give a smaller one, or only part of it.'
+    );
+    expect(exampleFailure('form.pdf', 'not_prototyping')).toContain('before you release it');
+    expect(exampleFailure('form.pdf', 'something new')).toBe('form.pdf: That file could not be given. Try again.');
+    expect(exampleFailure('form.pdf', undefined)).toBe('form.pdf: That file could not be given. Try again.');
+  });
+
+  it('gives sizes in plain words', () => {
+    expect(fileSize(512)).toBe('512 bytes');
+    expect(fileSize(20 * 1024)).toBe('20 KB');
+    expect(fileSize(3.25 * 1024 * 1024)).toBe('3.3 MB');
+  });
+
+  it('shows the person gave the files', () => {
+    expect(gaveWords(['prices.xlsx'])).toBe('I gave you the file prices.xlsx.');
+    expect(gaveWords(['a.csv', 'b.pdf', 'c.txt'])).toBe('I gave you the files a.csv, b.pdf and c.txt.');
   });
 });

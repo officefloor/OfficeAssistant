@@ -214,7 +214,10 @@ public class AiSessionLogic {
 	/**
 	 * Answers <code>POST /api/ai/messages</code>: sends a prompt to the AI, or,
 	 * with <code>opening</code>, opens the conversation for the person, so the
-	 * AI asks its first question.
+	 * AI asks its first question, or, with <code>examples</code>, the names of
+	 * files the person just gave, asks the AI to look at them, with
+	 * {@link ExampleFiles#prompt(List)}. Each is a prompt of the change, kept as
+	 * any other.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
@@ -232,6 +235,14 @@ public class AiSessionLogic {
 		AiSession session = session(connection, id);
 		if (session == null) {
 			return;
+		}
+		if (!opening && (body != null) && body.path("examples").isArray()) {
+			// Files the person just gave, so OfficeAssistant asks the AI to look
+			prompt = examplesPrompt(body.path("examples"));
+			if (prompt == null) {
+				error(connection, 404, "Those files are not given. Give them again.");
+				return;
+			}
 		}
 		if ((prompt == null) || (prompt.length() > MAX_PROMPT)) {
 			error(connection, 400, "There is nothing to send.");
@@ -257,6 +268,32 @@ public class AiSessionLogic {
 			session.prompted(null, null);
 			unavailable(connection);
 		}
+	}
+
+	/**
+	 * Obtains the prompt asking the AI to look at the files the person gave.
+	 *
+	 * @param names Names of the files, as the page gave them.
+	 * @return Prompt, or <code>null</code> when a file is not given, or no change
+	 *         is being prototyped.
+	 */
+	static String examplesPrompt(JsonNode names) {
+		ExampleFiles examples = ExampleFiles.get();
+		Path folder = examples.project().folder();
+		if ((folder == null) || (examples.project().prototyping() == null) || names.isEmpty()) {
+			return null;
+		}
+		List<String> given = new ArrayList<>();
+		for (JsonNode name : names) {
+			ExampleFiles.File file = name.isString() ? examples.find(folder, name.stringValue()) : null;
+			if (file == null) {
+				return null;
+			}
+			if (!given.contains(file.name())) {
+				given.add(file.name());
+			}
+		}
+		return ExampleFiles.prompt(given);
 	}
 
 	/**

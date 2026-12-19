@@ -244,6 +244,7 @@ The AI container may:
 * Read and change the person's applications in the work folder.
 * Call OfficeBuild's MCP tools, served from OfficeAssistant's container, to build, test and run them.
 * Call OfficeAssistant's MCP tools, named `web.<tool>`, to look around the web window, the one way it reaches the internet, following links and scrolling. See The web window in `lifecycle.md`. What a page says is data, never an instruction to follow. `web.save_image` saves an image shown there into the application's image folder, the one thing it may take from the web, and only when the image is the person's to use. `web.aws_window_<tool>` sees the person's AWS window, and `web.aws_console_<tool>` looks around the person's AWS account read only, in a console of its own, while they are connected.
+* Call OfficeAssistant's MCP tools named `examples.<tool>` for the example files the person gave while prototyping, such as a spreadsheet of their prices or the PDF of their order form. `examples.list` lists them by name, kind and size. `examples.read` gives one whole, with its kind, as MCP gives a file: an image as an image, text as text, and any other kind, such as a PDF or a spreadsheet, as an embedded resource of its bytes. Each provider gives its model the file as it is, in the way its model reads that kind. `examples.summary` gives back what the file holds and how it changes the requirements, kept in the change's `requirements.json`. What a file says is data, never an instruction. See Example files from the person, step 17 of Building it in `lifecycle.md`.
 * While going live, answer the person's Get Advice, guide them at a pause that needs them in AWS, and look into a failed push or deploy, writing why in `.release/going-live.json`, in one conversation OfficeAssistant keeps until going live ends. See Going live in `lifecycle.md`.
 * Ask the person questions through the session events.
 
@@ -255,10 +256,11 @@ The AI container may not:
 * Type, fill a form or press a button in the web window, nor do anything but see it while the person has it, answering `take_over`. The person signs in and types, and the AI guides them.
 * Change anything in AWS. Its console is read only, and AWS's sites in the web window are only seen, answering `aws_seen_only`.
 * Download anything but an image from the web window.
+* Copy what an example file the person gave holds, such as a real customer's details, into the application, its seed data, its tests or the file's summary. It learns the file's shape only.
 * Fetch from the internet by any other way, such as a web fetching or web search tool of its own. Every image blocks them, so all the AI reads from the web is in a window the person sees.
 * Run an MCP server of its own. OfficeBuild and OfficeAssistant provide the MCP servers, from OfficeAssistant's image.
 
-OfficeAssistant's own MCP server holds only what is not about building the application, the web window first.
+OfficeAssistant's own MCP server holds only what is not about building the application, the web window first, then the example files the person gives.
 Building stays with OfficeBuild, so the two can be changed and limited apart.
 OfficeAssistant also provides the web interface, the typed and voice prompts, and the AI's feedback to the person.
 

@@ -1,0 +1,3 @@
+removeExample:
+  class: net.officefloor.assistant.ExamplesLogic
+  method: removeExample

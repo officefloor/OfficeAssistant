@@ -352,3 +352,37 @@ export function liveLink(address: string | null | undefined): string | null {
     return null;
   }
 }
+
+// Why a file the person gave was not taken
+const EXAMPLES: Record<string, string> = {
+  too_large: 'That file is larger than 10 MB, so it can not be given. Give a smaller one, or only part of it.',
+  not_named: 'That file has no name OfficeAssistant can keep. Rename it, then give it again.',
+  not_prototyping: 'Files are given while your change is being tried, before you release it.',
+  not_found: 'That file was not given in full. Give it again.',
+  failed: 'That file could not be given. Try again.'
+};
+
+// The words for a file that was not given. A status not known here is treated as failed.
+export function exampleFailure(name: string, status: unknown): string {
+  const words = (typeof status === 'string' && Object.hasOwn(EXAMPLES, status)) ? EXAMPLES[status] : EXAMPLES.failed;
+  return `${name}: ${words}`;
+}
+
+// How large a file is, in plain words
+export function fileSize(size: number): string {
+  if (size < 1024) {
+    return `${size} bytes`;
+  }
+  if (size < 1024 * 1024) {
+    return `${Math.round(size / 1024)} KB`;
+  }
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// What the person is shown having said, as they gave files
+export function gaveWords(names: string[]): string {
+  if (names.length === 1) {
+    return `I gave you the file ${names[0]}.`;
+  }
+  return `I gave you the files ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
+}

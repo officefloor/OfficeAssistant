@@ -1,0 +1,3 @@
+getExamples:
+  class: net.officefloor.assistant.ExamplesLogic
+  method: getExamples

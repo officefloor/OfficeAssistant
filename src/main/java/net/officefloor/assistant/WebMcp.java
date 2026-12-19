@@ -58,6 +58,9 @@ import tools.jackson.databind.node.ObjectNode;
  * works the AI's own headless AWS console, signed in read only while the person
  * is connected to AWS. A snapshot of a window the person has is refused while a
  * password, one time code or payment field holds a value.
+ * <p>
+ * Beside the windows, the tools of {@link ExampleFiles} give the AI the
+ * example files the person gave, named <code>examples.&lt;tool&gt;</code>.
  *
  * @author Daniel Sagenschneider
  */
@@ -423,6 +426,7 @@ public class WebMcp {
 					return aws.getDebuggingAddress();
 				}
 			};
+			singleton.examples = ExampleFiles.get();
 		}
 		return singleton;
 	}
@@ -484,6 +488,12 @@ public class WebMcp {
 	 * Playwright's MCP server attached to the person's AWS window, once started.
 	 */
 	ComponentServer awsWindowPlaywright = null;
+
+	/**
+	 * The example files the person gave, whose tools are offered beside the
+	 * window's, or <code>null</code> if none.
+	 */
+	ExampleFiles examples = null;
 
 	/**
 	 * Indicates the AI asked the person to take over in the window, until they
@@ -1152,9 +1162,18 @@ public class WebMcp {
 					.callHandler((exchange, request) -> this.call(name, request.arguments(), exchange, (message) -> {
 					})).build());
 		}
+		ExampleFiles examples = this.examples;
+		if (examples != null) {
+			for (McpSchema.Tool tool : examples.getTools()) {
+				String name = tool.name().substring(ExampleFiles.NAME.length() + 1);
+				specifications.add(SyncToolSpecification.builder().tool(tool)
+						.callHandler((exchange, request) -> examples.call(name, request.arguments())).build());
+			}
+		}
 		HttpServletStreamableServerTransportProvider transport = HttpServletStreamableServerTransportProvider.builder()
 				.jsonMapper(this.json).build();
-		McpSyncServer server = McpServer.sync(transport).serverInfo("officeassistant", "1").instructions(INSTRUCTIONS)
+		McpSyncServer server = McpServer.sync(transport).serverInfo("officeassistant", "1")
+				.instructions((examples != null) ? INSTRUCTIONS + " " + ExampleFiles.INSTRUCTIONS : INSTRUCTIONS)
 				.capabilities(McpSchema.ServerCapabilities.builder().tools(false).build()).tools(specifications)
 				.build();
 		Path baseDir = Files.createTempDirectory("officeassistant-mcp-");

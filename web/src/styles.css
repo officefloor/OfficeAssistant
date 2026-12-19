@@ -493,6 +493,58 @@ h1 {
   cursor: not-allowed;
 }
 
+/* The files the person gave, each with its size, or a bar while it is given */
+.examples {
+  margin-top: 1rem;
+}
+
+.examples .detail {
+  margin: 0 0 0.4rem;
+}
+
+.example-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.example-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.example-file.example-giving {
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 40%);
+}
+
+.example-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.example-size {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Files dragged over the page, which takes them where they are dropped */
+.workspace.dropping {
+  outline: 3px dashed var(--accent);
+  outline-offset: -6px;
+}
+
+.drop-here {
+  margin: 1rem 0 0;
+  font-weight: 600;
+  color: var(--accent);
+}
+
 /* The row of smaller buttons along the foot, in the style of Speak */
 .foot-buttons {
   display: flex;

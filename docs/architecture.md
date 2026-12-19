@@ -115,7 +115,7 @@ OfficeBuild provides the MCP server. It is contained in OfficeAssistant's image,
 The AI container asks OfficeBuild's tools to build, test and try the person's applications.
 OfficeBuild also provides the command line tools that build OfficeFloor, OfficeCloud and the other components locally, so the same tools serve developers outside OfficeAssistant.
 OfficeAssistant provides the web interface where the person types or speaks, and shows the AI's feedback and the running application.
-Its own MCP server, on port 7880 on the Docker network only, holds only what is not about building: the web window, where the AI looks around the internet as the person watches, and sees, read only, the browsers the person has, with a read only console of its own for their AWS account. Building stays with OfficeBuild, so the two can be changed and limited apart.
+Its own MCP server, on port 7880 on the Docker network only, holds only what is not about building: the web window, where the AI looks around the internet as the person watches, and sees, read only, the browsers the person has, with a read only console of its own for their AWS account, and the example files the person gives while prototyping, kept only on their computer. Building stays with OfficeBuild, so the two can be changed and limited apart.
 
 ## What is kept, and where
 

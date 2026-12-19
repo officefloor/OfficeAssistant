@@ -111,6 +111,18 @@ export async function sendAiMessage(session: string, text: string): Promise<void
   }
 }
 
+// Asks the AI to look at files the person just gave, in OfficeAssistant's own words
+export async function sendExamplesMessage(session: string, examples: string[]): Promise<void> {
+  const response = await fetch('/api/ai/messages', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session, examples })
+  });
+  if (!response.ok) {
+    throw new AiRefused(response.status);
+  }
+}
+
 // Opens the conversation for the person, so the AI asks its first question
 export async function openAiConversation(session: string): Promise<void> {
   const response = await fetch('/api/ai/messages', {
@@ -689,4 +701,85 @@ export function helpRemoval(): Promise<void> {
 
 export function closeRemoval(): Promise<void> {
   return removalStep('/api/aws/removal', 'DELETE');
+}
+
+// A file the person gave while prototyping, such as a spreadsheet of their prices
+export interface ExampleFile {
+  name: string;
+  kind: string;
+  size: number;
+}
+
+// The largest file given, matching what the back end accepts
+export const MAX_EXAMPLE = 10 * 1024 * 1024;
+
+// The web server accepts only small requests, so a file is sent in parts
+const EXAMPLE_PART = 512 * 1024;
+
+// Thrown with the fixed status saying why a file was not given
+export class ExampleRefused extends Error {
+  constructor(readonly status: string) {
+    super(`The file was not given: ${status}`);
+  }
+}
+
+async function exampleRefused(response: Response): Promise<ExampleRefused> {
+  try {
+    const status = (await response.json()).status;
+    if (typeof status === 'string' && status) {
+      return new ExampleRefused(status);
+    }
+  } catch {
+    // Not an answer of ours
+  }
+  return new ExampleRefused('failed');
+}
+
+export async function fetchExamples(): Promise<ExampleFile[]> {
+  const response = await fetch('/api/examples');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return (await response.json()).files ?? [];
+}
+
+// Sends a file in parts, telling how much is sent, and gives the file as kept
+export async function sendExample(file: Blob, name: string, sent: (fraction: number) => void): Promise<ExampleFile> {
+  if (file.size > MAX_EXAMPLE) {
+    throw new ExampleRefused('too_large');
+  }
+  let upload: string | null = null;
+  let done = 0;
+  for (;;) {
+    const part = file.slice(done, done + EXAMPLE_PART);
+    done += part.size;
+    const last = done >= file.size;
+    const query = new URLSearchParams({ last: String(last) });
+    if (upload) {
+      query.set('upload', upload);
+    } else {
+      query.set('name', name);
+    }
+    const response: Response = await fetch(`/api/examples?${query}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: part
+    });
+    if (!response.ok) {
+      throw await exampleRefused(response);
+    }
+    const answer = await response.json();
+    sent(file.size > 0 ? done / file.size : 1);
+    if (last) {
+      return answer.file;
+    }
+    upload = answer.id;
+  }
+}
+
+export async function removeExample(name: string): Promise<void> {
+  const response = await fetch(`/api/examples?${new URLSearchParams({ name })}`, { method: 'DELETE' });
+  if (!response.ok && response.status !== 404) {
+    throw await exampleRefused(response);
+  }
 }
