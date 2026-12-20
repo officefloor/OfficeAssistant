@@ -1135,10 +1135,12 @@ p.problem {
   flex-basis: 100%;
 }
 
-/* The first administrator of the live application, and the person's AWS
-   administrator made from a root sign in */
+/* The first administrator of the live application, the person's AWS
+   administrator made from a root sign in, and each secret of a service
+   outside AWS given while going live */
 .first-administrator,
-.aws-administrator {
+.aws-administrator,
+.secret-field {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1147,20 +1149,32 @@ p.problem {
 
 .first-administrator > .detail,
 .first-administrator > .progress-track,
+.secret-field > .detail,
+.secret-field > .progress-track,
 .aws-administrator > .detail,
 .aws-administrator > .progress-track {
   flex-basis: 100%;
 }
 
 .first-administrator input,
-.aws-administrator input {
+.aws-administrator input,
+.secret-field input {
   font: inherit;
   padding: 0.3rem 0.4rem;
 }
 
 .first-administrator > .problem,
-.aws-administrator > .problem {
+.aws-administrator > .problem,
+.secret-field > .problem {
   color: var(--problem);
+}
+
+/* Each secret given while going live, one under another */
+.services-set-up {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
 }
 
 /* Removing the application from AWS, apart from the menu, as it takes time */

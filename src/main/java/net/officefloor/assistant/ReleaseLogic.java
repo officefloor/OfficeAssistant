@@ -295,6 +295,76 @@ public class ReleaseLogic {
 		}
 	}
 
+	/**
+	 * Answers <code>GET /api/release/secrets</code>: each secret, or file, of a
+	 * service outside AWS that going live is paused for,
+	 * <code>{"needs":[{"component":"google","id":"client-secret","kind":"secret","description":"..."}]}</code>,
+	 * none when none are needed. Never a value.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getSecrets(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		java.util.List<Map<String, Object>> needs = new java.util.ArrayList<>();
+		if (folder != null) {
+			for (Release.Live.Need need : Release.secretsNeeded(folder)) {
+				needs.add(Map.of("component", need.component(), "id", need.id(), "kind", need.kind(), "description",
+						need.description()));
+			}
+		}
+		AiSessionLogic.writeJson(connection, 200, Map.of("needs", needs));
+	}
+
+	/**
+	 * Answers <code>POST /api/release/secret</code>: the person typed a secret,
+	 * <code>{"component":"google","need":"client-secret","secret":"..."}</code>,
+	 * or gave a file, its bytes in Base64 as <code>file</code>. It goes straight
+	 * to their AWS account, never written down here, nor seen by the AI.
+	 * Answers <code>204</code> once saved, else its fixed reason:
+	 * <code>not_valid</code>, with a <code>message</code> in plain words,
+	 * <code>not_needed</code>, <code>not_connected</code> or
+	 * <code>failed</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void provideSecret(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		if (folder == null) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", Release.NOT_NEEDED));
+			return;
+		}
+		String component = "";
+		String need = "";
+		String secret = null;
+		byte[] file = null;
+		try {
+			tools.jackson.databind.JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			component = body.path("component").asString("");
+			need = body.path("need").asString("");
+			if (body.hasNonNull("secret")) {
+				secret = body.path("secret").asString("");
+			}
+			if (body.hasNonNull("file")) {
+				file = java.util.Base64.getDecoder().decode(body.path("file").asString(""));
+			}
+		} catch (JacksonException | IllegalArgumentException ex) {
+			AiSessionLogic.writeJson(connection, 400,
+					Map.of("reason", Release.NOT_VALID, "message", "That could not be read. Try again"));
+			return;
+		}
+		Release.Live.Saved saved = Release.get().provideSecret(folder, component, need, secret, file);
+		if (Release.SAVED.equals(saved.status())) {
+			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+		} else if (Release.NOT_VALID.equals(saved.status())) {
+			AiSessionLogic.writeJson(connection, 400, Map.of("reason", Release.NOT_VALID, "message",
+					(saved.message() == null) ? "That is not valid" : saved.message()));
+		} else {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", saved.status()));
+		}
+	}
+
 	private static void reason(ServerHttpConnection connection, int status, Release.Status reason)
 			throws IOException {
 		AiSessionLogic.writeJson(connection, status, Map.of("reason", lower(reason)));

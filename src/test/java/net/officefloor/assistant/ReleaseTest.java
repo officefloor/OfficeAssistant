@@ -2155,6 +2155,39 @@ public class ReleaseTest {
 
 		private final List<String> administrators = new ArrayList<>();
 
+		/**
+		 * Secrets missing from AWS, and those saved, by need with what was given.
+		 */
+		private final List<Need> missing = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		private final List<String> saved = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		private final List<Path> files = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		@Override
+		public Secrets secrets(Path folder) {
+			return new Secrets(this.connected ? Release.READ : Release.NOT_CONNECTED, List.copyOf(this.missing));
+		}
+
+		@Override
+		public Saved provideSecret(Path folder, String component, String need, String secret, Path file) {
+			String given;
+			try {
+				given = (file != null) ? Files.readString(file) : secret;
+			} catch (java.io.IOException ex) {
+				throw new AssertionError(ex);
+			}
+			if (file != null) {
+				this.files.add(file);
+			}
+			if (given.startsWith("bad")) {
+				return new Saved(Release.NOT_VALID, "That is not the key file");
+			}
+			this.saved.add(component + "." + need + "=" + given);
+			this.missing.removeIf((each) -> each.component().equals(component) && each.id().equals(need));
+			return new Saved(Release.SAVED, null);
+		}
+
 		@Override
 		public String addAdministrator(Path folder, String username, String password) {
 			this.administrators.add(username + ":" + password);
@@ -2458,6 +2491,62 @@ public class ReleaseTest {
 		this.release.start(this.project, PROJECT);
 		this.runCaptured();
 		assertEquals(3, live.checks.get());
+		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void secretsNeededPauseUntilThePersonGivesThem() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		Release.Live.Need secret = new Release.Live.Need("google", "client-secret", "secret", "Google's client secret");
+		Release.Live.Need file = new Release.Live.Need("apple", "key", "file", "Apple's key file");
+		live.missing.addAll(List.of(secret, file));
+		this.release.live(live);
+		this.ready();
+
+		// Paused before anything is deployed, the AI guiding the set up
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.SECRETS_NEEDED, "1"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		assertTrue(live.pushed.isEmpty(), "Nothing kept, so nothing deployed");
+		assertEquals(List.of(secret, file), Release.secretsNeeded(this.project));
+		assertEquals(Release.secretsInstruction(List.of(secret, file)),
+				this.instructions.get(this.instructions.size() - 1));
+
+		// Carried on too soon, so paused again
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.SECRETS_NEEDED, this.release.view(this.project, PROJECT).status());
+
+		// Only what is asked for, checked first
+		assertEquals(Release.NOT_NEEDED,
+				this.release.provideSecret(this.project, "google", "other", "x", null).status());
+		assertEquals(new Release.Live.Saved(Release.NOT_VALID, "Nothing was typed"),
+				this.release.provideSecret(this.project, "google", "client-secret", " ", null));
+		assertEquals(new Release.Live.Saved(Release.NOT_VALID, "No file was given"),
+				this.release.provideSecret(this.project, "apple", "key", null, null));
+		assertTrue(live.saved.isEmpty(), "Nothing saved");
+
+		// Typed, then the file, kept only while it is read
+		assertEquals(Release.SAVED,
+				this.release.provideSecret(this.project, "google", "client-secret", "typed-secret", null).status());
+		assertEquals(List.of(file), Release.secretsNeeded(this.project), "Only what is left");
+		assertEquals(new Release.Live.Saved(Release.NOT_VALID, "That is not the key file"), this.release
+				.provideSecret(this.project, "apple", "key", null, "bad".getBytes(StandardCharsets.UTF_8)));
+		assertEquals(Release.SAVED, this.release
+				.provideSecret(this.project, "apple", "key", null, "KEY".getBytes(StandardCharsets.UTF_8)).status());
+		assertEquals(List.of("google.client-secret=typed-secret", "apple.key=KEY"), live.saved);
+		assertEquals(List.of(), Release.secretsNeeded(this.project));
+		assertTrue(live.files.stream().noneMatch(Files::exists), "No file kept");
+		assertFalse(Files.readString(this.project.resolve(Release.WORK_FOLDER).resolve(Release.PAUSE_FILE))
+				.contains("typed-secret"), "Never written down");
+
+		// All given, so it goes live with its first try
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
 		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}

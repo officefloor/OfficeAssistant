@@ -493,6 +493,33 @@ public class Release {
 	public static final String CHECKING_ACCOUNT = "checking_account";
 
 	/**
+	 * What is being done while OfficeAssistant reads which secrets of services
+	 * outside AWS are already in the person's account.
+	 */
+	public static final String CHECKING_SECRETS = "checking_secrets";
+
+	/**
+	 * Reason going live pauses, as a service outside AWS, such as Google's sign
+	 * in, needs setting up, so its secret is given straight to AWS.
+	 */
+	public static final String SECRETS_NEEDED = "secrets_needed";
+
+	/**
+	 * A secret the person gave is saved in AWS.
+	 */
+	public static final String SAVED = "saved";
+
+	/**
+	 * What the person gave is not valid, as its message says.
+	 */
+	public static final String NOT_VALID = "not_valid";
+
+	/**
+	 * File keeping which secrets going live needs, by name only, never a value.
+	 */
+	public static final String SECRETS_FILE = "secrets.json";
+
+	/**
 	 * What is being done while OfficeAssistant reads from AWS what is live, as
 	 * the release starts.
 	 */
@@ -794,6 +821,66 @@ public class Release {
 		 * @return <code>true</code> if connected.
 		 */
 		boolean isConnected();
+
+		/**
+		 * A secret or file of a service outside AWS the application needs, such
+		 * as Google's client secret, not yet in the person's AWS account.
+		 *
+		 * @param component   Component needing it, such as <code>google</code>.
+		 * @param id          Id of the need.
+		 * @param kind        <code>secret</code>, typed, or <code>file</code>,
+		 *                    given.
+		 * @param description What it is, in plain words.
+		 */
+		record Need(String component, String id, String kind, String description) {
+		}
+
+		/**
+		 * Which secrets of services outside AWS are missing from AWS.
+		 *
+		 * @param status  {@link Release#READ}, {@link Release#NOT_CONNECTED} or
+		 *                {@link Release#FAILED}.
+		 * @param missing Each {@link Need} missing.
+		 */
+		record Secrets(String status, List<Need> missing) {
+		}
+
+		/**
+		 * Reads which secrets of services outside AWS are missing from the
+		 * person's AWS account, never reading a value. By default none are.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Secrets}.
+		 */
+		default Secrets secrets(Path folder) {
+			return new Secrets(Release.READ, List.of());
+		}
+
+		/**
+		 * What saving a secret answered.
+		 *
+		 * @param status  {@link Release#SAVED}, {@link Release#NOT_VALID},
+		 *                {@link Release#NOT_CONNECTED} or {@link Release#FAILED}.
+		 * @param message Why it is not valid, in plain words, never quoting what
+		 *                was given, else <code>null</code>.
+		 */
+		record Saved(String status, String message) {
+		}
+
+		/**
+		 * Saves a secret, or file, the person gave straight to their AWS account,
+		 * never through the AI.
+		 *
+		 * @param folder    Folder of the project.
+		 * @param component Component needing it.
+		 * @param need      Id of the need.
+		 * @param secret    Secret typed, or <code>null</code> for a file.
+		 * @param file      File given, or <code>null</code> for a secret.
+		 * @return {@link Saved}.
+		 */
+		default Saved provideSecret(Path folder, String component, String need, String secret, Path file) {
+			return new Saved(Release.FAILED, null);
+		}
 
 		/**
 		 * Opens AWS's sign in for the person, where they sign in, or make an
@@ -1672,7 +1759,7 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS);
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, SECRETS_NEEDED);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -3409,6 +3496,21 @@ public class Release {
 			}
 		}
 
+		// Each service outside AWS set up, its secret straight into AWS
+		this.doing(CHECKING_SECRETS);
+		Live.Secrets secrets = this.live.secrets(folder);
+		if (NOT_CONNECTED.equals(secrets.status())) {
+			return this.waitFor(folder, from, status, NOT_CONNECTED);
+		} else if (!READ.equals(secrets.status())) {
+			// The deploy itself refuses should one be missing
+			System.err.println("Which secrets are in AWS could not be read: " + secrets.status());
+		}
+		keepSecretsNeeded(folder, READ.equals(secrets.status()) ? secrets.missing() : List.of());
+		if (READ.equals(secrets.status()) && !secrets.missing().isEmpty()) {
+			this.guide(project, secretsInstruction(secrets.missing()));
+			return this.waitFor(folder, from, status, SECRETS_NEEDED);
+		}
+
 		// The release pipeline, made now, runs main as kept by itself
 		boolean isPipelineMade = false;
 
@@ -3589,6 +3691,135 @@ public class Release {
 			this.doing(GUIDING);
 			Turn turn = this.ai.advise(project, instruction, this.activity);
 			this.said(turn.said());
+		}
+	}
+
+	/**
+	 * Obtains the instruction to guide the person through setting up each
+	 * service outside AWS whose secret is missing.
+	 *
+	 * @param missing Each {@link Live.Need} missing.
+	 * @return Instruction.
+	 */
+	static String secretsInstruction(List<Live.Need> missing) {
+		StringBuilder needs = new StringBuilder();
+		for (Live.Need need : missing) {
+			needs.append(" ").append(need.component()).append("'s ").append(need.id()).append(", ")
+					.append(need.kind()).append(": ").append(need.description()).append(".");
+		}
+		return "Going live paused, as the application needs a secret from a service outside AWS, set up for real only"
+				+ " now that it goes live. Missing from the person's AWS account:" + needs + " For each, read how it is"
+				+ " set up with the tool describe_component, and the values it needs, such as the redirect address,"
+				+ " with component_values. Guide the person in plain words, step by step, through the service's"
+				+ " console in the web window, where they sign in and agree to its terms themselves. They type each"
+				+ " secret, or give each file, on OfficeAssistant's page, which saves it straight to their AWS"
+				+ " account. Never ask them for a secret, nor to tell you one, and never read one in the window. Once"
+				+ " all are given they press Continue release. If you told them before, say it briefly. Change"
+				+ " nothing in the project, and nothing in AWS. " + NARRATE;
+	}
+
+	/**
+	 * Keeps which secrets going live needs, by name only, for the page.
+	 */
+	private static void keepSecretsNeeded(Path folder, List<Live.Need> missing) throws IOException {
+		Path file = folder.resolve(WORK_FOLDER).resolve(SECRETS_FILE);
+		if (missing.isEmpty()) {
+			Files.deleteIfExists(file);
+			return;
+		}
+		Files.createDirectories(file.getParent());
+		List<Map<String, Object>> needs = new ArrayList<>();
+		for (Live.Need need : missing) {
+			Map<String, Object> kept = new LinkedHashMap<>();
+			kept.put("component", need.component());
+			kept.put("id", need.id());
+			kept.put("kind", need.kind());
+			kept.put("description", need.description());
+			needs.add(kept);
+		}
+		Map<String, Object> kept = new LinkedHashMap<>();
+		kept.put("version", 1);
+		kept.put("needs", needs);
+		Files.writeString(file, mapper.writeValueAsString(kept), StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Obtains which secrets going live is paused for.
+	 *
+	 * @param folder Folder of the project.
+	 * @return Each {@link Live.Need}, none when none are needed.
+	 */
+	public static List<Live.Need> secretsNeeded(Path folder) {
+		Path file = folder.resolve(WORK_FOLDER).resolve(SECRETS_FILE);
+		List<Live.Need> needs = new ArrayList<>();
+		try {
+			if (Files.isRegularFile(file)) {
+				for (tools.jackson.databind.JsonNode need : mapper.readTree(Files.readString(file)).path("needs")) {
+					needs.add(new Live.Need(need.path("component").asString(), need.path("id").asString(),
+							need.path("kind").asString(), need.path("description").asString()));
+				}
+			}
+		} catch (IOException | RuntimeException ex) {
+			System.err.println("Which secrets are needed could not be read: " + ex.getMessage());
+		}
+		return needs;
+	}
+
+	/**
+	 * Saves a secret, or file, the person gave on OfficeAssistant's page
+	 * straight to their AWS account, while going live is paused for it. Never
+	 * written down here, nor seen by the AI. Once saved it is no longer listed
+	 * as needed, so the page shows what is left.
+	 *
+	 * @param folder    Folder of the project.
+	 * @param component Component needing it.
+	 * @param need      Id of the need.
+	 * @param secret    Secret typed, or <code>null</code> for a file.
+	 * @param file      Bytes of the file given, or <code>null</code> for a
+	 *                  secret.
+	 * @return {@link Live.Saved}, {@link #NOT_NEEDED} as its status when not
+	 *         asked for.
+	 */
+	public Live.Saved provideSecret(Path folder, String component, String need, String secret, byte[] file) {
+		List<Live.Need> needs = secretsNeeded(folder);
+		Live.Need asked = needs.stream()
+				.filter((each) -> each.component().equals(component) && each.id().equals(need)).findFirst()
+				.orElse(null);
+		if (asked == null) {
+			return new Live.Saved(NOT_NEEDED, null);
+		}
+		boolean isFile = "file".equals(asked.kind());
+		if (isFile ? ((file == null) || (file.length == 0)) : ((secret == null) || secret.isBlank())) {
+			return new Live.Saved(NOT_VALID, isFile ? "No file was given" : "Nothing was typed");
+		}
+
+		// A file only for as long as it is read, readable by this person alone
+		Path given = null;
+		try {
+			if (isFile) {
+				given = Files.createTempFile("officeassistant-", ".given",
+						java.nio.file.attribute.PosixFilePermissions.asFileAttribute(
+								java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")));
+				Files.write(given, file);
+			}
+			Live.Saved saved = this.live.provideSecret(folder, component, need, isFile ? null : secret, given);
+			if (SAVED.equals(saved.status())) {
+				List<Live.Need> left = new ArrayList<>(needs);
+				left.remove(asked);
+				keepSecretsNeeded(folder, left);
+			}
+			return saved;
+		} catch (IOException | UnsupportedOperationException ex) {
+			System.err.println("The secret could not be saved: " + ex.getMessage());
+			return new Live.Saved(FAILED, null);
+		} finally {
+			if (given != null) {
+				try {
+					Files.deleteIfExists(given);
+				} catch (IOException ex) {
+					System.err.println("The file given could not be removed: " + ex.getMessage());
+				}
+			}
 		}
 	}
 

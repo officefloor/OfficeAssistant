@@ -10,6 +10,7 @@ import {
   partsMade,
   releaseFailure,
   releaseFilled,
+  secretRefused,
   releasePaused,
   releaseRefused,
   showsAwsSetup
@@ -37,6 +38,8 @@ describe('a release paused for the AWS account', () => {
     expect(releasePaused('free_account_plan')).toContain('AWS window');
     expect(releasePaused('in_aws')).toContain('press Try again');
     expect(carryOnWords('in_aws')).toBe('Try again');
+    expect(releasePaused('secrets_needed')).toContain('never seen by your AI');
+    expect(carryOnWords('secrets_needed')).toBe('Continue release');
     expect(releasePaused('operations_newer')).toContain('Start OfficeAssistant again');
     expect(carryOnWords('operations_newer')).toBe('Carry on');
   });
@@ -175,5 +178,14 @@ describe('example files', () => {
   it('shows the person gave the files', () => {
     expect(gaveWords(['prices.xlsx'])).toBe('I gave you the file prices.xlsx.');
     expect(gaveWords(['a.csv', 'b.pdf', 'c.txt'])).toBe('I gave you the files a.csv, b.pdf and c.txt.');
+  });
+});
+
+describe('secretRefused', () => {
+  it('says why in plain words, never quoting what was given', () => {
+    expect(secretRefused('not_valid', 'That is not the key file')).toBe(
+      'That is not the key file. Check it, then press Save again.');
+    expect(secretRefused('not_connected', null)).toContain('sign in ended');
+    expect(secretRefused('anything', null)).toBe('It could not be saved. Press Save to try again.');
   });
 });

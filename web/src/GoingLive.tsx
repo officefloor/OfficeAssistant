@@ -6,11 +6,15 @@ import {
   chooseRegion,
   connectAws,
   fetchAws,
+  fetchSecrets,
   makeAwsAdministrator,
-  type Release
+  provideSecret,
+  SecretRefused,
+  type Release,
+  type SecretNeed
 } from './api';
 import { awsAdministratorRefused, awsSignInAs, awsWords } from './aws';
-import { administratorRefused, needsAws, AWS_SETUP_VIDEO } from './failures';
+import { administratorRefused, needsAws, secretRefused, AWS_SETUP_VIDEO } from './failures';
 import { regionName, suggestRegion } from './regions';
 
 // While going live waits for AWS, or Release was pressed before signing in, its
@@ -214,6 +218,74 @@ export function FirstAdministrator() {
         <>
           <p className="detail">Adding your administrator to your live application…</p>
           <div className="progress-track" role="progressbar" aria-label="Adding your administrator">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {problem && <p className="detail problem">{problem}</p>}
+    </form>
+  );
+}
+
+// Going live paused for each service outside AWS to be set up: the person
+// types each secret, or gives each file, here, saved straight to their AWS
+// account, never seen by the AI
+export function ServicesSetUp() {
+  const { data: needs } = useQuery({ queryKey: ['secrets'], queryFn: fetchSecrets });
+  if (!needs) {
+    return null;
+  }
+  if (needs.length === 0) {
+    return <p className="detail">Everything is set up. Press Continue release.</p>;
+  }
+  return (
+    <div className="services-set-up">
+      {needs.map((need) => (
+        <SecretField key={`${need.component}.${need.id}`} need={need} />
+      ))}
+    </div>
+  );
+}
+
+function SecretField({ need }: { need: SecretNeed }) {
+  const queryClient = useQueryClient();
+  const [secret, setSecret] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => provideSecret(need, need.kind === 'file' ? { file: file ?? undefined } : { secret }),
+    onSuccess: () => {
+      setSecret('');
+      setFile(null);
+      setProblem(null);
+      void queryClient.invalidateQueries({ queryKey: ['secrets'] });
+    },
+    onError: (error) =>
+      setProblem(error instanceof SecretRefused ? secretRefused(error.reason, error.said) : secretRefused(null, null))
+  });
+  return (
+    <form
+      className="secret-field"
+      onSubmit={(event) => {
+        event.preventDefault();
+        save.mutate();
+      }}
+    >
+      <label>
+        {need.description}{' '}
+        {need.kind === 'file' ? (
+          <input type="file" onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+        ) : (
+          <input type="password" value={secret} onChange={(event) => setSecret(event.target.value)} autoComplete="off" />
+        )}
+      </label>
+      <button type="submit" disabled={save.isPending || (need.kind === 'file' ? !file : secret.trim() === '')}>
+        Save
+      </button>
+      {save.isPending && (
+        <>
+          <p className="detail">Saving it to your AWS account…</p>
+          <div className="progress-track" role="progressbar" aria-label="Saving it to your AWS account">
             <div className="progress-fill" />
           </div>
         </>

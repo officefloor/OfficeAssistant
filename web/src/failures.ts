@@ -162,6 +162,9 @@ const PAUSED: Record<string, string> = {
   in_aws: 'Your application could not be put live, as something in your AWS account needs changing. '
     + 'Your AI has looked into why, and said what to change. Make those changes in the web window, '
     + 'then press Try again. Your change is kept.',
+  secrets_needed: 'Your application uses a service outside AWS that needs setting up for its release, such as signing in '
+    + 'with Google. Your AI is guiding you through it in the web window. Give each secret below, which is saved '
+    + 'straight to your AWS account and never seen by your AI, then press Continue release.',
   set_up_failed: 'The release pipeline could not be set up in your AWS account. Your AI has looked into why, '
     + 'and said what to change. Make those changes in the web window that has opened, '
     + 'then press Try again. Nothing has gone live, and your change is kept.'
@@ -177,7 +180,9 @@ export function carryOnWords(status: unknown): string {
   } else if (status === 'set_up_failed' || status === 'in_aws') {
     return 'Try again';
   }
-  return typeof status === 'string' && PAUSED_FOR_AWS.has(status) ? 'Continue release' : 'Carry on';
+  return typeof status === 'string' && (PAUSED_FOR_AWS.has(status) || status === 'secrets_needed')
+    ? 'Continue release'
+    : 'Carry on';
 }
 
 // A short video showing how to set up AWS to get going: making the account,
@@ -279,6 +284,18 @@ export function administratorRefused(reason: unknown): string {
   return typeof reason === 'string' && Object.hasOwn(ADMINISTRATOR, reason)
     ? ADMINISTRATOR[reason]
     : 'The administrator could not be added. Press Add to try again.';
+}
+
+// Why a secret was not saved, in plain words
+export function secretRefused(reason: unknown, said: string | null): string {
+  if (reason === 'not_valid') {
+    return `${said ?? 'That is not valid'}. Check it, then press Save again.`;
+  } else if (reason === 'not_connected') {
+    return 'Your AWS sign in ended. Sign in to AWS again, then press Save again.';
+  } else if (reason === 'not_needed') {
+    return 'That is no longer needed.';
+  }
+  return 'It could not be saved. Press Save to try again.';
 }
 
 // How many of going live's steps are done, so a long wait is seen moving on

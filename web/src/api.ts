@@ -455,6 +455,66 @@ export async function fetchLive(): Promise<Live | null> {
   };
 }
 
+// A secret, or file, of a service outside AWS that going live is paused for
+export interface SecretNeed {
+  component: string;
+  id: string;
+  kind: 'secret' | 'file';
+  description: string;
+}
+
+export async function fetchSecrets(): Promise<SecretNeed[]> {
+  const response = await fetch('/api/release/secrets');
+  if (!response.ok) {
+    return [];
+  }
+  const answer: { needs?: unknown } = await response.json();
+  return Array.isArray(answer.needs) ? (answer.needs as SecretNeed[]) : [];
+}
+
+// A secret could not be saved. The reason says why, and for one not valid,
+// the message in plain words, never quoting what was given.
+export class SecretRefused extends Error {
+  constructor(readonly reason: string, readonly said: string | null) {
+    super(`The secret was not saved (${reason})`);
+  }
+}
+
+// Reads a file as Base64, to send it in JSON
+async function base64(file: Blob): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
+
+// Saves a secret typed, or a file given, straight to the person's AWS account
+export async function provideSecret(need: SecretNeed, given: { secret?: string; file?: Blob }): Promise<void> {
+  const body: Record<string, string> = { component: need.component, need: need.id };
+  if (given.secret !== undefined) {
+    body.secret = given.secret;
+  }
+  if (given.file !== undefined) {
+    body.file = await base64(given.file);
+  }
+  const response = await fetch('/api/release/secret', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) {
+    let answer: { reason?: string; message?: string } = {};
+    try {
+      answer = await response.json();
+    } catch {
+      // The reason is not known
+    }
+    throw new SecretRefused(answer.reason ?? 'failed', answer.message ?? null);
+  }
+}
+
 // The first administrator could not be added. Only the reason says why.
 export class AdministratorRefused extends Error {
   constructor(readonly reason: string) {

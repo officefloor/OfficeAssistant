@@ -568,6 +568,48 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public Secrets secrets(Path folder) {
+		if (!this.isConnected()) {
+			return new Secrets(Release.NOT_CONNECTED, java.util.List.of());
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Reading the secrets in AWS",
+				(tools) -> tools.secrets(null, this.properties, GoingLive::progress));
+		if ((outcome == null) || !outcome.isSuccess()) {
+			System.err.println("The secrets in AWS could not be read: " + message(outcome));
+			return new Secrets(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED,
+					java.util.List.of());
+		}
+		java.util.List<Need> missing = new java.util.ArrayList<>();
+		if (outcome.getDetails().get("needs") instanceof java.util.List<?> needs) {
+			for (Object each : needs) {
+				if ((each instanceof java.util.Map<?, ?> need) && "missing".equals(need.get("state"))) {
+					missing.add(new Need(String.valueOf(need.get("component")), String.valueOf(need.get("id")),
+							String.valueOf(need.get("kind")), String.valueOf(need.get("description"))));
+				}
+			}
+		}
+		return new Secrets(Release.READ, missing);
+	}
+
+	@Override
+	public Saved provideSecret(Path folder, String component, String need, String secret, Path file) {
+		if (!this.isConnected()) {
+			return new Saved(Release.NOT_CONNECTED, null);
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Saving the secret in AWS",
+				(tools) -> tools.provideSecret(component, need, secret, file, null, this.properties,
+						GoingLive::progress));
+		String status = status(outcome);
+		if ((outcome != null) && outcome.isSuccess()) {
+			return new Saved(Release.SAVED, null);
+		} else if (Release.NOT_VALID.equals(status)) {
+			return new Saved(Release.NOT_VALID, message(outcome));
+		}
+		System.err.println("The secret could not be saved: " + status);
+		return new Saved(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
+	}
+
+	@Override
 	public String addAdministrator(Path folder, String username, String password) {
 		if (!this.isConnected()) {
 			return Release.NOT_CONNECTED;
