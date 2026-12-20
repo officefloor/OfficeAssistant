@@ -1,0 +1,3 @@
+openAdministratorSignIn:
+  class: net.officefloor.assistant.ReleaseLogic
+  method: openAdministratorSignIn

@@ -515,28 +515,78 @@ export async function provideSecret(need: SecretNeed, given: { secret?: string; 
   }
 }
 
-// The first administrator could not be added. Only the reason says why.
+// A way the live application has of making an administrator, as its plug ins
+// declare it: fields typed here, or signing in through the web window
+export interface AdministratorField {
+  name: string;
+  label: string;
+  secret: boolean;
+}
+
+export interface AdministratorWay {
+  id: string;
+  label: string;
+  signIn: boolean;
+  fields: AdministratorField[];
+}
+
+export interface AdministratorWays {
+  status: string;
+  ways: AdministratorWay[];
+}
+
+export async function fetchAdministratorWays(): Promise<AdministratorWays> {
+  const response = await fetch('/api/release/administrator/ways');
+  if (!response.ok) {
+    return { status: 'failed', ways: [] };
+  }
+  const answer: { status?: unknown; ways?: unknown } = await response.json();
+  return {
+    status: typeof answer.status === 'string' ? answer.status : 'failed',
+    ways: Array.isArray(answer.ways) ? (answer.ways as AdministratorWay[]) : []
+  };
+}
+
+// An administrator could not be added. The reason says why, and for what is
+// not valid, the message in plain words, never quoting what was typed.
 export class AdministratorRefused extends Error {
-  constructor(readonly reason: string) {
+  constructor(readonly reason: string, readonly said: string | null = null) {
     super(`The administrator was not added (${reason})`);
   }
 }
 
-// Adds the first administrator of the live application, with what the person typed
-export async function addAdministrator(username: string, password: string): Promise<void> {
+async function refused(response: Response): Promise<AdministratorRefused> {
+  let answer: { reason?: string; message?: string } = {};
+  try {
+    answer = await response.json();
+  } catch {
+    // The reason is not known
+  }
+  return new AdministratorRefused(answer.reason ?? 'failed', answer.message ?? null);
+}
+
+// Opens the web window at a way's sign in, for the person to sign in to their live application
+export async function openAdministratorSignIn(way: string): Promise<void> {
+  const response = await fetch('/api/release/administrator/sign-in', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ way })
+  });
+  if (!response.ok) {
+    throw await refused(response);
+  }
+}
+
+// Adds an administrator of the live application, with what the person typed,
+// or as who they signed in as in the web window
+export async function addAdministrator(way: string, answers: Record<string, string>): Promise<void> {
   const response = await fetch('/api/release/administrator', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password })
+    body: JSON.stringify({ way, answers })
   });
   if (!response.ok) {
-    let reason = 'failed';
-    try {
-      reason = ((await response.json()) as { reason?: string }).reason ?? 'failed';
-    } catch {
-      // The reason is not known
-    }
-    throw new AdministratorRefused(reason);
+    throw await refused(response);
   }
 }
 

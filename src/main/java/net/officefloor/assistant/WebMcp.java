@@ -857,6 +857,60 @@ public class WebMcp {
 	}
 
 	/**
+	 * Reads the cookies the web window holds for an address, as a browser sends
+	 * them, so the person signed in there is found by their session. Read by
+	 * OfficeAssistant only, never told the AI.
+	 *
+	 * @param address Address, such as the live application's sign in.
+	 * @return Cookies, <code>name=value; name=value</code>, or <code>null</code>
+	 *         if not read.
+	 */
+	public String cookies(String address) {
+		if (!this.window.open()) {
+			return null;
+		}
+		// Playwright of its own, closed after, so the AI's is left as it was
+		ComponentServer playwright = null;
+		Path output = null;
+		try {
+			output = Files.createTempDirectory("officeassistant-cookies-");
+			playwright = ChildServer.start(NAME, PLAYWRIGHT,
+					List.of("--cdp-endpoint", this.window.getDebuggingAddress(), "--output-dir", output.toString()),
+					this.json);
+			JsonNode read = result(this.callPlaywright(playwright, "browser_run_code_unsafe",
+					Map.of("code", cookiesCode(address)), null, (message) -> {
+					}));
+			return (read == null) ? null : read.asString(null);
+		} catch (Exception ex) {
+			System.err.println("The web window's cookies could not be read: " + ex.getMessage());
+			return null;
+		} finally {
+			if (playwright != null) {
+				playwright.close();
+			}
+			// Nothing read is kept
+			if (output != null) {
+				try (java.util.stream.Stream<Path> files = Files.walk(output)) {
+					files.sorted(java.util.Comparator.reverseOrder()).forEach((file) -> file.toFile().delete());
+				} catch (java.io.IOException ex) {
+					System.err.println("What was read of the web window could not be removed: " + ex.getMessage());
+				}
+			}
+		}
+	}
+
+	/**
+	 * Code reading the cookies of an address.
+	 *
+	 * @param address Address.
+	 * @return Code for Playwright's <code>browser_run_code_unsafe</code>.
+	 */
+	static String cookiesCode(String address) {
+		return "async (page) => { const cookies = await page.context().cookies(" + quote(address.strip()) + ");"
+				+ " return cookies.map((c) => c.name + '=' + c.value).join('; '); }";
+	}
+
+	/**
 	 * Code removing the cookies of AWS's sites, and of the sign in's host.
 	 *
 	 * @param signIn Address of AWS's sign in.

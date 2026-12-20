@@ -11,6 +11,7 @@ import {
   releaseFailure,
   releaseFilled,
   secretRefused,
+  administratorRefused,
   releasePaused,
   releaseRefused,
   showsAwsSetup
@@ -187,5 +188,14 @@ describe('secretRefused', () => {
       'That is not the key file. Check it, then press Save again.');
     expect(secretRefused('not_connected', null)).toContain('sign in ended');
     expect(secretRefused('anything', null)).toBe('It could not be saved. Press Save to try again.');
+  });
+});
+
+describe('administratorRefused', () => {
+  it('says why in plain words, never quoting what was typed', () => {
+    expect(administratorRefused('not_valid', 'Password: Use at least 12 characters')).toBe(
+      'Password: Use at least 12 characters. Check it, then press Add again.');
+    expect(administratorRefused('not_signed_in')).toContain('Sign in there, then press Add me again');
+    expect(administratorRefused('anything')).toBe('The administrator could not be added. Try again.');
   });
 });

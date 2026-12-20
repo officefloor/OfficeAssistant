@@ -610,25 +610,72 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
-	public String addAdministrator(Path folder, String username, String password) {
+	public Ways administratorWays(Path folder) {
 		if (!this.isConnected()) {
-			return Release.NOT_CONNECTED;
+			return new Ways(Release.NOT_CONNECTED, java.util.List.of());
 		}
-		try (PasswordPage passwords = new PasswordPage()) {
-			OfficeBuildTools.Outcome outcome = new OfficeBuildTools(folder, Maven.installed(), passwords)
-					.addUser(username, password, true, null, this.properties, GoingLive::progress);
-			Object status = outcome.getDetails().get("status");
-			if (outcome.isSuccess()) {
-				return Release.ADDED;
-			} else if (Release.WEAK_PASSWORD.equals(status) || Release.NO_USERNAME.equals(status)) {
-				return (String) status;
+		OfficeBuildTools.Outcome outcome = run(folder, "Reading the ways of making an administrator",
+				(tools) -> tools.signInWays(null, this.properties, GoingLive::progress));
+		String status = status(outcome);
+		if ((outcome == null) || !outcome.isSuccess()) {
+			if (Release.NOT_DEPLOYED.equals(status)) {
+				return new Ways(Release.NOT_DEPLOYED, java.util.List.of());
 			}
-			System.err.println("The first administrator could not be added: " + outcome.getMessage());
-			return this.isConnected() ? Release.FAILED : Release.NOT_CONNECTED;
-		} catch (Exception ex) {
-			System.err.println("The first administrator could not be added: " + ex.getMessage());
-			return Release.FAILED;
+			System.err.println("The ways of making an administrator could not be read: " + message(outcome));
+			return new Ways(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED,
+					java.util.List.of());
 		}
+		java.util.List<AdministratorWay> ways = new java.util.ArrayList<>();
+		if (outcome.getDetails().get("ways") instanceof java.util.List<?> listed) {
+			for (Object each : listed) {
+				if (!(each instanceof java.util.Map<?, ?> way)) {
+					continue;
+				}
+				java.util.List<AdministratorField> fields = new java.util.ArrayList<>();
+				if (way.get("fields") instanceof java.util.List<?> given) {
+					for (Object field : given) {
+						if (field instanceof java.util.Map<?, ?> typed) {
+							fields.add(new AdministratorField(String.valueOf(typed.get("name")),
+									String.valueOf(typed.get("label")), Boolean.TRUE.equals(typed.get("secret"))));
+						}
+					}
+				}
+				Object address = way.get("signInAddress");
+				ways.add(new AdministratorWay(String.valueOf(way.get("id")), String.valueOf(way.get("label")),
+						(address instanceof String) ? (String) address : null, java.util.List.copyOf(fields)));
+			}
+		}
+		return new Ways(Release.READ, ways);
+	}
+
+	@Override
+	public void openSignIn(String address) {
+		WebWindow.get().openPage(address);
+	}
+
+	@Override
+	public String readCookies(String address) {
+		return WebMcp.get().cookies(address);
+	}
+
+	@Override
+	public Added addAdministrator(Path folder, String way, java.util.Map<String, String> answers, String cookies) {
+		if (!this.isConnected()) {
+			return new Added(Release.NOT_CONNECTED, null);
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, "Making an administrator",
+				(tools) -> tools.addAdministrator(way, answers, cookies, null, this.properties, GoingLive::progress));
+		String status = status(outcome);
+		if ((outcome != null) && outcome.isSuccess()) {
+			return new Added(Release.ADDED, null);
+		} else if (Release.NOT_VALID.equals(status)) {
+			return new Added(Release.NOT_VALID, message(outcome));
+		} else if (Release.NOT_SIGNED_IN.equals(status) || Release.NO_SUCH_WAY.equals(status)
+				|| Release.NOT_DEPLOYED.equals(status)) {
+			return new Added(status, null);
+		}
+		System.err.println("The administrator could not be made: " + status);
+		return new Added(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
 	}
 
 	/**

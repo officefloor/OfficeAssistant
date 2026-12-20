@@ -3,6 +3,7 @@ package net.officefloor.assistant;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Locale;
+import java.util.List;
 import java.util.Map;
 
 import net.officefloor.server.http.HttpStatus;
@@ -258,13 +259,72 @@ public class ReleaseLogic {
 	}
 
 	/**
-	 * Answers <code>POST /api/release/administrator</code>: the person typed the
-	 * first administrator of the live application,
-	 * <code>{"username":"owner","password":"..."}</code>. The password is never
-	 * written down, nor seen by the AI. Answers <code>204</code> once added,
-	 * else its fixed reason: <code>weak_password</code>,
-	 * <code>no_username</code>, <code>not_connected</code>,
-	 * <code>not_needed</code> or <code>failed</code>.
+	 * Answers <code>GET /api/release/administrator/ways</code>: the ways the
+	 * live application has of making an administrator, as its plug ins declare
+	 * them,
+	 * <code>{"status":"read","ways":[{"id":"password","label":"User name and password","fields":[{"name":"user.username","label":"User name","secret":false}]},{"id":"google","label":"Google","signIn":true,"fields":[]}]}</code>,
+	 * none when it has no way of signing in. The status is otherwise
+	 * <code>not_deployed</code>, <code>not_connected</code> or
+	 * <code>failed</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getAdministratorWays(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		if (folder == null) {
+			AiSessionLogic.writeJson(connection, 200, Map.of("status", Release.NOT_DEPLOYED, "ways", List.of()));
+			return;
+		}
+		Release.Live.Ways ways = Release.get().administratorWays(folder);
+		List<Map<String, Object>> listed = new java.util.ArrayList<>();
+		for (Release.Live.AdministratorWay way : ways.ways()) {
+			List<Map<String, Object>> fields = new java.util.ArrayList<>();
+			for (Release.Live.AdministratorField field : way.fields()) {
+				fields.add(Map.of("name", field.name(), "label", field.label(), "secret", field.isSecret()));
+			}
+			listed.add(Map.of("id", way.id(), "label", way.label(), "signIn", way.signInAddress() != null, "fields",
+					fields));
+		}
+		AiSessionLogic.writeJson(connection, 200, Map.of("status", ways.status(), "ways", listed));
+	}
+
+	/**
+	 * Answers <code>POST /api/release/administrator/sign-in</code>: opens the
+	 * web window at a way's sign in, <code>{"way":"google"}</code>, for the
+	 * person to sign in to the live application. Answers <code>204</code> once
+	 * opened, else its fixed reason.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void openAdministratorSignIn(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		String way = "";
+		try {
+			way = mapper.readTree(connection.getRequest().getEntity().readAllBytes()).path("way").asString("");
+		} catch (JacksonException ex) {
+			// No way given
+		}
+		String status = (folder == null) ? Release.NOT_DEPLOYED : Release.get().openSignIn(folder, way);
+		if (Release.OPENED.equals(status)) {
+			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+		} else {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", status));
+		}
+	}
+
+	/**
+	 * Answers <code>POST /api/release/administrator</code>: makes an
+	 * administrator of the live application by one of its ways,
+	 * <code>{"way":"password","answers":{"user.username":"owner","user.password":"..."}}</code>,
+	 * or for a way signing in through the web window, the person signed in
+	 * there, <code>{"way":"google"}</code>. What is typed is never written
+	 * down, nor seen by the AI. Answers <code>204</code> once added, else its
+	 * fixed reason: <code>not_valid</code>, with a <code>message</code> in plain
+	 * words, <code>not_signed_in</code>, <code>no_such_way</code>,
+	 * <code>not_deployed</code>, <code>not_connected</code> or
+	 * <code>failed</code>.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
@@ -272,26 +332,26 @@ public class ReleaseLogic {
 	public void addAdministrator(ServerHttpConnection connection) throws IOException {
 		Path folder = Projects.get().activeFolder();
 		if (folder == null) {
-			AiSessionLogic.writeJson(connection, 409, Map.of("reason", Release.NOT_NEEDED));
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", Release.NOT_DEPLOYED));
 			return;
 		}
-		String username;
-		String password;
+		String way = "";
+		Map<String, String> answers = new java.util.LinkedHashMap<>();
 		try {
 			tools.jackson.databind.JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
-			username = body.path("username").asString("").strip();
-			password = body.path("password").asString("");
+			way = body.path("way").asString("");
+			body.path("answers").properties().forEach((entry) -> answers.put(entry.getKey(), entry.getValue().asString("")));
 		} catch (JacksonException ex) {
-			username = "";
-			password = "";
+			// Nothing given
 		}
-		String status = Release.get().addAdministrator(folder, username, password);
-		if (Release.ADDED.equals(status)) {
+		Release.Live.Added added = Release.get().addAdministrator(folder, way, answers);
+		if (Release.ADDED.equals(added.status())) {
 			connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
+		} else if (Release.NOT_VALID.equals(added.status())) {
+			AiSessionLogic.writeJson(connection, 400, Map.of("reason", Release.NOT_VALID, "message",
+					(added.message() == null) ? "That is not valid" : added.message()));
 		} else {
-			AiSessionLogic.writeJson(connection,
-					Release.WEAK_PASSWORD.equals(status) || Release.NO_USERNAME.equals(status) ? 400 : 409,
-					Map.of("reason", status));
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", added.status()));
 		}
 	}
 

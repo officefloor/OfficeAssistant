@@ -272,18 +272,21 @@ export function releaseRefused(reason: unknown): string {
   return 'Your change could not be released. Try again.';
 }
 
-// Why the first administrator was not added, by its fixed reason
+// Why an administrator was not added, by its fixed reason
 const ADMINISTRATOR: Record<string, string> = {
-  weak_password: 'Use a password of at least 12 characters.',
-  no_username: 'Type a user name.',
-  not_connected: 'Your AWS sign in ended. Connect to AWS from the menu, then press Add again.',
-  not_needed: 'Your application already has its administrator.'
+  not_signed_in: 'You are not signed in to your application in the web window yet. Sign in there, then press Add me again.',
+  not_connected: 'Your AWS sign in ended. Connect to AWS from the menu, then try again.',
+  not_deployed: 'Your application is not live yet, so an administrator is added once it is released.',
+  no_such_way: 'Your application no longer signs in that way. Choose another.'
 };
 
-export function administratorRefused(reason: unknown): string {
+export function administratorRefused(reason: unknown, said: string | null = null): string {
+  if (reason === 'not_valid') {
+    return `${said ?? 'That is not valid'}. Check it, then press Add again.`;
+  }
   return typeof reason === 'string' && Object.hasOwn(ADMINISTRATOR, reason)
     ? ADMINISTRATOR[reason]
-    : 'The administrator could not be added. Press Add to try again.';
+    : 'The administrator could not be added. Try again.';
 }
 
 // Why a secret was not saved, in plain words

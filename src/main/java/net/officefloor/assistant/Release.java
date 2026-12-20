@@ -752,14 +752,20 @@ public class Release {
 	public static final String ADDED = "added";
 
 	/**
-	 * The first administrator's password is too short.
+	 * No one is signed in to the live application in the web window, to make
+	 * an administrator.
 	 */
-	public static final String WEAK_PASSWORD = "weak_password";
+	public static final String NOT_SIGNED_IN = "not_signed_in";
 
 	/**
-	 * The first administrator was given no user name.
+	 * The live application has no such way of making an administrator.
 	 */
-	public static final String NO_USERNAME = "no_username";
+	public static final String NO_SUCH_WAY = "no_such_way";
+
+	/**
+	 * The web window was opened for the person to sign in.
+	 */
+	public static final String OPENED = "opened";
 
 	/**
 	 * File keeping what is live, committed in the project, so whoever has the
@@ -1180,17 +1186,96 @@ public class Release {
 		}
 
 		/**
-		 * Adds the first administrator of the deployed application, with the
-		 * user name and password the person typed.
+		 * A field of a way of making an administrator, typed on the page.
 		 *
-		 * @param folder   Folder of the project.
-		 * @param username User name.
-		 * @param password Password, never written down.
-		 * @return {@link #ADDED}, {@link #NOT_CONNECTED}, {@link #WEAK_PASSWORD},
-		 *         {@link #NO_USERNAME} or {@link #FAILED}.
+		 * @param name     Name its answer is given by.
+		 * @param label    What the person reads.
+		 * @param isSecret Whether it is never shown, such as a password.
 		 */
-		default String addAdministrator(Path folder, String username, String password) {
-			return ADDED;
+		record AdministratorField(String name, String label, boolean isSecret) {
+		}
+
+		/**
+		 * A way the live application has of making an administrator, as its
+		 * plug ins declare it, never known to OfficeAssistant itself.
+		 *
+		 * @param id            Id, such as <code>google</code>.
+		 * @param label         What the person reads, such as <code>Google</code>.
+		 * @param signInAddress Address to sign in at in the web window, or
+		 *                      <code>null</code> when made from its fields.
+		 * @param fields        {@link AdministratorField} instances to type.
+		 */
+		record AdministratorWay(String id, String label, String signInAddress, List<AdministratorField> fields) {
+		}
+
+		/**
+		 * The ways the live application has of making an administrator.
+		 *
+		 * @param status {@link #READ}, {@link #NOT_DEPLOYED},
+		 *               {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 * @param ways   Each {@link AdministratorWay}, none when the application
+		 *               has no way of signing in.
+		 */
+		record Ways(String status, List<AdministratorWay> ways) {
+		}
+
+		/**
+		 * Reads the ways the live application has of making an administrator.
+		 *
+		 * @param folder Folder of the project.
+		 * @return {@link Ways}.
+		 */
+		default Ways administratorWays(Path folder) {
+			return new Ways(READ, List.of());
+		}
+
+		/**
+		 * Gives the person the web window, at a page of the live application to
+		 * sign in at.
+		 *
+		 * @param address Address of the page.
+		 */
+		default void openSignIn(String address) {
+			// Nothing to open by default
+		}
+
+		/**
+		 * Reads the cookies the web window holds for the live application, as a
+		 * browser sends them, never told the AI.
+		 *
+		 * @param address Address of the live application.
+		 * @return Cookies, or <code>null</code> when none or not read.
+		 */
+		default String readCookies(String address) {
+			return null;
+		}
+
+		/**
+		 * What making an administrator answered.
+		 *
+		 * @param status  {@link #ADDED}, {@link #NOT_SIGNED_IN},
+		 *                {@link #NOT_VALID}, {@link #NO_SUCH_WAY},
+		 *                {@link #NOT_DEPLOYED}, {@link #NOT_CONNECTED} or
+		 *                {@link #FAILED}.
+		 * @param message Why it is not valid, in plain words, never quoting what
+		 *                was typed, else <code>null</code>.
+		 */
+		record Added(String status, String message) {
+		}
+
+		/**
+		 * Makes an administrator of the live application by one of its ways,
+		 * with what the person typed, or who signed in in the web window.
+		 *
+		 * @param folder  Folder of the project.
+		 * @param way     Id of the way.
+		 * @param answers Answers to its fields, by name, never written down.
+		 * @param cookies Cookies of the live application in the web window, or
+		 *                <code>null</code>.
+		 * @return {@link Added}.
+		 */
+		default Added addAdministrator(Path folder, String way, Map<String, String> answers, String cookies) {
+			return new Added(ADDED, null);
 		}
 
 		/**
@@ -4716,25 +4801,81 @@ public class Release {
 	}
 
 	/**
-	 * Adds the first administrator of the live application, with the user name
-	 * and password the person typed into OfficeAssistant's page. The password
-	 * is never written down, nor seen by the AI.
+	 * Obtains the ways the live application has of making an administrator,
+	 * for the first, and any other at any time.
 	 *
-	 * @param folder   Folder of the project.
-	 * @param username User name.
-	 * @param password Password.
-	 * @return {@link #ADDED}, or why not.
+	 * @param folder Folder of the project.
+	 * @return {@link Live.Ways}, {@link #NOT_DEPLOYED} as its status when not
+	 *         live.
 	 */
-	public String addAdministrator(Path folder, String username, String password) {
-		Deployed deployed = deployed(folder);
-		if ((deployed == null) || !deployed.isAdministratorNeeded()) {
-			return NOT_NEEDED;
+	public Live.Ways administratorWays(Path folder) {
+		if (deployed(folder) == null) {
+			return new Live.Ways(NOT_DEPLOYED, List.of());
 		}
-		String status = this.live.addAdministrator(folder, username, password);
-		if (ADDED.equals(status)) {
+		return this.live.administratorWays(folder);
+	}
+
+	/**
+	 * Gives the person the web window at a way's sign in, so they sign in to
+	 * the live application as they will as its administrator.
+	 *
+	 * @param folder Folder of the project.
+	 * @param way    Id of the way.
+	 * @return {@link #OPENED}, {@link #NO_SUCH_WAY}, or the status of reading
+	 *         the ways.
+	 */
+	public String openSignIn(Path folder, String way) {
+		Live.Ways ways = this.administratorWays(folder);
+		if (!READ.equals(ways.status())) {
+			return ways.status();
+		}
+		Live.AdministratorWay found = find(ways, way);
+		if ((found == null) || (found.signInAddress() == null)) {
+			return NO_SUCH_WAY;
+		}
+		this.live.openSignIn(found.signInAddress());
+		return OPENED;
+	}
+
+	/**
+	 * Makes an administrator of the live application by one of its ways: from
+	 * what the person typed into OfficeAssistant's page, or from who signed in
+	 * in the web window, read by its cookies. Neither is written down, nor seen
+	 * by the AI. Any number may be made, the first while going live, and others
+	 * at any time.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param way     Id of the way.
+	 * @param answers Answers to its fields, by name.
+	 * @return {@link Live.Added}.
+	 */
+	public Live.Added addAdministrator(Path folder, String way, Map<String, String> answers) {
+		Live.Ways ways = this.administratorWays(folder);
+		if (!READ.equals(ways.status())) {
+			return new Live.Added(ways.status(), null);
+		}
+		Live.AdministratorWay found = find(ways, way);
+		if (found == null) {
+			return new Live.Added(NO_SUCH_WAY, null);
+		}
+		String cookies = null;
+		if (found.signInAddress() != null) {
+			cookies = this.live.readCookies(found.signInAddress());
+			if ((cookies == null) || cookies.isBlank()) {
+				return new Live.Added(NOT_SIGNED_IN, null);
+			}
+		}
+		Live.Added added = this.live.addAdministrator(folder, way, (answers == null) ? Map.of() : answers,
+				cookies);
+		if (ADDED.equals(added.status())
+				&& Files.isRegularFile(folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE))) {
 			administratorNeeded(folder, false);
 		}
-		return status;
+		return added;
+	}
+
+	private static Live.AdministratorWay find(Live.Ways ways, String id) {
+		return ways.ways().stream().filter((each) -> each.id().equals(id)).findFirst().orElse(null);
 	}
 
 	/**

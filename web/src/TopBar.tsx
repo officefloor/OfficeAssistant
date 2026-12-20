@@ -20,7 +20,7 @@ import {
 import { awsSignInAs, awsWords } from './aws';
 import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
 import { liveLink } from './failures';
-import { AwsAdministrator } from './GoingLive';
+import { Administrators, AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
 import { Removal } from './Removal';
 import { removalRefused } from './removal';
@@ -235,10 +235,21 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
     onSuccess: () => onDone(),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['removal'] })
   });
+  // Another administrator, at any time once live, such as for a person who lost theirs
+  const live = useQuery({ queryKey: ['live'], queryFn: fetchLive });
+  const [adding, setAdding] = useState(false);
   // Kept under Advanced, closed each time the menu opens, so it is never pressed by accident
   return (
     <details className="aws-advanced">
       <summary>Advanced</summary>
+      {live.data && (
+        <>
+          <button type="button" className="secondary" onClick={() => setAdding(!adding)} aria-expanded={adding}>
+            Add an administrator…
+          </button>
+          {adding && <Administrators first={false} />}
+        </>
+      )}
       <p className="detail">
         Removes your application and everything it made from AWS, and its code from this computer, so you can start
         again.

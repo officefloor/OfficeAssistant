@@ -1169,6 +1169,18 @@ p.problem {
   color: var(--problem);
 }
 
+/* The ways of adding an administrator, one under another, each field of a
+   way laid out with its form */
+.administrators {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.administrator-field {
+  display: contents;
+}
+
 /* Each secret given while going live, one under another */
 .services-set-up {
   display: flex;

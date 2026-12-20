@@ -3,6 +3,9 @@ import { useEffect, useState } from 'react';
 import {
   AdministratorRefused,
   addAdministrator,
+  fetchAdministratorWays,
+  openAdministratorSignIn,
+  type AdministratorWay,
   chooseRegion,
   connectAws,
   fetchAws,
@@ -164,24 +167,83 @@ export function GoingLive({ release }: { release: Release }) {
 }
 
 // Once live, an application with sign in and no administrator asks the person
-// for its first administrator. Typed here, never seen by the AI.
-export function FirstAdministrator() {
+// for its first administrator, by the ways the application has, and Add an
+// administrator offers the same at any time. What is typed is never seen by the AI.
+export function Administrators({ first }: { first: boolean }) {
+  const { data } = useQuery({ queryKey: ['administrator-ways'], queryFn: fetchAdministratorWays });
+  const [added, setAdded] = useState<string | null>(null);
+  if (!data) {
+    return (
+      <div className="release-state administrators">
+        <p className="detail">Reading how your application signs people in…</p>
+        <div className="progress-track" role="progressbar" aria-label="Reading how your application signs people in">
+          <div className="progress-fill" />
+        </div>
+      </div>
+    );
+  }
+  if (data.status !== 'read') {
+    return (
+      <div className="release-state administrators">
+        <p className="detail problem">{administratorRefused(data.status)}</p>
+      </div>
+    );
+  }
+  if (data.ways.length === 0) {
+    return (
+      <div className="release-state administrators">
+        <p className="detail">
+          Your application has no way of signing in yet, so an administrator can be added once it has one.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="release-state administrators">
+      <p className="detail">
+        {first
+          ? 'Your application has sign in. Add its first administrator, who looks after it, in one of the ways it signs people in.'
+          : 'Add an administrator of your application, in one of the ways it signs people in.'}
+      </p>
+      {added && <p className="detail">{added}</p>}
+      {data.ways.map((way) =>
+        way.signIn ? (
+          <SignInAdministrator key={way.id} way={way} onAdded={() => setAdded(`An administrator signing in with ${way.label} was added.`)} />
+        ) : (
+          <TypedAdministrator key={way.id} way={way} onAdded={() => setAdded('The administrator was added.')} />
+        )
+      )}
+    </div>
+  );
+}
+
+// The label of typing a secret again: its name, without the rule after a
+// comma, as in "Password, at least 12 characters"
+export function againLabel(label: string): string {
+  return `${label.split(',')[0].trim()} again`;
+}
+
+// A way made from fields typed here, such as a user name and password, each
+// secret typed twice so a slip is caught
+function TypedAdministrator({ way, onAdded }: { way: AdministratorWay; onAdded: () => void }) {
   const queryClient = useQueryClient();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [again, setAgain] = useState('');
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [again, setAgain] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState<string | null>(null);
   const add = useMutation({
-    mutationFn: () => addAdministrator(username.trim(), password),
+    mutationFn: () => addAdministrator(way.id, answers),
     onSuccess: () => {
-      setPassword('');
-      setAgain('');
+      setAnswers({});
+      setAgain({});
+      setProblem(null);
+      onAdded();
       void queryClient.invalidateQueries({ queryKey: ['live'] });
     },
-    onError: (error) => setProblem(administratorRefused(error instanceof AdministratorRefused ? error.reason : null))
+    onError: (error) =>
+      setProblem(error instanceof AdministratorRefused ? administratorRefused(error.reason, error.said) : administratorRefused(null))
   });
   const submit = () => {
-    if (password !== again) {
+    if (way.fields.some((field) => field.secret && (answers[field.name] ?? '') !== (again[field.name] ?? ''))) {
       setProblem('The passwords differ. Type them again.');
       return;
     }
@@ -190,27 +252,38 @@ export function FirstAdministrator() {
   };
   return (
     <form
-      className="release-state first-administrator"
+      className="first-administrator"
+      aria-label={way.label}
       onSubmit={(event) => {
         event.preventDefault();
         submit();
       }}
     >
-      <p className="detail">
-        Your application has sign in. Choose the user name and password of its first administrator, who looks after
-        it. Only you see them.
-      </p>
-      <label>
-        User name <input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="off" />
-      </label>
-      <label>
-        Password{' '}
-        <input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
-      </label>
-      <label>
-        Password again{' '}
-        <input type="password" value={again} onChange={(event) => setAgain(event.target.value)} autoComplete="new-password" />
-      </label>
+      <p className="detail">{way.label}. Only you see what you type.</p>
+      {way.fields.map((field) => (
+        <span key={field.name} className="administrator-field">
+          <label>
+            {field.label}{' '}
+            <input
+              type={field.secret ? 'password' : 'text'}
+              value={answers[field.name] ?? ''}
+              onChange={(event) => setAnswers({ ...answers, [field.name]: event.target.value })}
+              autoComplete={field.secret ? 'new-password' : 'off'}
+            />
+          </label>
+          {field.secret && (
+            <label>
+              {againLabel(field.label)}{' '}
+              <input
+                type="password"
+                value={again[field.name] ?? ''}
+                onChange={(event) => setAgain({ ...again, [field.name]: event.target.value })}
+                autoComplete="new-password"
+              />
+            </label>
+          )}
+        </span>
+      ))}
       <button type="submit" disabled={add.isPending}>
         Add
       </button>
@@ -224,6 +297,60 @@ export function FirstAdministrator() {
       )}
       {problem && <p className="detail problem">{problem}</p>}
     </form>
+  );
+}
+
+// A way signing in through a provider, such as Google: the person signs in to
+// their live application in the web window, and is then made its administrator
+function SignInAdministrator({ way, onAdded }: { way: AdministratorWay; onAdded: () => void }) {
+  const queryClient = useQueryClient();
+  const [opened, setOpened] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const failed = (error: unknown) =>
+    setProblem(error instanceof AdministratorRefused ? administratorRefused(error.reason, error.said) : administratorRefused(null));
+  const open = useMutation({
+    mutationFn: () => openAdministratorSignIn(way.id),
+    onSuccess: () => {
+      setOpened(true);
+      setProblem(null);
+    },
+    onError: failed
+  });
+  const add = useMutation({
+    mutationFn: () => addAdministrator(way.id, {}),
+    onSuccess: () => {
+      setOpened(false);
+      setProblem(null);
+      onAdded();
+      void queryClient.invalidateQueries({ queryKey: ['live'] });
+    },
+    onError: failed
+  });
+  return (
+    <div className="first-administrator" role="group" aria-label={way.label}>
+      <button type="button" disabled={open.isPending || add.isPending} onClick={() => open.mutate()}>
+        Sign in with {way.label}
+      </button>
+      {opened && (
+        <>
+          <p className="detail">
+            Sign in to your application with {way.label} in the web window, as you will as its administrator. Then press Add me.
+          </p>
+          <button type="button" disabled={add.isPending} onClick={() => add.mutate()}>
+            Add me
+          </button>
+        </>
+      )}
+      {add.isPending && (
+        <>
+          <p className="detail">Adding you as an administrator of your live application…</p>
+          <div className="progress-track" role="progressbar" aria-label="Adding your administrator">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {problem && <p className="detail problem">{problem}</p>}
+    </div>
   );
 }
 

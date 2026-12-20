@@ -38,7 +38,7 @@ import {
   askAdvice,
   AdviceRefused,
 } from './api';
-import { ConnectAws, FirstAdministrator, GoingLive, ServicesSetUp } from './GoingLive';
+import { Administrators, ConnectAws, GoingLive, ServicesSetUp } from './GoingLive';
 import {
   answerFailure,
   applicationFailure,
@@ -1293,7 +1293,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               )}
             </div>
           )}
-          {!releasing && live?.administratorNeeded && <FirstAdministrator />}
+          {!releasing && live?.administratorNeeded && <Administrators first />}
           {releasing && release?.outcome === 'cancelling' && (
             <div className="release-state">
               <p className="detail">Cancelling the release, and putting your change back as it was…</p>

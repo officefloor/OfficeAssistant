@@ -2188,10 +2188,50 @@ public class ReleaseTest {
 			return new Saved(Release.SAVED, null);
 		}
 
+		/**
+		 * Ways of making an administrator, where the web window was opened, and
+		 * its cookies.
+		 */
+		private final List<AdministratorWay> ways = new ArrayList<>(List.of(
+				new AdministratorWay("password", "User name and password", null,
+						List.of(new AdministratorField("user.username", "User name", false),
+								new AdministratorField("user.password", "Password", true))),
+				new AdministratorWay("google", "Google", "https://live.example.com/api/auth/login/google", List.of())));
+
+		private final List<String> opened = new ArrayList<>();
+
+		private volatile String cookies = null;
+
 		@Override
-		public String addAdministrator(Path folder, String username, String password) {
-			this.administrators.add(username + ":" + password);
-			return (password.length() < 12) ? Release.WEAK_PASSWORD : Release.ADDED;
+		public Ways administratorWays(Path folder) {
+			return new Ways(this.connected ? Release.READ : Release.NOT_CONNECTED, List.copyOf(this.ways));
+		}
+
+		@Override
+		public void openSignIn(String address) {
+			this.opened.add(address);
+		}
+
+		@Override
+		public String readCookies(String address) {
+			return this.cookies;
+		}
+
+		@Override
+		public Added addAdministrator(Path folder, String way, Map<String, String> answers, String cookies) {
+			if ("google".equals(way)) {
+				if (!"session=live".equals(cookies)) {
+					return new Added(Release.NOT_SIGNED_IN, null);
+				}
+				this.administrators.add("google");
+				return new Added(Release.ADDED, null);
+			}
+			String password = answers.getOrDefault("user.password", "");
+			if (password.length() < 12) {
+				return new Added(Release.NOT_VALID, "Password: Use at least 12 characters");
+			}
+			this.administrators.add(answers.get("user.username") + ":" + password);
+			return new Added(Release.ADDED, null);
 		}
 
 		@Override
@@ -3210,17 +3250,47 @@ public class ReleaseTest {
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 		assertEquals(new Release.Deployed("https://live.example.com", true), Release.deployed(this.project));
 
+		// Only the ways the application has
+		assertEquals(new Release.Live.Ways(Release.READ, live.ways), this.release.administratorWays(this.project));
+
 		// Checked, then added, and not asked again
-		assertEquals(Release.WEAK_PASSWORD, this.release.addAdministrator(this.project, "owner", "short"));
+		Map<String, String> weak = Map.of("user.username", "owner", "user.password", "short");
+		assertEquals(new Release.Live.Added(Release.NOT_VALID, "Password: Use at least 12 characters"),
+				this.release.addAdministrator(this.project, "password", weak));
 		assertTrue(Release.deployed(this.project).isAdministratorNeeded(), "Still needed");
-		assertEquals(Release.ADDED, this.release.addAdministrator(this.project, "owner", "a-long-password"));
+		Map<String, String> typed = Map.of("user.username", "owner", "user.password", "a-long-password");
+		assertEquals(Release.ADDED, this.release.addAdministrator(this.project, "password", typed).status());
 		assertEquals(new Release.Deployed("https://live.example.com", false), Release.deployed(this.project));
-		assertEquals(Release.NOT_NEEDED, this.release.addAdministrator(this.project, "owner", "a-long-password"));
-		assertEquals(2, live.administrators.size());
+		assertEquals(List.of("owner:a-long-password"), live.administrators);
+
+		// Another at any time, signing in through the web window
+		assertEquals(Release.OPENED, this.release.openSignIn(this.project, "google"));
+		assertEquals(List.of("https://live.example.com/api/auth/login/google"), live.opened);
+		assertEquals(Release.NOT_SIGNED_IN, this.release.addAdministrator(this.project, "google", Map.of()).status());
+		live.cookies = "session=other";
+		assertEquals(Release.NOT_SIGNED_IN, this.release.addAdministrator(this.project, "google", Map.of()).status());
+		live.cookies = "session=live";
+		assertEquals(Release.ADDED, this.release.addAdministrator(this.project, "google", Map.of()).status());
+		assertEquals(List.of("owner:a-long-password", "google"), live.administrators);
+
+		// Only a way it has
+		assertEquals(Release.NO_SUCH_WAY, this.release.addAdministrator(this.project, "apple", Map.of()).status());
+		assertEquals(Release.NO_SUCH_WAY, this.release.openSignIn(this.project, "password"), "Typed, not signed in");
 		assertFalse(Files.readString(this.project.resolve(".release/administrator.json")).contains("a-long-password"),
 				"Never written down");
 		assertFalse(Files.readString(this.project.resolve(Release.LIVE_FILE)).contains("a-long-password"),
 				"Never committed");
+	}
+
+	@Test
+	public void noAdministratorUntilLive() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		assertEquals(Release.NOT_DEPLOYED, this.release.administratorWays(this.project).status());
+		assertEquals(Release.NOT_DEPLOYED, this.release.addAdministrator(this.project, "password",
+				Map.of("user.username", "owner", "user.password", "a-long-password")).status());
+		assertEquals(Release.NOT_DEPLOYED, this.release.openSignIn(this.project, "google"));
+		assertTrue(live.administrators.isEmpty());
 	}
 
 	@Test
