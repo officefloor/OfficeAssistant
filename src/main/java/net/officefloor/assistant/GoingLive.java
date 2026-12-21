@@ -42,6 +42,13 @@ public class GoingLive implements Release.Live {
 	public static final String PIPELINE_VARIABLE = "OFFICEASSISTANT_PIPELINE_ENDPOINT";
 
 	/**
+	 * Environment variable giving the address a stand in serves the live
+	 * application at, as AWS Emulator has no hosting. Only ever given by the end
+	 * to end tests, with {@link #EMULATOR_VARIABLE}.
+	 */
+	public static final String LIVE_VARIABLE = "OFFICEASSISTANT_LIVE_ADDRESS";
+
+	/**
 	 * Readies the narrow sign in with the narrow role, as
 	 * {@link AwsConnection#narrow(String)}.
 	 */
@@ -75,12 +82,6 @@ public class GoingLive implements Release.Live {
 	 * Build properties given OfficeBuild for the pipeline, such as its stand in.
 	 */
 	private final Map<String, String> pipelineProperties;
-
-	/**
-	 * What deploying asked, unanswered, when the application has sign in and no
-	 * administrator, as OfficeCloud's sign in names it.
-	 */
-	static final String ADMINISTRATOR_PASSWORD = "administrator.password";
 
 	/**
 	 * Instantiate.
@@ -117,9 +118,34 @@ public class GoingLive implements Release.Live {
 	 */
 	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account, Narrow narrow,
 			String pipeline) {
+		this(connected, emulatorPort, account, narrow, pipeline, null);
+	}
+
+	/**
+	 * Instantiate.
+	 *
+	 * @param connected    Indicates whether connected to AWS.
+	 * @param emulatorPort Port of AWS Emulator standing in for AWS, or
+	 *                     <code>null</code> for AWS.
+	 * @param account      Checks the AWS account, as
+	 *                     {@link Release.Live#checkAccount()}.
+	 * @param narrow       Readies the narrow sign in.
+	 * @param pipeline     Address of a stand in for CodePipeline, or
+	 *                     <code>null</code> for AWS's.
+	 * @param live         Address a stand in serves the live application at,
+	 *                     with AWS Emulator, or <code>null</code>.
+	 */
+	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account, Narrow narrow,
+			String pipeline, String live) {
 		this.connected = connected;
-		this.properties = ((emulatorPort == null) || emulatorPort.isBlank()) ? Map.of()
-				: Map.of("officebuild.emulatorPort", emulatorPort.strip());
+		Map<String, String> properties = new java.util.HashMap<>();
+		if ((emulatorPort != null) && !emulatorPort.isBlank()) {
+			properties.put("officebuild.emulatorPort", emulatorPort.strip());
+			if ((live != null) && !live.isBlank()) {
+				properties.put("officebuild.emulatorAddress", live.strip());
+			}
+		}
+		this.properties = Map.copyOf(properties);
 		this.account = account;
 		this.narrow = narrow;
 		Map<String, String> pipelineProperties = new java.util.HashMap<>(this.properties);
@@ -134,7 +160,8 @@ public class GoingLive implements Release.Live {
 	 */
 	public GoingLive() {
 		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE), GoingLive::checkAwsAccount,
-				(role) -> AwsConnection.get().narrow(role), System.getenv(PIPELINE_VARIABLE));
+				(role) -> AwsConnection.get().narrow(role), System.getenv(PIPELINE_VARIABLE),
+				System.getenv(LIVE_VARIABLE));
 	}
 
 	/**
@@ -504,9 +531,8 @@ public class GoingLive implements Release.Live {
 			return new Answer(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
 		}
 		Object address = outcome.getDetails().get("address");
-		Object unanswered = outcome.getDetails().get("unanswered");
-		boolean isAdministratorNeeded = (unanswered instanceof java.util.List<?> names)
-				&& names.contains(ADMINISTRATOR_PASSWORD);
+		// Any way of signing in, by password or through a provider, and no administrator yet
+		boolean isAdministratorNeeded = Boolean.TRUE.equals(outcome.getDetails().get("administratorNeeded"));
 		return new Answer(Release.DEPLOYED, (address == null) ? null : String.valueOf(address),
 				isAdministratorNeeded);
 	}

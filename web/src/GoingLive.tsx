@@ -207,7 +207,12 @@ export function Administrators({ first }: { first: boolean }) {
       </p>
       {added && <p className="detail">{added}</p>}
       {data.ways.map((way) =>
-        way.signIn ? (
+        !way.signIn && way.fields.length === 0 ? (
+          // Signing in through a provider needs the application's address
+          <p key={way.id} className="detail">
+            {way.label} can be used once your application is at its address.
+          </p>
+        ) : way.signIn ? (
           <SignInAdministrator key={way.id} way={way} onAdded={() => setAdded(`An administrator signing in with ${way.label} was added.`)} />
         ) : (
           <TypedAdministrator key={way.id} way={way} onAdded={() => setAdded('The administrator was added.')} />
