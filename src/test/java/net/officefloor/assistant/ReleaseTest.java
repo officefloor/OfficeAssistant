@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1453,6 +1454,18 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void attacksAsSeedUsersOnlyWhenTheyCanSignIn() throws Exception {
+		assertTrue(Release.isSigningIn(this.project), "Not known, so each role is attacked");
+		Files.writeString(this.project.resolve("pom.xml"), "<project>" + ProjectTestPlugin.POM + "</project>\n");
+		Path run = this.project.resolve("target/officebuild/run/run.json");
+		Files.createDirectories(run.getParent());
+		Files.writeString(run, "{\"address\":\"https://localhost:8443\",\"signIns\":[\"/api/auth/login\"]}");
+		assertTrue(Release.isSigningIn(this.project));
+		Files.writeString(run, "{\"address\":\"https://localhost:8443\",\"signIns\":[]}");
+		assertFalse(Release.isSigningIn(this.project), "No way of signing in, so nobody to attack as");
+	}
+
+	@Test
 	public void provesEachAttackFromTheRequestsAnswered() {
 		List<String> endpoints = List.of("GET /api/orders");
 		List<tools.jackson.databind.JsonNode> made = ATTACK_MADE.lines().map(ReleaseTest::json).toList();
@@ -2589,6 +2602,86 @@ public class ReleaseTest {
 		this.runCaptured();
 		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void domainChosenFirstAtTheFirstRelease() throws Exception {
+		List<String> asked = new ArrayList<>();
+		List<String> purchases = new ArrayList<>();
+		StandInLive live = new StandInLive() {
+
+			private String kept = null;
+
+			@Override
+			public Domain domain(Path folder, String domain, boolean bring) {
+				asked.add(domain + (bring ? " brought" : ""));
+				if (domain == null) {
+					return (this.kept == null) ? new Domain(Release.DOMAIN_NOT_CHOSEN, null, null, List.of())
+							: new Domain(Release.DOMAIN_READY, this.kept, "https://" + this.kept, List.of());
+				} else if (bring) {
+					return new Domain(Release.DOMAIN_NAME_SERVERS, domain, null, List.of("ns-1.example.net"));
+				} else if (domain.startsWith("unbought")) {
+					return new Domain(Release.DOMAIN_NOT_BOUGHT, domain, null, List.of());
+				}
+				// Kept with the code, as the hosting reads it
+				try {
+					Path settings = folder.resolve("app/src/main/resources/officecloud/lambda.properties");
+					Files.createDirectories(settings.getParent());
+					Files.writeString(settings, "domain=" + domain + "\n");
+				} catch (IOException ex) {
+					throw new UncheckedIOException(ex);
+				}
+				this.kept = domain;
+				return new Domain(Release.DOMAIN_READY, domain, "https://" + domain, List.of());
+			}
+
+			@Override
+			public void showDomainPurchase(String domain) {
+				purchases.add(domain);
+			}
+		};
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+
+		// Not paused for it, so nothing chosen
+		assertEquals(Release.NOT_NEEDED, this.release.chooseDomain(this.project, "buy", "bloom-shop.com").status());
+
+		// Paused before anything is set up or deployed, the AI helping choose
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.DOMAIN_NEEDED, "1"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		assertTrue(live.pushed.isEmpty(), "Nothing deployed");
+		assertEquals(Release.DOMAIN_INSTRUCTION, this.instructions.get(this.instructions.size() - 1));
+
+		// Only a choice it knows, with a domain to buy or bring
+		assertEquals(Release.NOT_VALID, this.release.chooseDomain(this.project, "steal", "bloom-shop.com").status());
+		assertEquals(Release.NOT_VALID, this.release.chooseDomain(this.project, "buy", " ").status());
+
+		// Not bought yet, so where to buy it is shown
+		assertEquals(Release.DOMAIN_NOT_BOUGHT,
+				this.release.chooseDomain(this.project, "buy", "unbought.com").status());
+		assertEquals(List.of("unbought.com"), purchases);
+
+		// Brought, so its name servers to set, with nothing committed
+		String head = this.git("rev-parse", "HEAD").get(0);
+		Release.Live.Domain brought = this.release.chooseDomain(this.project, "bring", "brought.com");
+		assertEquals(Arrays.asList(Release.DOMAIN_NAME_SERVERS, List.of("ns-1.example.net")),
+				Arrays.asList(brought.status(), brought.nameServers()));
+		assertEquals(head, this.git("rev-parse", "HEAD").get(0));
+
+		// Bought, so committed with the code
+		assertEquals(Release.DOMAIN_READY, this.release.chooseDomain(this.project, "buy", "bloom-shop.com").status());
+		assertEquals(List.of("Publish at https://bloom-shop.com"), this.git("log", "-1", "--format=%s"));
+
+		// Carried on, so it goes live with its first try
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(Arrays.asList("null", "unbought.com", "brought.com brought", "bloom-shop.com", "null"), asked);
 	}
 
 	@Test

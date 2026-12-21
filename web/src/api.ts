@@ -490,6 +490,43 @@ async function base64(file: Blob): Promise<string> {
   return btoa(binary);
 }
 
+// Where the application is found: a domain bought through AWS, one the person
+// has, or the address AWS gives
+export type DomainChoiceKind = 'buy' | 'bring' | 'none';
+
+export interface DomainChosen {
+  status: 'ready' | 'cloudfront' | 'not_bought' | 'name_servers';
+  domain?: string;
+  address?: string;
+  nameServers: string[];
+}
+
+// The domain could not be chosen. The reason says why
+export class DomainRefused extends Error {
+  constructor(readonly reason: string) {
+    super(`The domain was not chosen (${reason})`);
+  }
+}
+
+// Chooses where the application is found, kept with its code
+export async function chooseDomain(choice: DomainChoiceKind, domain: string): Promise<DomainChosen> {
+  const response = await fetch('/api/release/domain', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ choice, domain })
+  });
+  if (!response.ok) {
+    let answer: { reason?: string } = {};
+    try {
+      answer = await response.json();
+    } catch {
+      // The reason is not known
+    }
+    throw new DomainRefused(answer.reason ?? 'failed');
+  }
+  return (await response.json()) as DomainChosen;
+}
+
 // Saves a secret typed, or a file given, straight to the person's AWS account
 export async function provideSecret(need: SecretNeed, given: { secret?: string; file?: Blob }): Promise<void> {
   const body: Record<string, string> = { component: need.component, need: need.id };

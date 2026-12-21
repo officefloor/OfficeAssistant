@@ -425,6 +425,56 @@ public class ReleaseLogic {
 		}
 	}
 
+	/**
+	 * Answers <code>POST /api/release/domain</code>: the person chose where the
+	 * application is found, <code>{"choice":"buy","domain":"bloom-shop.com"}</code>,
+	 * with <code>bring</code> for a domain they have, or <code>none</code> for
+	 * AWS's own address. Answers its <code>status</code>: <code>ready</code>
+	 * with its <code>address</code>, <code>cloudfront</code>,
+	 * <code>not_bought</code>, as the AWS window shows where to buy it, or
+	 * <code>name_servers</code> with the <code>nameServers</code> to set where it
+	 * was bought. Else its fixed reason: <code>not_valid</code>,
+	 * <code>not_needed</code>, <code>not_connected</code> or
+	 * <code>failed</code>.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void chooseDomain(ServerHttpConnection connection) throws IOException {
+		Path folder = Projects.get().activeFolder();
+		if (folder == null) {
+			AiSessionLogic.writeJson(connection, 409, Map.of("reason", Release.NOT_NEEDED));
+			return;
+		}
+		String choice;
+		String domain;
+		try {
+			tools.jackson.databind.JsonNode body = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			choice = body.path("choice").asString("");
+			domain = body.path("domain").asString("");
+		} catch (JacksonException ex) {
+			AiSessionLogic.writeJson(connection, 400, Map.of("reason", Release.NOT_VALID));
+			return;
+		}
+		Release.Live.Domain chosen = Release.get().chooseDomain(folder, choice, domain);
+		switch (chosen.status()) {
+		case Release.DOMAIN_READY, Release.DOMAIN_CLOUDFRONT, Release.DOMAIN_NOT_BOUGHT, Release.DOMAIN_NAME_SERVERS -> {
+			Map<String, Object> answer = new java.util.LinkedHashMap<>();
+			answer.put("status", chosen.status());
+			if (chosen.domain() != null) {
+				answer.put("domain", chosen.domain());
+			}
+			if (chosen.address() != null) {
+				answer.put("address", chosen.address());
+			}
+			answer.put("nameServers", chosen.nameServers());
+			AiSessionLogic.writeJson(connection, 200, answer);
+		}
+		case Release.NOT_VALID -> AiSessionLogic.writeJson(connection, 400, Map.of("reason", Release.NOT_VALID));
+		default -> AiSessionLogic.writeJson(connection, 409, Map.of("reason", chosen.status()));
+		}
+	}
+
 	private static void reason(ServerHttpConnection connection, int status, Release.Status reason)
 			throws IOException {
 		AiSessionLogic.writeJson(connection, status, Map.of("reason", lower(reason)));

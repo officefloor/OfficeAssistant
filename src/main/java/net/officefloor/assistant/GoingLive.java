@@ -49,6 +49,13 @@ public class GoingLive implements Release.Live {
 	public static final String LIVE_VARIABLE = "OFFICEASSISTANT_LIVE_ADDRESS";
 
 	/**
+	 * Environment variable giving a stand in DNS server, such as
+	 * <code>dns://officeassistant-pipeline:5353</code>, answering the name servers
+	 * of a domain brought, as it is not real. Used only with AWS Emulator.
+	 */
+	public static final String DNS_VARIABLE = "OFFICEASSISTANT_DNS_SERVER";
+
+	/**
 	 * Readies the narrow sign in with the narrow role, as
 	 * {@link AwsConnection#narrow(String)}.
 	 */
@@ -633,6 +640,53 @@ public class GoingLive implements Release.Live {
 		}
 		System.err.println("The secret could not be saved: " + status);
 		return new Saved(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, null);
+	}
+
+	/**
+	 * Route 53's registration of a domain, where the person buys one.
+	 */
+	static final String REGISTER_DOMAIN_PAGE = "https://us-east-1.console.aws.amazon.com/route53/domains/home#/DomainSearch";
+
+	@Override
+	public Domain domain(Path folder, String domain, boolean bring) {
+		if (!this.isConnected()) {
+			return new Domain(Release.NOT_CONNECTED, null, null, java.util.List.of());
+		}
+		Map<String, String> properties = new java.util.HashMap<>(this.properties);
+		String dns = System.getenv(DNS_VARIABLE);
+		if (!this.properties.isEmpty() && (dns != null) && !dns.isBlank()) {
+			// Only a stand in for AWS has a stand in for DNS
+			properties.put("officebuild.dnsServer", dns.strip());
+		}
+		OfficeBuildTools.Outcome outcome = run(folder, (domain == null) ? "Reading the domain" : "Choosing the domain",
+				(tools) -> tools.domain(domain, bring, null, properties, GoingLive::progress));
+		String status = status(outcome);
+		if (outcome == null) {
+			return new Domain(Release.FAILED, null, null, java.util.List.of());
+		}
+		java.util.Map<String, Object> details = outcome.getDetails();
+		java.util.List<String> servers = new java.util.ArrayList<>();
+		if (details.get("nameServers") instanceof java.util.List<?> listed) {
+			listed.forEach((server) -> servers.add(String.valueOf(server)));
+		}
+		String named = (details.get("domain") instanceof String text) ? text : null;
+		String address = (details.get("address") instanceof String text) ? text : null;
+		if (java.util.Set.of(Release.DOMAIN_READY, Release.DOMAIN_CLOUDFRONT, Release.DOMAIN_NOT_CHOSEN,
+				Release.DOMAIN_NOT_BOUGHT, Release.DOMAIN_NAME_SERVERS, Release.NOT_VALID).contains(status)) {
+			return new Domain(status, named, address, java.util.List.copyOf(servers));
+		}
+		System.err.println("The domain could not be chosen: " + message(outcome));
+		return new Domain(this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED, named, null,
+				java.util.List.of());
+	}
+
+	@Override
+	public void showDomainPurchase(String domain) {
+		if (!this.properties.isEmpty()) {
+			// AWS Emulator has no console
+			return;
+		}
+		WebWindow.get().openPage(REGISTER_DOMAIN_PAGE);
 	}
 
 	@Override

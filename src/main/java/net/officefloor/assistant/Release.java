@@ -499,6 +499,45 @@ public class Release {
 	public static final String CHECKING_SECRETS = "checking_secrets";
 
 	/**
+	 * What is being done while OfficeAssistant reads the domain the application
+	 * is published at.
+	 */
+	public static final String CHECKING_DOMAIN = "checking_domain";
+
+	/**
+	 * Reason going live pauses at the first release, for the person to choose
+	 * the domain the application is published at, before any plug in is set up,
+	 * as a plug in such as Google's sign in names the address.
+	 */
+	public static final String DOMAIN_NEEDED = "domain_needed";
+
+	/**
+	 * The domain is kept, or AWS's own address chosen.
+	 */
+	public static final String DOMAIN_READY = "ready";
+
+	/**
+	 * AWS's own address, from CloudFront, is chosen.
+	 */
+	public static final String DOMAIN_CLOUDFRONT = "cloudfront";
+
+	/**
+	 * No domain was ever chosen.
+	 */
+	public static final String DOMAIN_NOT_CHOSEN = "not_chosen";
+
+	/**
+	 * A domain to buy through Route 53 is not bought yet.
+	 */
+	public static final String DOMAIN_NOT_BOUGHT = "not_bought";
+
+	/**
+	 * A domain the person brings waits for its name servers to be set where it
+	 * was bought.
+	 */
+	public static final String DOMAIN_NAME_SERVERS = "name_servers";
+
+	/**
 	 * Reason going live pauses, as a service outside AWS, such as Google's sign
 	 * in, needs setting up, so its secret is given straight to AWS.
 	 */
@@ -886,6 +925,50 @@ public class Release {
 		 */
 		default Saved provideSecret(Path folder, String component, String need, String secret, Path file) {
 			return new Saved(Release.FAILED, null);
+		}
+
+		/**
+		 * The domain the application is published at.
+		 *
+		 * @param status      {@link Release#DOMAIN_READY},
+		 *                    {@link Release#DOMAIN_CLOUDFRONT},
+		 *                    {@link Release#DOMAIN_NOT_CHOSEN},
+		 *                    {@link Release#DOMAIN_NOT_BOUGHT},
+		 *                    {@link Release#DOMAIN_NAME_SERVERS},
+		 *                    {@link Release#NOT_VALID},
+		 *                    {@link Release#NOT_CONNECTED} or
+		 *                    {@link Release#FAILED}.
+		 * @param domain      Domain, or <code>null</code>.
+		 * @param address     Address it is published at, once ready, else
+		 *                    <code>null</code>.
+		 * @param nameServers Name servers to set where it was bought, for
+		 *                    {@link Release#DOMAIN_NAME_SERVERS}, else none.
+		 */
+		record Domain(String status, String domain, String address, List<String> nameServers) {
+		}
+
+		/**
+		 * Reads or chooses the domain the application is published at, kept with
+		 * the code. By default AWS's own address is kept.
+		 *
+		 * @param folder Folder of the project.
+		 * @param domain Domain to choose, <code>none</code> for AWS's own
+		 *               address, or <code>null</code> to read the one kept.
+		 * @param bring  Whether the person brings the domain, bought elsewhere.
+		 * @return {@link Domain}.
+		 */
+		default Domain domain(Path folder, String domain, boolean bring) {
+			return new Domain(Release.DOMAIN_CLOUDFRONT, null, null, List.of());
+		}
+
+		/**
+		 * Shows the person where to buy a domain, Route 53's registration, in the
+		 * AWS window.
+		 *
+		 * @param domain Domain to buy.
+		 */
+		default void showDomainPurchase(String domain) {
+			// Nothing to show
 		}
 
 		/**
@@ -1844,7 +1927,8 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, SECRETS_NEEDED);
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, DOMAIN_NEEDED,
+			SECRETS_NEEDED);
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -3581,6 +3665,19 @@ public class Release {
 			}
 		}
 
+		// The domain chosen first, as a plug in set up next names the address
+		this.doing(CHECKING_DOMAIN);
+		Live.Domain domain = this.live.domain(folder, null, false);
+		if (NOT_CONNECTED.equals(domain.status())) {
+			return this.waitFor(folder, from, status, NOT_CONNECTED);
+		} else if (DOMAIN_NOT_CHOSEN.equals(domain.status())) {
+			this.guide(project, DOMAIN_INSTRUCTION);
+			return this.waitFor(folder, from, status, DOMAIN_NEEDED);
+		} else if (!DOMAIN_READY.equals(domain.status()) && !DOMAIN_CLOUDFRONT.equals(domain.status())) {
+			// The hosting keeps AWS's own address should none be kept
+			System.err.println("The domain could not be read: " + domain.status());
+		}
+
 		// Each service outside AWS set up, its secret straight into AWS
 		this.doing(CHECKING_SECRETS);
 		Live.Secrets secrets = this.live.secrets(folder);
@@ -3786,6 +3883,58 @@ public class Release {
 	 * @param missing Each {@link Live.Need} missing.
 	 * @return Instruction.
 	 */
+	static final String DOMAIN_INSTRUCTION = "Going live paused at the first release, for the person to choose where"
+			+ " their application is found on the internet, before anything else is set up, as services such as"
+			+ " Google's sign in name its address. OfficeAssistant's page offers three choices: buy a domain through"
+			+ " AWS, which costs a yearly fee AWS shows before they buy it in the AWS window; use a domain they"
+			+ " already have, whose name servers they then set where they bought it, which can take hours to take"
+			+ " effect; or keep the address AWS gives, which costs nothing and can be changed later. Explain the choices"
+			+ " in plain words and help them decide, such as the name to choose. They choose on the page, then press"
+			+ " Continue release. If you told them before, say it briefly. Change nothing in the project, and nothing"
+			+ " in AWS. " + NARRATE;
+
+	/**
+	 * Chooses the domain the application is published at, while going live is
+	 * paused for it, and commits it with the code.
+	 *
+	 * @param folder Folder of the project.
+	 * @param choice <code>buy</code>, <code>bring</code> or <code>none</code>
+	 *               for AWS's own address.
+	 * @param domain Domain to buy or bring, else ignored.
+	 * @return {@link Live.Domain}, {@link #NOT_NEEDED} as its status when not
+	 *         paused for it.
+	 */
+	public Live.Domain chooseDomain(Path folder, String choice, String domain) {
+		Live.Domain none = new Live.Domain(NOT_NEEDED, null, null, List.of());
+		try {
+			Paused paused = paused(folder);
+			if ((paused == null) || (paused.stage() != Stage.GOING_LIVE) || !DOMAIN_NEEDED.equals(paused.reason())) {
+				return none;
+			}
+			Git git = new Git(folder);
+			boolean isNone = "none".equals(choice);
+			if (!isNone && !"buy".equals(choice) && !"bring".equals(choice)) {
+				return new Live.Domain(NOT_VALID, null, null, List.of());
+			}
+			String given = isNone ? "none" : ((domain == null) ? "" : domain.trim());
+			if (given.isEmpty()) {
+				return new Live.Domain(NOT_VALID, null, null, List.of());
+			}
+			Live.Domain chosen = this.live.domain(folder, given, "bring".equals(choice));
+			if (DOMAIN_NOT_BOUGHT.equals(chosen.status())) {
+				this.live.showDomainPurchase(chosen.domain());
+			} else if ((DOMAIN_READY.equals(chosen.status()) || DOMAIN_CLOUDFRONT.equals(chosen.status()))
+					&& !git.isClean()) {
+				git.commitAll(DOMAIN_READY.equals(chosen.status()) ? "Publish at " + chosen.address()
+						: "Publish at the address AWS gives", this.author(Person.OFFICEASSISTANT));
+			}
+			return chosen;
+		} catch (Git.GitException ex) {
+			System.err.println("The domain could not be chosen: " + ex.getMessage());
+			return new Live.Domain(FAILED, null, null, List.of());
+		}
+	}
+
 	static String secretsInstruction(List<Live.Need> missing) {
 		StringBuilder needs = new StringBuilder();
 		for (Live.Need need : missing) {
@@ -5589,7 +5738,9 @@ public class Release {
 			return keeps;
 		}
 		List<String> endpoints = endpoints(folder);
-		if (!isAttacked(report, endpoints, seedUsers(folder))
+		// With no way of signing in, nobody is signed in to attack as
+		Map<String, Set<String>> users = isSigningIn(folder) ? seedUsers(folder) : Map.of();
+		if (!isAttacked(report, endpoints, users)
 				|| !isMade(report, endpoints, requests(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE)))) {
 			return NOT_ATTACKED;
 		}
@@ -5733,6 +5884,28 @@ public class Release {
 			System.err.println("The seed users could not be read: " + ex.getMessage());
 		}
 		return users;
+	}
+
+	/**
+	 * Determines whether the application running has a way of signing in a seed
+	 * user, as OfficeBuild's <code>run</code> describes it in its
+	 * <code>signIns</code>. Not known is taken as signing in, so every role is
+	 * still attacked.
+	 *
+	 * @param folder Project's folder.
+	 * @return <code>false</code> only when the run lists no sign in.
+	 */
+	static boolean isSigningIn(Path folder) {
+		try {
+			String module = net.officefloor.build.mcp.Project.find(folder).getModule();
+			Path run = folder.resolve(module).normalize().resolve("target").resolve("officebuild").resolve("run")
+					.resolve(Application.RUN_FILE);
+			JsonNode described = Files.isRegularFile(run) ? read(run) : null;
+			JsonNode signIns = (described == null) ? null : described.path("signIns");
+			return (signIns == null) || !signIns.isArray() || !signIns.isEmpty();
+		} catch (Exception ex) {
+			return true;
+		}
 	}
 
 	/**

@@ -6,8 +6,12 @@ import {
   fetchAdministratorWays,
   openAdministratorSignIn,
   type AdministratorWay,
+  chooseDomain,
   chooseRegion,
   connectAws,
+  DomainRefused,
+  type DomainChoiceKind,
+  type DomainChosen,
   fetchAws,
   fetchSecrets,
   makeAwsAdministrator,
@@ -350,6 +354,140 @@ function SignInAdministrator({ way, onAdded }: { way: AdministratorWay; onAdded:
         <>
           <p className="detail">Adding you as an administrator of your live application…</p>
           <div className="progress-track" role="progressbar" aria-label="Adding your administrator">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {problem && <p className="detail problem">{problem}</p>}
+    </div>
+  );
+}
+
+// How often a domain the person brings is checked for its name servers
+const NAME_SERVERS_CHECK_MS = 60_000;
+
+// The words for a domain that could not be chosen
+export function domainRefused(reason: string | null): string {
+  switch (reason) {
+    case 'not_valid':
+      return 'Give a domain name such as bloom-shop.com, without https:// or anything after it.';
+    case 'not_connected':
+      return 'Your AWS sign in ended. Sign in to AWS again, then try again.';
+    case 'not_needed':
+      return 'Your release is not waiting for a domain now.';
+    default:
+      return 'That could not be done. Try again.';
+  }
+}
+
+// Going live paused at the first release for the person to choose where their
+// application is found: a domain bought through AWS, one they have, or the
+// address AWS gives
+export function DomainChoice() {
+  const [kind, setKind] = useState<DomainChoiceKind | null>(null);
+  const [domain, setDomain] = useState('');
+  const [chosen, setChosen] = useState<DomainChosen | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const choose = useMutation({
+    mutationFn: (given: { kind: DomainChoiceKind; domain: string }) => chooseDomain(given.kind, given.domain),
+    onSuccess: (answer) => {
+      setChosen(answer);
+      setProblem(null);
+    },
+    onError: (error) => setProblem(domainRefused(error instanceof DomainRefused ? error.reason : null))
+  });
+
+  // A domain brought is checked again by itself, until its name servers are set
+  const waiting = chosen?.status === 'name_servers';
+  useEffect(() => {
+    if (!waiting || kind === null) {
+      return undefined;
+    }
+    const timer = setInterval(() => choose.mutate({ kind, domain }), NAME_SERVERS_CHECK_MS);
+    return () => clearInterval(timer);
+  }, [waiting, kind, domain]);
+
+  const pick = (next: DomainChoiceKind) => {
+    setKind(next);
+    setChosen(null);
+    setProblem(null);
+    if (next === 'none') {
+      choose.mutate({ kind: next, domain: '' });
+    }
+  };
+  if (chosen?.status === 'ready' || chosen?.status === 'cloudfront') {
+    return (
+      <div className="domain-choice">
+        <p className="detail domain-chosen">
+          {chosen.status === 'ready'
+            ? `Your application will be found at ${chosen.address}. Press Continue release.`
+            : 'Your application will be found at the address AWS gives. Press Continue release.'}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className="domain-choice">
+      <div className="ai-options">
+        <button type="button" aria-pressed={kind === 'buy'} onClick={() => pick('buy')}>Buy a domain through AWS</button>
+        <button type="button" aria-pressed={kind === 'bring'} onClick={() => pick('bring')}>Use a domain I have</button>
+        <button type="button" aria-pressed={kind === 'none'} onClick={() => pick('none')}>Keep the address AWS gives</button>
+      </div>
+      <p className="detail domain-costs">
+        A domain bought through AWS costs a yearly fee, which AWS shows before you buy it. For a domain bought
+        through AWS or one you have, keeping its records in AWS costs up to 50 US cents a month. The address AWS gives
+        costs nothing, and you can change to your own domain later.
+      </p>
+      {(kind === 'buy' || kind === 'bring') && (
+        <form
+          className="domain-field"
+          onSubmit={(event) => {
+            event.preventDefault();
+            choose.mutate({ kind, domain });
+          }}
+        >
+          <label>
+            Domain name{' '}
+            <input
+              type="text"
+              value={domain}
+              placeholder="bloom-shop.com"
+              onChange={(event) => {
+                setDomain(event.target.value);
+                setChosen(null);
+              }}
+              autoComplete="off"
+            />
+          </label>
+          <button type="submit" disabled={choose.isPending || domain.trim() === ''}>
+            {chosen?.status === 'not_bought' ? 'Check again' : 'Use it'}
+          </button>
+        </form>
+      )}
+      {chosen?.status === 'not_bought' && (
+        <p className="detail">
+          {chosen.domain} is not bought yet. Buy it in the web window that has opened, where AWS shows what it costs each
+          year. Once bought, press Check again.
+        </p>
+      )}
+      {waiting && (
+        <>
+          <p className="detail">
+            Where you bought {chosen?.domain}, set its name servers to these four. It can take a few hours to take
+            effect. OfficeAssistant checks by itself, so you can leave this open.
+          </p>
+          <ul className="name-servers">
+            {chosen?.nameServers.map((server) => <li key={server}>{server}</li>)}
+          </ul>
+          <div className="progress-track" role="progressbar" aria-label="Waiting for the name servers">
+            <div className="progress-fill" />
+          </div>
+        </>
+      )}
+      {choose.isPending && !waiting && (
+        <>
+          <p className="detail">Checking your domain in your AWS account…</p>
+          <div className="progress-track" role="progressbar" aria-label="Checking your domain">
             <div className="progress-fill" />
           </div>
         </>

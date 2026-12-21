@@ -1,0 +1,3 @@
+chooseDomain:
+  class: net.officefloor.assistant.ReleaseLogic
+  method: chooseDomain

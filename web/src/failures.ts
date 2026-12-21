@@ -162,6 +162,9 @@ const PAUSED: Record<string, string> = {
   in_aws: 'Your application could not be put live, as something in your AWS account needs changing. '
     + 'Your AI has looked into why, and said what to change. Make those changes in the web window, '
     + 'then press Try again. Your change is kept.',
+  domain_needed: 'Choose where your application is found on the internet. You can buy a domain name through AWS, '
+    + 'use one you already have, or keep the address AWS gives, which costs nothing and can be changed later. '
+    + 'Your AI can help you choose. Once chosen, press Continue release.',
   secrets_needed: 'Your application uses a service outside AWS that needs setting up for its release, such as signing in '
     + 'with Google. Your AI is guiding you through it in the web window. Give each secret below, which is saved '
     + 'straight to your AWS account and never seen by your AI, then press Continue release.',
@@ -180,7 +183,8 @@ export function carryOnWords(status: unknown): string {
   } else if (status === 'set_up_failed' || status === 'in_aws') {
     return 'Try again';
   }
-  return typeof status === 'string' && (PAUSED_FOR_AWS.has(status) || status === 'secrets_needed')
+  return typeof status === 'string'
+    && (PAUSED_FOR_AWS.has(status) || status === 'secrets_needed' || status === 'domain_needed')
     ? 'Continue release'
     : 'Carry on';
 }

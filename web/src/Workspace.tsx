@@ -38,7 +38,7 @@ import {
   askAdvice,
   AdviceRefused,
 } from './api';
-import { Administrators, ConnectAws, GoingLive, ServicesSetUp } from './GoingLive';
+import { Administrators, ConnectAws, DomainChoice, GoingLive, ServicesSetUp } from './GoingLive';
 import {
   answerFailure,
   applicationFailure,
@@ -217,6 +217,7 @@ const RELEASE_DOING: Record<string, string> = {
   checking_again: 'A test did not pass, so checking once more, in case it was only a hiccup…',
   starting: 'Starting your application, to check it is safe from attack…',
   checking_account: 'Checking your AWS account is ready for your application…',
+  checking_domain: 'Checking where your application is found on the internet…',
   checking_secrets: 'Checking the services your application uses outside AWS are set up…',
   reading_live: 'Reading what is live in your AWS account, so nothing already there is changed…',
   deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
@@ -1285,6 +1286,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           {releasing && release?.outcome === 'paused' && (
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
+              {release.status === 'domain_needed' && <DomainChoice />}
               {release.status === 'secrets_needed' && <ServicesSetUp />}
               {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
                 <p className="detail">

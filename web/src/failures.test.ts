@@ -41,6 +41,8 @@ describe('a release paused for the AWS account', () => {
     expect(carryOnWords('in_aws')).toBe('Try again');
     expect(releasePaused('secrets_needed')).toContain('never seen by your AI');
     expect(carryOnWords('secrets_needed')).toBe('Continue release');
+    expect(releasePaused('domain_needed')).toContain('keep the address AWS gives');
+    expect(carryOnWords('domain_needed')).toBe('Continue release');
     expect(releasePaused('operations_newer')).toContain('Start OfficeAssistant again');
     expect(carryOnWords('operations_newer')).toBe('Carry on');
   });
