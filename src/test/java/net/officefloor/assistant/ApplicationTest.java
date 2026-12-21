@@ -265,6 +265,20 @@ public class ApplicationTest {
 	}
 
 	@Test
+	public void startedAgainWhenNoLongerAnswering() throws Exception {
+		this.letGo.countDown();
+		this.application.start(TRYING, "version 1");
+		this.await(() -> this.application.view().state(), "running");
+
+		// Stopped with OfficeBuild's MCP server, as it starts again, before seen to stop
+		this.isAnswering = false;
+		this.application.start(TRYING, "version 1");
+		this.await(() -> this.happened.stream().filter((each) -> each.startsWith("run ")).count(), 2L);
+		this.isAnswering = true;
+		this.await(() -> this.application.view().state(), "running");
+	}
+
+	@Test
 	public void closedOnceBuilt() throws Exception {
 		this.letGo.countDown();
 		this.application.start(TRYING);

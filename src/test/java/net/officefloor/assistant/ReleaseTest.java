@@ -707,6 +707,17 @@ public class ReleaseTest {
 				List.of("I could not write any.", "I could not write any.", "I could not write any."), 0),
 				this.release.view(this.project, PROJECT));
 		this.assertAsItWas();
+
+		// Started again, so why it went back is still said, until the next release
+		Release again = this.release();
+		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NO_TESTS, "I could not write any.", null,
+				List.of(), 0), again.view(this.project, PROJECT));
+		assertTrue(java.nio.file.Files.isRegularFile(this.project.resolve(".git").resolve(Release.ENDED_FILE)));
+		this.release = again;
+		this.ai = (instruction) -> new Release.Turn(null, "Done.");
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT));
+		assertFalse(java.nio.file.Files.exists(this.project.resolve(".git").resolve(Release.ENDED_FILE)),
+				"Forgotten as the next starts");
 	}
 
 	@Test
@@ -736,11 +747,39 @@ public class ReleaseTest {
 			return new Release.Turn(null, "Done.");
 		};
 		this.releaseAll();
-		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
-		assertEquals(3, this.checked.get(), "The tests already there still pass");
+		Release.View live = this.release.view(this.project, PROJECT);
+		assertEquals("live", live.outcome());
+		// Started again, it is still live, as the person last saw it
+		Release.View again = this.release().view(this.project, PROJECT);
+		assertEquals(List.of(live.run(), "live", live.stage()), List.of(again.run(), again.outcome(), again.stage()));
+		assertEquals(2, this.checked.get(), "The tests already there still pass, the security stage changing nothing");
 		assertTrue(this.checkedBefore.isEmpty(), "No new test to check");
 		assertEquals("{ \"version\": 1, \"reason\": \"looks_only\" }", this.read("changes/" + ID + "/tests.json"),
 				"Kept with the change");
+	}
+
+	@Test
+	public void checksNotAgainWhenTheSecurityStageChangesNoCode() throws Exception {
+		this.passStages();
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		// Its report is only in the change's folder, so the code is as clean code checked it
+		assertEquals(List.of(false, true), this.qualities, "Checked in the tests stage, then by clean code");
+		assertTrue(this.read("changes/" + ID + "/quality.json").contains("measured"), "Measured all the same");
+	}
+
+	@Test
+	public void checksAgainWhenTheSecurityStageFixesTheCode() throws Exception {
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			if (instruction.contains("the security stage")) {
+				this.write("src/orders.ts", "orders, made safe\n");
+			}
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of(false, true, true), this.qualities, "Its fix is checked");
 	}
 
 	@Test

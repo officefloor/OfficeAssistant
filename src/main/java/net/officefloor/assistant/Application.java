@@ -509,6 +509,15 @@ public class Application {
 			}
 			return;
 		}
+		// Running as it was only while it still answers, as starting OfficeBuild's
+		// MCP server again stops the application it ran
+		String runningAt;
+		synchronized (this) {
+			runningAt = ((this.state == State.RUNNING) && (version != null) && version.equals(this.version))
+					? this.address
+					: null;
+		}
+		boolean isStillRunning = (runningAt != null) && this.runner.isAnswering(runningAt);
 		long number;
 		synchronized (this) {
 			if ((this.state == State.STARTING) && trying.equals(this.startingFor)) {
@@ -516,7 +525,7 @@ public class Application {
 				// project is renamed as the turn ends
 				return;
 			}
-			if ((this.state == State.RUNNING) && (version != null) && version.equals(this.version)) {
+			if (isStillRunning && (this.state == State.RUNNING) && version.equals(this.version)) {
 				// Nothing was changed or built in the turn, so it runs as the
 				// person, and the AI, left it
 				return;

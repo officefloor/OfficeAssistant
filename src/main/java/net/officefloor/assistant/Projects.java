@@ -298,6 +298,23 @@ public class Projects {
 	}
 
 	/**
+	 * Whether a folder of the work folder is a Git repository, so is a project
+	 * even while its files are being changed, such as its <code>pom.xml</code>
+	 * missing for a moment. Then no project is seeded in its place.
+	 */
+	private boolean isAnyRepository() {
+		if (!Files.isDirectory(this.work)) {
+			return false;
+		}
+		try (Stream<Path> folders = Files.list(this.work)) {
+			return folders.anyMatch((folder) -> Seeding.isValidName(folder.getFileName().toString())
+					&& Files.isDirectory(folder.resolve(".git")));
+		} catch (IOException ex) {
+			return false;
+		}
+	}
+
+	/**
 	 * <p>
 	 * Obtains the projects, for the page.
 	 * <p>
@@ -308,7 +325,7 @@ public class Projects {
 	 */
 	public synchronized View view() {
 		List<String> projects = this.list();
-		if (projects.isEmpty() && (this.seeding == null) && (this.failure == null)) {
+		if (projects.isEmpty() && (this.seeding == null) && (this.failure == null) && !this.isAnyRepository()) {
 			this.startSeeding(DEFAULT_NAME);
 		}
 		String active = this.active(projects);

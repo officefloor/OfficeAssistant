@@ -112,6 +112,32 @@ public class McpProcessTest {
 		}
 	}
 
+	@Test
+	public void stopsWhatTheServerLeftRunning(@org.junit.jupiter.api.io.TempDir java.nio.file.Path temp)
+			throws Exception {
+		// A stand in for the MCP server that, once stopped, leaves the application it ran
+		java.nio.file.Path child = temp.resolve("child");
+		java.nio.file.Path server = temp.resolve("mcp");
+		java.nio.file.Files.writeString(server,
+				"#!/bin/sh\nsleep 60 &\necho $! > '" + child + "'\nexec sleep 60\n");
+		server.toFile().setExecutable(true);
+		java.nio.file.Path shop = java.nio.file.Files.createDirectories(temp.resolve("shop"));
+		McpProcess process = new McpProcess(server.toString());
+		process.startTimeout = Duration.ofMillis(50);
+		process.workIn(shop);
+		long until = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+		while ((!java.nio.file.Files.exists(child) || java.nio.file.Files.readString(child).isBlank())
+				&& (System.nanoTime() < until)) {
+			Thread.sleep(20);
+		}
+		ProcessHandle application = ProcessHandle.of(Long.parseLong(java.nio.file.Files.readString(child).strip()))
+				.orElseThrow();
+		assertTrue(application.isAlive());
+
+		process.stop();
+		assertFalse(application.isAlive(), "Stopped with the server, so its port is free for the next run");
+	}
+
 	private static int freePort() {
 		try (ServerSocket socket = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
 			return socket.getLocalPort();

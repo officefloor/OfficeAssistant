@@ -28,6 +28,7 @@ import {
   AiRefused,
   ReleaseRefused,
   type HeldRelease,
+  type Release,
   type LargeChange,
   type Review,
   VoiceProblem,
@@ -480,6 +481,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const costs = useQuery({ queryKey: ['awsCosts'], queryFn: fetchAwsCosts, refetchInterval: 10000 }).data;
   // The run seen running, so its end is shown once, and not again on reloading
   const releaseSeen = useRef(0);
+  const releaseOpened = useRef(false);
   // The stage the run was seen in, so its end says what to do next
   const releaseSeenStage = useRef<string | null>(null);
   // Under way: running, paused for the person, or going back as cancelled
@@ -546,6 +548,14 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     if (!release) {
       return;
     }
+    // As the page opens after a release went back, why is said again, without
+    // reading it aloud, until the next release starts
+    const isOpening = !releaseOpened.current;
+    releaseOpened.current = true;
+    if (isOpening && release.run !== 0 && release.outcome === 'went_back' && stage === 'prototyping') {
+      showWentBack(release, false);
+      return;
+    }
     if (release.outcome === 'running' || release.outcome === 'paused' || release.outcome === 'needs_aws'
       || release.outcome === 'cancelling') {
       releaseSeen.current = release.run;
@@ -589,19 +599,23 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       }
     }
     if (release.outcome === 'went_back') {
-      const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
-      // What the AI said is already in the conversation
-      if (release.message && !(release.said ?? []).includes(release.message.trim())) {
-        shown.push({ key: String(nextKey.current++), kind: 'answer', text: release.message });
-      }
-      setEntries((current) => [...current, ...shown]);
-      if (isReadingAloud()) {
-        following.current = true;
-        const last = shown[shown.length - 1].key;
-        say(shown.map((entry) => entry.text).join(' '), followReading(() => shownEntries.current.get(last)));
-      }
+      showWentBack(release, true);
     }
   }, [release?.run, release?.outcome]);
+
+  // Why the release went back, then what the AI said of it, unless already in the conversation
+  const showWentBack = (release: Release, isRead: boolean) => {
+    const shown: Entry[] = [{ key: String(nextKey.current++), kind: 'error', text: releaseFailure(release.stage, release.status) }];
+    if (release.message && !(release.said ?? []).includes(release.message.trim())) {
+      shown.push({ key: String(nextKey.current++), kind: 'answer', text: release.message });
+    }
+    setEntries((current) => [...current, ...shown]);
+    if (isRead && isReadingAloud()) {
+      following.current = true;
+      const last = shown[shown.length - 1].key;
+      say(shown.map((entry) => entry.text).join(' '), followReading(() => shownEntries.current.get(last)));
+    }
+  };
 
   // Back to prototyping, OfficeBuild's tools were started again to build
   // without tests, so the conversation carries on in a new session that uses

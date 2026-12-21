@@ -249,31 +249,23 @@ export function noTestsReason(reason: unknown): string {
   return typeof reason === 'string' && Object.hasOwn(NO_TESTS, reason) ? NO_TESTS[reason] : 'No test was needed.';
 }
 
+// Why a release could not be started, by its fixed reason
+const REFUSED: Record<string, string> = {
+  not_prototyping: 'There is no change to release yet.',
+  not_reviewed: 'Your fix is still being made or checked. Press Looks good, release once it is ready.',
+  release_deploying: 'Another change is going live right now. Press Release again once it is live.',
+  syncing: 'What went live meanwhile is being brought into your change. Press Release again in a moment.',
+  joining: 'Your AI is still joining your change with what went live. Try it once it is done, then press Release again.',
+  removing_from_aws: 'Your application is being removed from AWS. Press Release again once it is done.',
+  not_connected: 'Releasing first reads what is live in your AWS account, so nothing already there is changed. '
+    + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.'
+};
+
 // The words for a release that could not be started
 export function releaseRefused(reason: unknown): string {
-  if (reason === 'not_prototyping') {
-    return 'There is no change to release yet.';
-  }
-  if (reason === 'not_reviewed') {
-    return 'Your fix is still being made or checked. Press Looks good, release once it is ready.';
-  }
-  if (reason === 'release_deploying') {
-    return 'Another change is going live right now. Press Release again once it is live.';
-  }
-  if (reason === 'syncing') {
-    return 'What went live meanwhile is being brought into your change. Press Release again in a moment.';
-  }
-  if (reason === 'joining') {
-    return 'Your AI is still joining your change with what went live. Try it once it is done, then press Release again.';
-  }
-  if (reason === 'removing_from_aws') {
-    return 'Your application is being removed from AWS. Press Release again once it is done.';
-  }
-  if (reason === 'not_connected') {
-    return 'Releasing first reads what is live in your AWS account, so nothing already there is changed. '
-      + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.';
-  }
-  return 'Your change could not be released. Try again.';
+  return typeof reason === 'string' && Object.hasOwn(REFUSED, reason)
+    ? REFUSED[reason]
+    : 'Your change could not be released. Try again.';
 }
 
 // Why an administrator was not added, by its fixed reason
@@ -410,3 +402,21 @@ export function gaveWords(names: string[]): string {
   }
   return `I gave you the files ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
 }
+
+// Every status that reaches the person, with its words, by where it is from.
+// The end to end tests check each is shown in at least one test. A release that
+// went back is given its whole message, as statuses of different stages share
+// their first words.
+export const WORDS: Record<string, Record<string, string>> = {
+  turn: REASONS,
+  application: APPLICATION,
+  release: Object.fromEntries(Object.keys(RELEASE).map((key) => {
+    const [stage, status] = key.split('/');
+    return [key, releaseFailure(stage, status)];
+  })),
+  paused: PAUSED,
+  noTests: NO_TESTS,
+  refused: REFUSED,
+  administrator: ADMINISTRATOR,
+  examples: EXAMPLES
+};

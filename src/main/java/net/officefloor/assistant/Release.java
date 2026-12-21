@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -97,6 +98,21 @@ public class Release {
 		 */
 		public String id() {
 			return this.name().toLowerCase(Locale.ROOT);
+		}
+
+		/**
+		 * Obtains the stage of a name.
+		 *
+		 * @param id Name, such as <code>clean_code</code>.
+		 * @return {@link Stage}, or <code>null</code> if none of the name.
+		 */
+		public static Stage of(String id) {
+			for (Stage stage : values()) {
+				if (stage.id().equals(id)) {
+					return stage;
+				}
+			}
+			return null;
 		}
 	}
 
@@ -2280,6 +2296,16 @@ public class Release {
 	private Checked lastChecked;
 
 	/**
+	 * The last check that passed, with the files it checked, only used by the
+	 * run. A check of the same files, the same way, passes at once, as nothing
+	 * it reads has changed.
+	 */
+	private record Passed(String files, boolean isQuality, String since, Checked checked) {
+	}
+
+	private Passed lastPassed;
+
+	/**
 	 * Findings the security stage's follow up names, only used by the run.
 	 */
 	private List<String> followUp = List.of();
@@ -2836,6 +2862,11 @@ public class Release {
 					}
 				} else if (!project.equals(this.project) || ((this.outcome != Outcome.WENT_BACK)
 						&& (this.outcome != Outcome.CANCELLED) && (this.outcome != Outcome.LIVE))) {
+					// Started again since it ended, so how is said still
+					if ((this.outcome == Outcome.NONE || !project.equals(this.project))
+							&& this.takeUpEnded(folder, project)) {
+						return this.current();
+					}
 					return new View(0, null, 0, Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null);
 				}
 			} else if (!project.equals(this.project)) {
@@ -2881,6 +2912,7 @@ public class Release {
 	 * Begins a run, returning what runs it.
 	 */
 	private Runnable begin(Path folder, String project, String id, Paused from, boolean carryOn) {
+		forgetEnded(folder);
 		this.prepare(project, from, carryOn);
 		return () -> this.release(folder, project, id, from, carryOn);
 	}
@@ -2890,6 +2922,7 @@ public class Release {
 	 * returning what runs it.
 	 */
 	private Runnable beginReview(Path folder, String project, String id, Paused from, boolean carryOn) {
+		forgetEnded(folder);
 		this.prepare(project, from, carryOn);
 		return () -> this.review(folder, project, id, from, carryOn);
 	}
@@ -3237,6 +3270,86 @@ public class Release {
 		// The release is over, so the web window given for it is the AI's again
 		this.live.handBack();
 		this.ended(outcome, stage, status);
+		this.keepEnded(folder);
+	}
+
+	/**
+	 * File, in the project's Git folder so never committed, keeping how the
+	 * latest release ended, such as why it went back, so OfficeAssistant
+	 * started again still says so, until the next release starts.
+	 */
+	static final String ENDED_FILE = "officeassistant-release.json";
+
+	/**
+	 * Outcomes of a release kept once it ends.
+	 */
+	private static final java.util.Set<Outcome> KEPT = java.util.EnumSet.of(Outcome.WENT_BACK, Outcome.CANCELLED,
+			Outcome.LIVE);
+
+	/**
+	 * Keeps how the latest release ended, or forgets it when it ended otherwise.
+	 */
+	private void keepEnded(Path folder) {
+		Path file = folder.resolve(".git").resolve(ENDED_FILE);
+		try {
+			View ended = this.current();
+			if (!KEPT.contains(this.outcome)) {
+				Files.deleteIfExists(file);
+				return;
+			}
+			Map<String, Object> kept = new LinkedHashMap<>();
+			kept.put("run", ended.run());
+			kept.put("outcome", this.outcome.name());
+			kept.put("stage", ended.stage());
+			kept.put("status", ended.status());
+			kept.put("message", ended.message());
+			Files.writeString(file, mapper.writeValueAsString(kept), StandardCharsets.UTF_8);
+		} catch (IOException | RuntimeException ex) {
+			System.err.println("How the release ended could not be kept: " + ex.getMessage());
+		}
+	}
+
+	/**
+	 * Takes up how the latest release ended, as OfficeAssistant starts again
+	 * having forgotten it.
+	 *
+	 * @return <code>true</code> if taken up.
+	 */
+	private boolean takeUpEnded(Path folder, String project) {
+		Path file = folder.resolve(".git").resolve(ENDED_FILE);
+		if (!Files.isRegularFile(file)) {
+			return false;
+		}
+		try {
+			JsonNode kept = mapper.readTree(Files.readString(file, StandardCharsets.UTF_8));
+			Stage stage = Stage.of(kept.path("stage").asString(null));
+			Outcome outcome = KEPT.stream().filter((each) -> each.name().equals(kept.path("outcome").asString(null)))
+					.findFirst().orElse(null);
+			if ((stage == null) || (outcome == null)) {
+				return false;
+			}
+			this.project = project;
+			this.run = Math.max(this.run, kept.path("run").asInt(0));
+			this.outcome = outcome;
+			this.stage = stage;
+			this.attempt = 0;
+			this.status = kept.path("status").asString(null);
+			this.message = kept.path("message").asString(null);
+			return true;
+		} catch (IOException | RuntimeException ex) {
+			return false;
+		}
+	}
+
+	/**
+	 * Forgets how the release before ended, as another starts.
+	 */
+	private static void forgetEnded(Path folder) {
+		try {
+			Files.deleteIfExists(folder.resolve(".git").resolve(ENDED_FILE));
+		} catch (IOException ex) {
+			// Kept, but a release under way is said in its place
+		}
 	}
 
 	/**
@@ -5329,10 +5442,10 @@ public class Release {
 			String base = git.mergeBase(Git.MAIN, "HEAD");
 			if (git.changed(base, TESTS, true).isEmpty()) {
 				// Only a change to how it looks, or its configuration, needs none
-				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked(false, null, null) : NO_TESTS;
+				return isNoTests(read(changeFolder.resolve(TESTS_FILE))) ? this.checked(git, false, null, null) : NO_TESTS;
 			}
 			// The prototype's code is made clean in the next stage, so its quality is checked there
-			String checked = this.checked(false, null, null);
+			String checked = this.checked(git, false, null, null);
 			if (!PASSED.equals(checked)) {
 				return checked;
 			}
@@ -5366,12 +5479,12 @@ public class Release {
 				return fixKept;
 			}
 			// Every test, with the quality, as the security stage comes after
-			return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+			return this.checked(git, true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
 		default:
 			throw new IllegalArgumentException("Nothing to judge for " + stage);
 		}
 		// The code to release, so how much of the change its tests run is measured
-		return this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+		return this.checked(git, true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
 	}
 
 	/**
@@ -5749,7 +5862,7 @@ public class Release {
 				return NO_TEST;
 			}
 		}
-		String checked = this.checked(true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
+		String checked = this.checked(git, true, git.mergeBase(Git.MAIN, "HEAD"), changeFolder);
 		if (!PASSED.equals(checked)) {
 			return checked;
 		}
@@ -6030,7 +6143,30 @@ public class Release {
 	 *                     <code>null</code>.
 	 * @return {@link #PASSED}, {@link #QUALITY_FAILED} or {@link #CHECK_FAILED}.
 	 */
-	private String checked(boolean isQuality, String since, Path changeFolder) {
+	private String checked(Git git, boolean isQuality, String since, Path changeFolder) {
+		// The change's own folder only says what was done, so is never checked
+		String files = git.workingTree(Change.CHANGES);
+		Passed passed = this.lastPassed;
+		if ((files != null) && (passed != null) && files.equals(passed.files()) && (isQuality == passed.isQuality())
+				&& Objects.equals(since, passed.since())) {
+			System.err.println("Checked already, with nothing changed since, so not checked again");
+			this.lastChecked = passed.checked();
+			if ((since != null) && (changeFolder != null)) {
+				recordQuality(changeFolder, passed.checked().coverage());
+			}
+			return PASSED;
+		}
+		if ((files != null) && (passed != null) && !files.equals(passed.files())) {
+			// Only names of files, kept in the container's log, so why it was checked again is seen
+			try {
+				List<String> changed = git.changedBetween(passed.files(), files);
+				System.err.println("Checked again, as files changed since the last check: "
+						+ String.join(", ", changed.subList(0, Math.min(changed.size(), 10)))
+						+ ((changed.size() > 10) ? " and " + (changed.size() - 10) + " more" : ""));
+			} catch (Git.GitException ex) {
+				// Checked all the same
+			}
+		}
 		Checked checked = this.checker.check(isQuality, since);
 		String status = (checked == null) ? CHECK_FAILED : checked.status();
 		if (CHECK_FAILED.equals(status)) {
@@ -6044,6 +6180,9 @@ public class Release {
 		}
 		this.lastChecked = checked;
 		if (CHECKED.equals(status)) {
+			// As the check left them, as building makes some, such as the front end's client of the API
+			String checkedFiles = git.workingTree(Change.CHANGES);
+			this.lastPassed = (checkedFiles == null) ? null : new Passed(checkedFiles, isQuality, since, checked);
 			if ((since != null) && (changeFolder != null)) {
 				recordQuality(changeFolder, checked.coverage());
 			}

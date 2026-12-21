@@ -121,6 +121,17 @@ public class ProjectsTest {
 	}
 
 	@Test
+	public void seedsNoneWhileAProjectHasNoPomForAMoment() throws Exception {
+		project(this.work, "cake-orders");
+		Files.createDirectories(this.work.resolve("cake-orders/.git"));
+		Files.delete(this.work.resolve("cake-orders/pom.xml"));
+		Projects projects = this.projects((work, name) -> {
+			throw new AssertionError("Should not seed, as the project is still there");
+		});
+		assertEquals("seeding", projects.view().state(), "Waits for its files");
+	}
+
+	@Test
 	public void listsOnlyApplications() throws Exception {
 		project(this.work, "cake-orders");
 		Files.createDirectories(this.work.resolve("default")); // left empty by an earlier version

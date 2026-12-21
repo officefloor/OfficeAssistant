@@ -386,6 +386,36 @@ public class Git {
 	}
 
 	/**
+	 * Obtains the files on disk as Git would commit them, all but those ignored,
+	 * leaving out a folder, without changing what is staged. The same files
+	 * give the same, committed or not.
+	 *
+	 * @param excluded Folder left out, such as <code>changes</code>.
+	 * @return Tree of the files, or <code>null</code> when it can not be read.
+	 */
+	public String workingTree(String excluded) {
+		Path index = null;
+		try {
+			// A staging area of its own, so the project's is left as it is
+			index = Files.createTempFile("officeassistant-index", null);
+			Files.delete(index);
+			Map<String, String> environment = Map.of("GIT_INDEX_FILE", index.toString());
+			this.run("read the files", environment, "add", "--all", "--", ".", ":(exclude)" + excluded);
+			return this.run("read the files", environment, "write-tree").strip();
+		} catch (IOException | GitException ex) {
+			return null;
+		} finally {
+			if (index != null) {
+				try {
+					Files.deleteIfExists(index);
+				} catch (IOException ex) {
+					// Only a file in the temporary folder
+				}
+			}
+		}
+	}
+
+	/**
 	 * Determines whether a branch has a path, without changing what is on disk.
 	 *
 	 * @param branch Branch.
@@ -733,9 +763,11 @@ public class Git {
 	 * @throws GitException If fails.
 	 */
 	public void takeAllFrom(String revision) throws GitException {
-		this.run("remove what is taken", "rm", "-r", "-q", "--force", "--ignore-unmatch", "--", ".");
+		// Each file is replaced in place, never all removed first, so the project
+		// is never seen without its files, such as its pom.xml
+		this.run("take from " + revision, "restore", "--quiet", "--source=" + revision, "--staged", "--worktree", "--",
+				".");
 		this.run("clean what is taken", "clean", "-d", "--force", "--quiet", "--", ".");
-		this.run("take from " + revision, "checkout", revision, "--", ".");
 	}
 
 	/**

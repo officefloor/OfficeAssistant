@@ -7,7 +7,9 @@ import java.net.Socket;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -43,6 +45,12 @@ public class McpProcess implements Projects.McpFolder {
 	 * Longest to wait for the MCP server to stop, so its port is free.
 	 */
 	private static final long STOP_SECONDS = 10;
+
+	/**
+	 * Longest the MCP server is given to stop by itself, as it stops the
+	 * application it runs first, which may take its Maven 30 seconds.
+	 */
+	private static final long STOPPING_SECONDS = 45;
 
 	/**
 	 * Longest to wait for the MCP server to answer, once started.
@@ -249,7 +257,8 @@ public class McpProcess implements Projects.McpFolder {
 	}
 
 	/**
-	 * Stops the MCP server, waiting until its port is free.
+	 * Stops the MCP server, with all it started, such as the application it
+	 * runs, waiting until their ports are free, so the next run can start.
 	 */
 	synchronized void stop() {
 		Process running = this.process;
@@ -257,13 +266,32 @@ public class McpProcess implements Projects.McpFolder {
 		if ((running == null) || !running.isAlive()) {
 			return;
 		}
+		// Known before it stops, as once ended they are no longer its own
+		List<ProcessHandle> started = running.descendants().toList();
 		running.destroy();
 		try {
-			if (!running.waitFor(STOP_SECONDS, TimeUnit.SECONDS)) {
+			if (!running.waitFor(STOPPING_SECONDS, TimeUnit.SECONDS)) {
 				running.destroyForcibly().waitFor(STOP_SECONDS, TimeUnit.SECONDS);
 			}
 		} catch (InterruptedException ex) {
 			Thread.currentThread().interrupt();
+		}
+		// Anything it did not stop, such as when stopped forcibly part way
+		for (ProcessHandle left : started) {
+			if (left.isAlive()) {
+				System.err.println("OfficeBuild's MCP server left a process running, so it is stopped");
+				left.destroyForcibly();
+			}
+		}
+		for (ProcessHandle left : started) {
+			try {
+				left.onExit().get(STOP_SECONDS, TimeUnit.SECONDS);
+			} catch (ExecutionException | TimeoutException ex) {
+				// Ended as far as can be waited for
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				return;
+			}
 		}
 	}
 
