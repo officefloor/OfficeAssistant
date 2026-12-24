@@ -263,6 +263,18 @@ public class AwsConnectionTest {
 	}
 
 	@Test
+	public void endsWhenAwsEndsTheSessionWhileConnected() throws Exception {
+		// Refreshed while connected, then AWS ends the session, so the SDK keeps
+		// the last keys past their expiry, which AWS refuses
+		this.expiresIn = 1;
+		this.signIn();
+		assertEquals("connected", this.connection.view().state());
+		this.sessionEnded = true;
+		Thread.sleep(1_500);
+		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL, null), this.connection.view());
+	}
+
+	@Test
 	public void connectedWhileAwsIsNotReached() throws Exception {
 		this.expiresIn = 60;
 		this.signIn();

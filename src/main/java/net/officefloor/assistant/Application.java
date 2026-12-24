@@ -317,7 +317,16 @@ public class Application {
 				map.forEach((key, value) -> read.put(String.valueOf(key), value));
 				return read;
 			}
-			return Map.of();
+			// No answer, such as the tool failing, so only why it says, for the log
+			StringBuilder said = new StringBuilder();
+			if (result.content() != null) {
+				for (McpSchema.Content content : result.content()) {
+					if (content instanceof McpSchema.TextContent text) {
+						said.append(text.text());
+					}
+				}
+			}
+			return said.isEmpty() ? Map.of() : Map.of("message", said.toString());
 		}
 	}
 

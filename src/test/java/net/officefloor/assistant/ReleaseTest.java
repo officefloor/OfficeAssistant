@@ -2976,6 +2976,34 @@ public class ReleaseTest {
 		StandInLive live = this.goneLive();
 		assertEquals(List.of(true), live.asked, "Asked the first time, with the full sign in");
 		assertFalse(Release.deployed(this.project).isAdministratorNeeded());
+		assertTrue(Files.readString(this.project.resolve(Release.WORK_FOLDER).resolve(Release.ADMINISTRATOR_FILE))
+				.contains("\"ways\":[\"google\",\"password\"]"), "Kept with the ways of signing in found for");
+	}
+
+	@Test
+	public void asksAboutTheAdministratorAgainOnceTheWaysChange() throws Exception {
+		Path administrator = this.project.resolve(Release.WORK_FOLDER).resolve(Release.ADMINISTRATOR_FILE);
+		Release.Deployed added = new Release.Deployed("https://live.example.com", false);
+		List<String> both = List.of("google", "password");
+		assertTrue(Release.isAdministratorAsked(administrator, null, both), "The first time");
+
+		// Added by password, so not asked while the ways are the same
+		Files.createDirectories(administrator.getParent());
+		Files.writeString(administrator, "{\"version\":1,\"needed\":false,\"ways\":[\"google\",\"password\"]}");
+		assertFalse(Release.isAdministratorAsked(administrator, added, both));
+		assertFalse(Release.isAdministratorAsked(administrator, added, null), "Ways not read change nothing");
+
+		// Signing in by password taken away, so its administrator may no longer sign in
+		assertTrue(Release.isAdministratorAsked(administrator, added, List.of("google")));
+
+		// Still needed, so asked whatever the ways
+		assertTrue(Release.isAdministratorAsked(administrator, new Release.Deployed("https://live.example.com", true),
+				both));
+
+		// Kept before the ways were, so asked once to keep them
+		Files.writeString(administrator, "{\"version\":1,\"needed\":false}");
+		assertTrue(Release.isAdministratorAsked(administrator, added, both));
+		assertFalse(Release.isAdministratorAsked(administrator, added, null));
 	}
 
 	/**

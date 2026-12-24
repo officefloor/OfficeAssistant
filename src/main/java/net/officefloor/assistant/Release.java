@@ -4457,11 +4457,14 @@ public class Release {
 		}
 		Path administrator = folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE);
 		Deployed known = deployed(folder);
-		boolean isAsked = !Files.isRegularFile(administrator) || ((known != null) && known.isAdministratorNeeded());
+		// Asked again once the ways of signing in change, as an administrator may
+		// no longer be able to sign in, such as when signing in by password goes
+		List<String> ways = this.wayIds(folder);
+		boolean isAsked = isAdministratorAsked(administrator, known, ways);
 		Live.Answer deployed = this.live.deployed(folder, isAsked);
 		if (DEPLOYED.equals(deployed.status())) {
 			if (isAsked) {
-				administratorNeeded(folder, deployed.isAdministratorNeeded());
+				administratorNeeded(folder, deployed.isAdministratorNeeded(), ways);
 			}
 		} else {
 			System.err.println("What was deployed could not be read: " + deployed.status());
@@ -5010,12 +5013,80 @@ public class Release {
 	 * added.
 	 */
 	private static void administratorNeeded(Path folder, boolean isNeeded) {
+		administratorNeeded(folder, isNeeded, keptWays(folder.resolve(WORK_FOLDER).resolve(ADMINISTRATOR_FILE)));
+	}
+
+	/**
+	 * Determines whether to find again if the live application needs its first
+	 * administrator: the first time, while one is needed, and whenever its ways
+	 * of signing in changed since, as an administrator may then no longer sign
+	 * in. Ways not read change nothing.
+	 *
+	 * @param administrator File kept of whether one is needed.
+	 * @param known         {@link Deployed} as kept, or <code>null</code>.
+	 * @param ways          Id of each way of making an administrator now, or
+	 *                      <code>null</code> when not read.
+	 * @return Whether to find again.
+	 */
+	static boolean isAdministratorAsked(Path administrator, Deployed known, List<String> ways) {
+		if (!Files.isRegularFile(administrator) || ((known != null) && known.isAdministratorNeeded())) {
+			return true;
+		}
+		return (ways != null) && !ways.equals(keptWays(administrator));
+	}
+
+	/**
+	 * Obtains the ways of signing in kept with whether an administrator is
+	 * needed.
+	 *
+	 * @return Id of each way, or <code>null</code> when none were kept.
+	 */
+	private static List<String> keptWays(Path administrator) {
+		try {
+			if (!Files.isRegularFile(administrator)) {
+				return null;
+			}
+			JsonNode ways = mapper.readTree(Files.readString(administrator)).path("ways");
+			if (!ways.isArray()) {
+				return null;
+			}
+			List<String> ids = new ArrayList<>();
+			ways.forEach((way) -> ids.add(way.asString("")));
+			return ids;
+		} catch (IOException | RuntimeException ex) {
+			return null;
+		}
+	}
+
+	/**
+	 * Obtains the id of each way the live application has of making an
+	 * administrator.
+	 *
+	 * @return Ids, or <code>null</code> when they could not be read.
+	 */
+	private List<String> wayIds(Path folder) {
+		Live.Ways ways = this.live.administratorWays(folder);
+		return READ.equals(ways.status()) ? ways.ways().stream().map(Live.AdministratorWay::id).sorted().toList()
+				: null;
+	}
+
+	/**
+	 * Keeps whether the live application's first administrator is still to be
+	 * added, with the ways of signing in it was found for.
+	 *
+	 * @param ways Id of each way of making an administrator, or
+	 *             <code>null</code> when not known.
+	 */
+	private static void administratorNeeded(Path folder, boolean isNeeded, List<String> ways) {
 		try {
 			Path work = folder.resolve(WORK_FOLDER);
 			Files.createDirectories(work);
 			Map<String, Object> administrator = new LinkedHashMap<>();
 			administrator.put("version", 1);
 			administrator.put("needed", isNeeded);
+			if (ways != null) {
+				administrator.put("ways", ways);
+			}
 			Files.writeString(work.resolve(ADMINISTRATOR_FILE), mapper.writeValueAsString(administrator),
 					StandardCharsets.UTF_8);
 		} catch (IOException ex) {
