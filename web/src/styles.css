@@ -601,6 +601,17 @@ a.foot-button {
   margin-left: 0;
 }
 
+/* Release waits while the project changes by itself, saying why, its bar moving */
+.release-taking {
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.3rem;
+  min-width: 12rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
 .foot-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;

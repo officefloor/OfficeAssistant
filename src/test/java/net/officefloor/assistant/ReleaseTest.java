@@ -783,19 +783,49 @@ public class ReleaseTest {
 	}
 
 	@Test
-	public void goesBackWhenTheTestsCanNotRunBefore() throws Exception {
+	public void pausesAsOfficeAssistantItselfFailedWhenTheTestsCanNotRunBefore() throws Exception {
 		this.before = Release.NOT_CHECKED;
 		this.ai = (instruction) -> {
-			this.write("tests/orders.spec.ts", "can not run " + this.instructions.size() + "\n");
+			if (!instruction.contains("OfficeAssistant itself failed")) {
+				this.write("tests/orders.spec.ts", "orders\n");
+			}
 			return new Release.Turn(null, "Done.");
 		};
 		this.releaseAll();
-		assertEquals(Release.TRIES, this.checkedBefore.size(), "Each a try");
-		assertTrue(this.instructions.get(1).endsWith("The last try failed: not_checked, the tests could not be run"
-				+ " against the code before the change."), this.instructions.get(1));
-		assertEquals(new Release.View(1, "tests", 0, "went_back", Release.NOT_CHECKED, "Done.", null, List.of("Done.", "Done.", "Done."), 0),
-				this.release.view(this.project, PROJECT));
-		this.assertAsItWas();
+		assertEquals(1, this.checkedBefore.size(), "Not tried again, as the AI can not mend it");
+		assertEquals("Release the change " + ID + ": OfficeAssistant itself failed checking the tests stage, as the"
+				+ " tests could not be run against the code before the change. This is a fault in OfficeAssistant, not"
+				+ " in the change, so changing the code can not mend it. Change no file. Look into it as far as you"
+				+ " can without changing anything, then tell the person, in two or three plain sentences, what went"
+				+ " wrong, that it is not their change, and that a newer OfficeAssistant may mend it.",
+				this.instructions.get(1));
+		assertEquals(new Release.View(1, "tests", 1, "paused", Release.OFFICEASSISTANT_FAULT, "Done.", null,
+				List.of("Done.", "Done."), 0), this.release.view(this.project, PROJECT));
+		assertEquals("orders\n", this.read("tests/orders.spec.ts"), "The tests written are kept");
+
+		// Started again, newer, so Try again carries on from the tests
+		this.before = Release.CHECK_FAILED;
+		this.release = this.release();
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.releaseAll();
+		assertTrue(this.instructions.stream().anyMatch((instruction) -> instruction.contains("the tests stage")
+				&& instruction.contains(Release.CARRY_ON)), "Carries on from the tests");
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void faultsAreOnlyOfficeAssistantsOwn() {
+		assertTrue(Release.isFault(Release.Stage.TESTS, Release.NOT_CHECKED));
+		for (Release.Stage stage : List.of(Release.Stage.CLEAN_CODE, Release.Stage.SECURITY, Release.Stage.REVIEW,
+				Release.Stage.GOING_LIVE)) {
+			assertTrue(Release.isFault(stage, Release.SCHEMA_PATH_DIFFERS), stage.id());
+		}
+		assertFalse(Release.isFault(Release.Stage.TESTS, Release.NOT_TESTING_CHANGE));
+		assertFalse(Release.isFault(Release.Stage.CLEAN_CODE, Release.MIGRATION_CHANGED));
+		assertFalse(Release.isFault(Release.Stage.GOING_LIVE, Release.SCHEMA_NOT_CHECKED));
 	}
 
 	@Test
@@ -2304,7 +2334,8 @@ public class ReleaseTest {
 		@Override
 		public Operations operations(Path folder) {
 			return new Operations(this.connected ? this.operations : Release.NOT_CONNECTED,
-					Release.OPERATIONS_CURRENT.equals(this.operations) ? this.pipeline : null);
+					Release.OPERATIONS_CURRENT.equals(this.operations) ? this.pipeline : null,
+					Release.FAILED.equals(this.operations) ? "Stack shop-operations is DELETE_FAILED" : null);
 		}
 
 		@Override
@@ -2396,6 +2427,11 @@ public class ReleaseTest {
 		private volatile boolean gone = false;
 
 		/**
+		 * Answers for reading the release branch, before it is read as kept.
+		 */
+		private final List<String> lockReads = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+		/**
 		 * Branches whose push was rejected.
 		 */
 		private final List<String> rejected = new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -2425,6 +2461,10 @@ public class ReleaseTest {
 				return this.fetch(folder);
 			}
 			String kept = this.branches.get(branch);
+			if (!this.lockReads.isEmpty()) {
+				// Not read, as asked
+				return this.lockReads.remove(0);
+			}
 			if (this.gone) {
 				return Release.NOT_SET_UP;
 			} else if (kept == null) {
@@ -2451,10 +2491,29 @@ public class ReleaseTest {
 		}
 
 		@Override
-		public String deleteBranch(Path folder, String branch) {
+		public String deleteBranch(Path folder, String branch, String expected) {
+			String kept = this.branches.get(branch);
+			if ((kept != null) && !kept.equals(expected)) {
+				// Taken by another meanwhile, so never deleted
+				return Release.PUSH_REJECTED;
+			}
 			this.deleted.add(branch);
 			this.branches.remove(branch);
 			return Release.DELETED;
+		}
+
+		@Override
+		public Answer lease(Path folder, String branch, String expected) {
+			if (this.gone) {
+				return new Answer(Release.CODE_GONE, null);
+			}
+			if (!java.util.Objects.equals(this.branches.get(branch), expected)) {
+				// Not as last seen, as another took it meanwhile
+				this.rejected.add(branch);
+				return new Answer(Release.PUSH_REJECTED, null);
+			}
+			this.replaced.add(branch);
+			return this.keep(folder, branch);
 		}
 
 		@Override
@@ -2909,6 +2968,37 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void pipelineNotReadIsLookedIntoThenTriedAgain() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.operations = Release.FAILED;
+		this.release.live(live);
+		this.ready();
+
+		// Deleted by the person in AWS, so not read, which releasing again can not
+		// mend, so the AI looks into why, and the person waits, no try used
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.SET_UP_FAILED),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(1, live.investigations.get());
+		assertEquals(Release.investigateInstruction(ID, "Stack shop-operations is DELETE_FAILED", true),
+				this.instructions.get(this.instructions.size() - 1));
+		assertEquals(0, live.setUps.get());
+		assertEquals(Change.RELEASE_BRANCH, this.git("branch", "--show-current").get(0), "Release kept");
+		assertTrue(live.windowGiven, "The person has the web window while paused, to change it in AWS");
+
+		// Finished deleting by the person, so set up again, then live
+		live.operations = Release.OPERATIONS_NONE;
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(1, live.investigationsEnded.get(), "Ended as tried again");
+		assertEquals(1, live.setUps.get());
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
 	public void pipelineNotSetUpIsLookedIntoWithoutTheConsole() throws Exception {
 		StandInLive live = new StandInLive();
 		live.regionChosen = true;
@@ -3207,7 +3297,11 @@ public class ReleaseTest {
 
 		// Asked first, so nothing starts
 		assertEquals(Release.Status.RELEASE_HELD, this.release.start(this.project, PROJECT, true, false));
-		assertEquals(new Release.Held(other, null, false), this.release.held());
+		Release.Held held = this.release.held();
+		assertEquals(Arrays.asList(other, null, false, live.branches.get(Change.RELEASE_BRANCH), "tests"),
+				Arrays.asList(held.id(), held.summary(), held.isDeploying(), held.commit(), held.stage()));
+		assertNotNull(held.person(), "Who started it, so the person can ask them");
+		assertNotNull(held.started(), "When it was started");
 		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
 
 		// Released in its place, taking the release branch
@@ -3225,6 +3319,202 @@ public class ReleaseTest {
 		assertEquals(ID, this.git("log", "--format=%(trailers:key=" + Change.RELEASE_CHANGE + ",valueonly)",
 				Change.RELEASE_BRANCH).stream().filter((line) -> !line.isBlank()).findFirst().orElse(null),
 				"Named this change");
+	}
+
+	@Test
+	public void lockTakenBetweenAskingAndTakingGoesBackLeavingTheOther() throws Exception {
+		String other = "2026-12-01T08-00-00Z";
+		java.util.concurrent.atomic.AtomicReference<String> theirs = new java.util.concurrent.atomic.AtomicReference<>();
+		StandInLive live = new StandInLive() {
+			@Override
+			public Answer lease(Path folder, String branch, String expected) {
+				if (theirs.get() == null) {
+					// Another computer took it the moment after it was found free
+					try {
+						theirs.set(ReleaseTest.this.anotherRelease(this, other));
+					} catch (Exception ex) {
+						throw new IllegalStateException(ex);
+					}
+				}
+				return super.lease(folder, branch, expected);
+			}
+		};
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("tests", "went_back", Release.RELEASE_TAKEN),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertEquals(theirs.get(), live.branches.get(Change.RELEASE_BRANCH), "Theirs never replaced");
+		assertTrue(live.deleted.isEmpty(), "Theirs never let go");
+		assertTrue(live.replaced.isEmpty());
+	}
+
+	@Test
+	public void anotherReleaseIsTakenOnlyAsThePersonWasShown() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.anotherRelease(live, "2026-12-01T08-00-00Z");
+		assertEquals(Release.Status.RELEASE_HELD, this.release.start(this.project, PROJECT, true, false));
+
+		// Taken by yet another change after the person was shown the first, so asked again
+		String later = this.anotherRelease(live, "2026-12-01T09-00-00Z");
+		assertEquals(Release.Status.RELEASE_HELD, this.release.start(this.project, PROJECT, true, true));
+		assertEquals("2026-12-01T09-00-00Z", this.release.held().id());
+		assertEquals(later, live.branches.get(Change.RELEASE_BRANCH), "Not what the person chose to replace");
+		assertTrue(live.replaced.isEmpty());
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+
+		// Taken once chosen as shown
+		this.ai = (instruction) -> {
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		assertEquals(Release.Status.STARTED, this.release.start(this.project, PROJECT, true, true));
+		this.runCaptured();
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(this.git("rev-parse", Change.RELEASE_BRANCH).get(0), live.branches.get(Change.RELEASE_BRANCH));
+	}
+
+	@Test
+	public void releaseBranchNotReadIsNeverTakenAsFree() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.anotherRelease(live, "2026-12-01T08-00-00Z");
+		live.lockReads.add(Release.FAILED);
+		assertEquals(Release.Status.RELEASE_NOT_READ, this.release.start(this.project, PROJECT, true, true));
+		assertTrue(live.replaced.isEmpty());
+		assertEquals("change/" + ID, this.git("branch", "--show-current").get(0));
+	}
+
+	@Test
+	public void releaseBranchNotReadOnceRefusedIsNeverReplaced() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		String other = "2026-12-01T08-00-00Z";
+		java.util.concurrent.atomic.AtomicReference<String> theirs = new java.util.concurrent.atomic.AtomicReference<>();
+		this.ai = (instruction) -> {
+			if (instruction.contains("the clean code stage") && (theirs.get() == null)) {
+				// Taken, then not read as the push is refused
+				try {
+					theirs.set(this.anotherRelease(live, other));
+				} catch (Exception ex) {
+					throw new IllegalStateException(ex);
+				}
+				live.lockReads.add(Release.FAILED);
+			}
+			this.passStage(instruction);
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		// Not known whose it is, so kept with the next stage, never replaced
+		assertEquals("ready", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(theirs.get(), live.branches.get(Change.RELEASE_BRANCH), "Theirs never replaced");
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.replaced, "Only taken as the release started");
+		assertTrue(live.deleted.isEmpty());
+	}
+
+	@Test
+	public void mainNotKeptOnceLiveHoldsTheReleaseBranchUntilKept() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+		// Kept before the release branch, then not once live
+		live.pushes.addAll(List.of(Release.PUSHED, Release.PUSH_FAILED));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertTrue(live.deleted.isEmpty(), "Held, so no release goes live without this change");
+		assertTrue(live.branches.containsKey(Change.RELEASE_BRANCH));
+		Path left = Release.letGoFile(this.project);
+		assertTrue(Files.exists(left));
+
+		// Connected again, so main is kept, then the release branch let go
+		this.release.letGoLeft(this.project, new Git(this.project));
+		assertEquals(List.of(Release.PUSHED, Release.PUSH_FAILED, Release.PUSHED), live.pushed);
+		assertEquals(this.git("rev-parse", "main").get(0), live.branches.get(Git.MAIN));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+		assertFalse(Files.exists(left));
+	}
+
+	@Test
+	public void mainMovedInAwsWhileGoingLiveIsTakenNotPushed() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.ready();
+		// Another change went live, having taken the release branch, then let it go
+		live.keptMain = this.git("-c", "user.name=Other", "-c", "user.email=other@example.com", "commit-tree",
+				"main^{tree}", "-p", "main", "-m", "Theirs").get(0);
+		live.pushes.add(Release.PUSH_REJECTED);
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "went_back", Release.RELEASE_TAKEN),
+				Arrays.asList(view.stage(), view.outcome(), view.status()));
+		assertTrue(live.ran.isEmpty(), "Never deployed");
+		assertEquals(List.of(Release.PUSH_REJECTED), live.pushed, "main never moved from here");
+		assertFalse(live.branches.containsKey(Change.RELEASE_BRANCH), "Its own release branch let go");
+	}
+
+	@Test
+	public void releaseBranchLeftWhileNotConnectedIsLetGoOnceConnected() throws Exception {
+		StandInLive live = new StandInLive();
+		this.release.live(live);
+		this.pipelineOnMain();
+		this.ai = (instruction) -> {
+			// Signed out of AWS as the tests are written, which then go back
+			live.connected = false;
+			return new Release.Turn(null, "Done.");
+		};
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("went_back", this.release.view(this.project, PROJECT).outcome());
+		assertTrue(live.deleted.isEmpty());
+		Path left = Release.letGoFile(this.project);
+		assertTrue(Files.exists(left), "Let go once connected");
+
+		live.connected = true;
+		this.release.letGoLeft(this.project, new Git(this.project));
+		assertEquals(List.of(Change.RELEASE_BRANCH), live.deleted);
+		assertFalse(live.branches.containsKey(Change.RELEASE_BRANCH));
+		assertFalse(Files.exists(left));
+	}
+
+	@Test
+	public void goneLiveNeverLetsGoOfAnothersReleaseBranch() throws Exception {
+		String other = "2026-12-01T08-00-00Z";
+		java.util.concurrent.atomic.AtomicReference<String> theirs = new java.util.concurrent.atomic.AtomicReference<>();
+		StandInLive live = new StandInLive() {
+			@Override
+			public Run run(Path folder, String commit, boolean start) {
+				if (!start && (theirs.get() == null)) {
+					// Taken by another computer while this one deployed
+					try {
+						theirs.set(ReleaseTest.this.anotherRelease(this, other));
+					} catch (Exception ex) {
+						throw new IllegalStateException(ex);
+					}
+				}
+				return super.run(folder, commit, start);
+			}
+		};
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertTrue(live.deleted.isEmpty(), "Theirs never let go");
+		assertEquals(theirs.get(), live.branches.get(Change.RELEASE_BRANCH));
+		assertFalse(Files.exists(Release.letGoFile(this.project)));
 	}
 
 	@Test

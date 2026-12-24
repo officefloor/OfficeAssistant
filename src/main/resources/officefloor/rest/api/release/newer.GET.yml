@@ -1,0 +1,3 @@
+getNewer:
+  class: net.officefloor.assistant.ReleaseLogic
+  method: getNewer

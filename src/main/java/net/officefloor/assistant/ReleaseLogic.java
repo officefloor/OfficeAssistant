@@ -92,6 +92,13 @@ public class ReleaseLogic {
 			Map<String, Object> answer = new java.util.LinkedHashMap<>();
 			answer.put("reason", lower(status));
 			answer.put("summary", (held != null) ? held.summary() : null);
+			// Who started it, and when, so the person can ask them, or know it was
+			// them on another computer, before deciding to take it
+			answer.put("person", (held != null) ? held.person() : null);
+			answer.put("you", (held != null) && (held.person() != null)
+					&& held.person().equals(Person.of().name()));
+			answer.put("started", (held != null) ? held.started() : null);
+			answer.put("stage", (held != null) ? held.stage() : null);
 			AiSessionLogic.writeJson(connection, 409, answer);
 			break;
 		case FAILED:
@@ -145,7 +152,22 @@ public class ReleaseLogic {
 		Release.View view = ((project == null) || (folder == null))
 				? new Release.View(0, null, 0, Release.Outcome.NONE.name().toLowerCase(Locale.ROOT), null, null)
 				: Release.get().view(folder, project);
-		AiSessionLogic.writeJson(connection, 200, view);
+		// Release waits while the project changes by itself, so it is never refused
+		String waiting = Release.get().isSyncing() ? Release.TAKING_IN
+				: AwsRemoval.get().isRemoving() ? REMOVING_FROM_AWS : null;
+		AiSessionLogic.writeJson(connection, 200, view.waitingFor(waiting));
+	}
+
+	/**
+	 * Answers <code>GET /api/release/newer</code>: whether a newer OfficeAssistant
+	 * is out, as {@link NewerVersion#check()}, asked once OfficeAssistant itself
+	 * failed releasing.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getNewer(ServerHttpConnection connection) throws IOException {
+		AiSessionLogic.writeJson(connection, 200, Map.of("newer", NewerVersion.of().check()));
 	}
 
 	/**

@@ -283,8 +283,9 @@ public class GoingLive implements Release.Live {
 			if (this.isNotConnected(outcome)) {
 				return new Operations(Release.NOT_CONNECTED);
 			}
-			System.err.println("The operations stack could not be read: " + message(outcome));
-			return new Operations(Release.FAILED);
+			String failure = message(outcome);
+			System.err.println("The operations stack could not be read: " + failure);
+			return new Operations(Release.FAILED, null, failure);
 		}
 		if (!this.readyNarrow(outcome)) {
 			return new Operations(Release.FAILED);
@@ -444,13 +445,33 @@ public class GoingLive implements Release.Live {
 
 	@Override
 	public Answer replace(Path folder, String branch) {
-		return this.push(folder, branch, true);
+		return this.push(folder, branch, true, null);
+	}
+
+	@Override
+	public Answer lease(Path folder, String branch, String expected) {
+		return this.push(folder, branch, false, (expected == null) ? LEASE_NONE : expected);
 	}
 
 	/**
-	 * Pushes a branch, replacing what is kept of it when forced.
+	 * OfficeBuild's <code>officebuild.lease</code> for a branch that must not be
+	 * kept.
+	 */
+	private static final String LEASE_NONE = "none";
+
+	/**
+	 * Pushes a branch, replacing what is kept of it when forced, or only while
+	 * kept as the lease says.
 	 */
 	private Answer push(Path folder, String branch, boolean isForced) {
+		return this.push(folder, branch, isForced, null);
+	}
+
+	/**
+	 * Pushes a branch, replacing what is kept of it when forced, or only while
+	 * kept as the lease says.
+	 */
+	private Answer push(Path folder, String branch, boolean isForced, String lease) {
 		if (!this.isConnected()) {
 			return new Answer(Release.NOT_CONNECTED, null);
 		}
@@ -458,6 +479,9 @@ public class GoingLive implements Release.Live {
 		properties.put("officebuild.branch", branch);
 		if (isForced) {
 			properties.put("officebuild.force", "true");
+		}
+		if (lease != null) {
+			properties.put("officebuild.lease", lease);
 		}
 		OfficeBuildTools.Outcome outcome = run(folder, "Keeping the code",
 				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
@@ -475,17 +499,20 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
-	public String deleteBranch(Path folder, String branch) {
+	public String deleteBranch(Path folder, String branch, String expected) {
 		if (!this.isConnected()) {
 			return Release.NOT_CONNECTED;
 		}
 		Map<String, String> properties = new java.util.HashMap<>(this.properties);
 		properties.put("officebuild.branch", branch);
 		properties.put("officebuild.delete", "true");
+		properties.put("officebuild.lease", expected);
 		OfficeBuildTools.Outcome outcome = run(folder, "Removing the release branch",
 				(tools) -> tools.push(AwsConnection.NARROW_PROFILE, properties, GoingLive::progress));
 		if ((outcome != null) && outcome.isSuccess()) {
 			return Release.DELETED;
+		} else if ("rejected".equals(status(outcome))) {
+			return Release.PUSH_REJECTED;
 		}
 		System.err.println("The code's " + branch + " could not be removed: " + message(outcome));
 		return this.isNotConnected(outcome) ? Release.NOT_CONNECTED : Release.FAILED;

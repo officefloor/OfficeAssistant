@@ -4,6 +4,7 @@ import {
   exampleFailure,
   fileSize,
   gaveWords,
+  heldWords,
   carryOnWords,
   liveLink,
   partsFilled,
@@ -14,7 +15,10 @@ import {
   administratorRefused,
   releasePaused,
   releaseRefused,
-  showsAwsSetup
+  showsAwsSetup,
+  canRelease,
+  faultWords,
+  releaseWaiting
 } from './failures';
 
 describe('a release paused for the AWS account', () => {
@@ -111,8 +115,12 @@ describe('one change released at a time', () => {
 
   it('says what a change would do to the database that is live', () => {
     for (const status of ['migration_changed', 'migration_missing', 'migration_out_of_order', 'migration_refused',
-      'schema_cleaned_too_soon', 'schema_path_differs', 'schema_not_checked']) {
+      'schema_cleaned_too_soon', 'schema_not_checked']) {
       expect(releaseFailure('clean_code', status)).toContain('database');
+      expect(releaseFailure('going_live', status)).toContain('database');
+    }
+    // Checked again at going live only for what is read fresh, the database that is live
+    for (const status of ['migration_changed', 'migration_missing', 'migration_out_of_order', 'schema_not_checked']) {
       expect(releaseFailure('going_live', status)).toContain('so it was not put live');
     }
     expect(releaseFailure('clean_code', 'schema_cleaned_too_soon')).toContain('still uses');
@@ -199,5 +207,55 @@ describe('administratorRefused', () => {
       'Password: Use at least 12 characters. Check it, then press Add again.');
     expect(administratorRefused('not_signed_in')).toContain('Sign in there, then press Add me again');
     expect(administratorRefused('anything')).toBe('The administrator could not be added. Try again.');
+  });
+
+  it('says who is releasing another change, when, and how far it got', () => {
+    const words = heldWords({ person: 'Sam Smith', started: '2026-12-24T10:30:00+11:00', stage: 'review' });
+    expect(words).toMatch(/^It was started by Sam Smith on .+\. It is in final review\.$/);
+    expect(heldWords({ you: true, person: 'Me', started: null, stage: 'going_live' }))
+      .toBe('It was started by you, on this computer or another. It is going live.');
+    expect(heldWords({})).toBe('');
+    expect(heldWords({ started: 'not a time', stage: 'unknown' })).toBe('');
+  });
+
+  it('gives a status met only at an earlier stage that stage\'s words', () => {
+    expect(releaseFailure('going_live', 'migration_refused'))
+      .toContain('Your change would set up your database in a way AWS does not allow.');
+    expect(releaseFailure('going_live', 'not_a_status')).toContain('could not be made ready to go live');
+  });
+});
+
+describe('Release', () => {
+  const ready = { stage: 'prototyping', turn: false, releasing: false, running: true, waiting: null };
+
+  it('may be pressed once the change is tried and running, with nothing under way', () => {
+    expect(canRelease(ready)).toBe(true);
+    expect(canRelease({ ...ready, stage: 'gathering' })).toBe(false);
+    expect(canRelease({ ...ready, turn: true })).toBe(false);
+    expect(canRelease({ ...ready, releasing: true })).toBe(false);
+    expect(canRelease({ ...ready, running: false })).toBe(false);
+  });
+
+  // So refused.syncing and refused.removing_from_aws never reach the person
+  it('waits while the project changes by itself, saying why', () => {
+    expect(canRelease({ ...ready, waiting: 'taking_in' })).toBe(false);
+    expect(canRelease({ ...ready, waiting: 'removing_from_aws' })).toBe(false);
+    expect(releaseWaiting('taking_in')).toBe('Taking in what went live…');
+    expect(releaseWaiting('removing_from_aws')).toBe('Removing your application from AWS…');
+    expect(releaseWaiting(null)).toBeNull();
+  });
+});
+
+describe("OfficeAssistant's own fault", () => {
+  it('pauses saying it is not the change, to try again', () => {
+    expect(releasePaused('officeassistant_fault')).toContain('This is a fault in OfficeAssistant, not your change.');
+    expect(carryOnWords('officeassistant_fault')).toBe('Try again');
+  });
+
+  it('says to start OfficeAssistant again once a newer one is out, else to try later', () => {
+    expect(faultWords('newer')).toContain('Start OfficeAssistant again');
+    expect(faultWords('current')).toBe('No fix is out yet. Try again later, or start OfficeAssistant again.');
+    expect(faultWords('not_known')).toBe(faultWords('current'));
+    expect(faultWords(null)).toBe(faultWords('current'));
   });
 });

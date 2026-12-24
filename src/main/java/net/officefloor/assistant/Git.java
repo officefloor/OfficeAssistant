@@ -795,6 +795,28 @@ public class Git {
 	}
 
 	/**
+	 * Who made a commit, and when.
+	 *
+	 * @param name Name of who made it.
+	 * @param when When, as ISO 8601 with its offset.
+	 */
+	public record Made(String name, String when) {
+	}
+
+	/**
+	 * Obtains who made a commit, and when.
+	 *
+	 * @param revision Revision, such as a commit.
+	 * @return {@link Made}.
+	 * @throws GitException If fails.
+	 */
+	public Made made(String revision) throws GitException {
+		String[] parts = this.run("read who made " + revision, "log", "-1", "--format=%an%x09%aI", revision).strip()
+				.split("\t", 2);
+		return new Made(parts[0], (parts.length > 1) ? parts[1] : null);
+	}
+
+	/**
 	 * Finds the newest, or oldest, commit with a trailer holding one of the
 	 * values.
 	 *

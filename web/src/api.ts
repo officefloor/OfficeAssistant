@@ -372,6 +372,10 @@ export async function retryProjects(): Promise<void> {
 
 // The release run of the change being prototyped. Only the stage, the outcome
 // and the fixed status say what happened.
+// What Release waits for: what went live taken into the prototype, or the
+// application removed from AWS
+export type ReleaseWaiting = 'taking_in' | 'removing_from_aws';
+
 export interface Release {
   // Number of the run, so each is seen once
   run: number;
@@ -395,6 +399,8 @@ export interface Release {
   parts?: { done: number; of: number } | null;
   // While going live: whether the AI is answering the person's Get Advice
   advising?: boolean;
+  // What Release waits for before it may be pressed, or null
+  waiting?: ReleaseWaiting | null;
   // While running: the seconds the stage has taken in this run, all its tries together
   stageSeconds?: number;
   // While running: the seconds this run has taken
@@ -663,6 +669,15 @@ export interface Review {
   fixLimit: number;
 }
 
+// Whether a newer OfficeAssistant is out, asked once OfficeAssistant itself failed releasing
+export async function fetchNewer(): Promise<'newer' | 'current' | 'not_known'> {
+  const response = await fetch('/api/release/newer');
+  if (!response.ok) {
+    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+  }
+  return (await response.json()).newer;
+}
+
 export async function fetchReview(): Promise<Review> {
   const response = await fetch('/api/release/review');
   if (!response.ok) {
@@ -691,6 +706,12 @@ export interface LargeChange {
 export interface HeldRelease {
   // The summary of the change being released, once written
   held: string | null;
+  // Who started it, and whether that is this person, perhaps on another computer
+  person?: string | null;
+  you?: boolean;
+  // When it was started, as ISO 8601, and the stage it reached
+  started?: string | null;
+  stage?: string | null;
 }
 
 // Starts releasing the change, or carries on a paused release. One already
@@ -705,7 +726,10 @@ export async function startRelease(largeWanted = false, takeWanted = false): Pro
     return null;
   }
   let reason = 'failed';
-  let answer: { reason?: string; lines?: unknown; warnAt?: unknown; summary?: unknown } = {};
+  let answer: {
+    reason?: string; lines?: unknown; warnAt?: unknown; summary?: unknown;
+    person?: unknown; you?: unknown; started?: unknown; stage?: unknown
+  } = {};
   try {
     answer = await response.json();
     reason = answer.reason ?? 'failed';
@@ -716,7 +740,13 @@ export async function startRelease(largeWanted = false, takeWanted = false): Pro
     return { lines: answer.lines, warnAt: answer.warnAt };
   }
   if (reason === 'release_held') {
-    return { held: typeof answer.summary === 'string' ? answer.summary : null };
+    return {
+      held: typeof answer.summary === 'string' ? answer.summary : null,
+      person: typeof answer.person === 'string' ? answer.person : null,
+      you: answer.you === true,
+      started: typeof answer.started === 'string' ? answer.started : null,
+      stage: typeof answer.stage === 'string' ? answer.stage : null
+    };
   }
   if (reason !== 'already_releasing') {
     throw new ReleaseRefused(reason);

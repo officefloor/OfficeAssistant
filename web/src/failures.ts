@@ -1,3 +1,5 @@
+import type { ReleaseWaiting } from './api';
+
 // The words the person sees when the AI fails. The AI sends only a status or
 // a fixed reason, as its interface says, so every word is chosen here.
 
@@ -69,7 +71,6 @@ export function applicationFailure(reason: unknown): string {
 const RELEASE: Record<string, string> = {
   'tests/no_tests': 'No tests could be written for your change.',
   'tests/not_testing_change': 'The tests written did not test your change.',
-  'tests/not_checked': 'The tests written could not be run to show they test your change.',
   'tests/check_failed': 'The tests written for your change did not pass.',
   'tests/main_conflict': 'Your code kept in your AWS account changed while you made your change, in a way that could not be joined with it.',
   'tests/release_taken': 'Another change was released in place of yours.',
@@ -86,14 +87,10 @@ const RELEASE: Record<string, string> = {
   'clean_code/migration_out_of_order': 'Your change would set up your database in an order it can not be set up in.',
   'clean_code/migration_refused': 'Your change would set up your database in a way AWS does not allow.',
   'clean_code/schema_cleaned_too_soon': 'Your change would remove from your database what your live application still uses, while it is being replaced.',
-  'clean_code/schema_path_differs': 'Your change would set up your database differently, depending on how it was set up before.',
   'clean_code/schema_not_checked': 'Your change could not be checked against what your live application keeps in its database.',
   'going_live/migration_changed': 'Another release changed your database since your change was checked, so it was not put live.',
   'going_live/migration_missing': 'Another release changed your database since your change was checked, so it was not put live.',
   'going_live/migration_out_of_order': 'Another release changed your database since your change was checked, so it was not put live.',
-  'going_live/migration_refused': 'Your change would set up your database in a way AWS does not allow, so it was not put live.',
-  'going_live/schema_cleaned_too_soon': 'Your change would remove from your database what your live application still uses, so it was not put live.',
-  'going_live/schema_path_differs': 'Your change would set up your database differently, depending on how it was set up before, so it was not put live.',
   'going_live/schema_not_checked': 'Your change could not be checked against what your live application keeps in its database, so it was not put live.',
   'clean_code/check_failed': 'Your change, made again cleanly, did not pass its tests.',
   'clean_code/quality_failed': 'Your change, made again cleanly, did not meet the rules for good code.',
@@ -107,17 +104,15 @@ const RELEASE: Record<string, string> = {
   'review/too_many_fixes': 'Your fixes changed too much to go live safely.',
   'going_live/deploy_failed': 'Your application could not be put on AWS, so it stays as it was.',
   'going_live/image_not_found': 'AWS could not find what it needs to put this version of your application live, so it stays as it was.',
-  'going_live/set_up_failed': 'The release pipeline could not be set up in your AWS account.',
   'going_live/push_failed': 'Your code could not be kept in your AWS account.',
   'going_live/not_connected': 'AWS was not connected.',
   'review/check_failed': 'Your fix did not pass its tests.',
-  'review/quality_failed': 'Your fix did not meet the rules for good code.',
-  'review/not_fixed': 'Your fix has a security problem that could not be fixed.'
+  'review/quality_failed': 'Your fix did not meet the rules for good code.'
 };
 
 // What is kept is checked again after the security stage and final review's fixes, in the same words
 for (const status of ['store_shape_changed', 'migration_changed', 'migration_missing', 'migration_out_of_order',
-  'migration_refused', 'schema_cleaned_too_soon', 'schema_path_differs', 'schema_not_checked']) {
+  'migration_refused', 'schema_cleaned_too_soon', 'schema_not_checked']) {
   RELEASE[`security/${status}`] = RELEASE[`clean_code/${status}`];
   RELEASE[`review/${status}`] = RELEASE[`clean_code/${status}`];
 }
@@ -135,7 +130,11 @@ const RELEASE_BACK = 'Your change is back as it was, so you can keep trying it, 
 // The words for a release that went back to prototyping
 export function releaseFailure(stage: unknown, status: unknown): string {
   const key = `${String(stage)}/${String(status)}`;
-  const why = Object.hasOwn(RELEASE, key) ? RELEASE[key] : 'Your change could not be made ready to go live.';
+  // A status only met at an earlier stage, should a later stage ever meet it, has that stage's words
+  const earlier = `clean_code/${String(status)}`;
+  const why = Object.hasOwn(RELEASE, key) ? RELEASE[key]
+    : Object.hasOwn(RELEASE, earlier) ? RELEASE[earlier]
+      : 'Your change could not be made ready to go live.';
   if (key === 'tests/joining_main') {
     // Nothing of the change was lost, and the person tries it with what went live
     return `${why} Once you have tried it, press Release again.`;
@@ -170,8 +169,21 @@ const PAUSED: Record<string, string> = {
     + 'straight to your AWS account and never seen by your AI, then press Continue release.',
   set_up_failed: 'The release pipeline could not be set up in your AWS account. Your AI has looked into why, '
     + 'and said what to change. Make those changes in the web window that has opened, '
-    + 'then press Try again. Nothing has gone live, and your change is kept.'
+    + 'then press Try again. Nothing has gone live, and your change is kept.',
+  officeassistant_fault: 'OfficeAssistant itself went wrong while checking your change. '
+    + 'This is a fault in OfficeAssistant, not your change. Your AI has said what it found.'
 };
+
+// Whether a newer OfficeAssistant is out, read from the configuration it was started from
+export type Newer = 'newer' | 'current' | 'not_known';
+
+// What to do once OfficeAssistant itself went wrong, as only a newer one can mend it
+export function faultWords(newer: Newer | null | undefined): string {
+  return newer === 'newer'
+    ? 'A newer OfficeAssistant is out, which may mend this. Start OfficeAssistant again, as you did the first time, '
+      + 'to get it, then press Try again.'
+    : 'No fix is out yet. Try again later, or start OfficeAssistant again.';
+}
 
 // Paused for the person to do something in AWS, so carrying on says what they did
 const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
@@ -180,7 +192,7 @@ const PAUSED_FOR_AWS = new Set(['free_account_plan', 'no_free_plan_left']);
 export function carryOnWords(status: unknown): string {
   if (status === 'free_account_plan') {
     return "Continue release, once I've upgraded";
-  } else if (status === 'set_up_failed' || status === 'in_aws') {
+  } else if (status === 'set_up_failed' || status === 'in_aws' || status === 'officeassistant_fault') {
     return 'Try again';
   }
   return typeof status === 'string'
@@ -257,9 +269,37 @@ const REFUSED: Record<string, string> = {
   syncing: 'What went live meanwhile is being brought into your change. Press Release again in a moment.',
   joining: 'Your AI is still joining your change with what went live. Try it once it is done, then press Release again.',
   removing_from_aws: 'Your application is being removed from AWS. Press Release again once it is done.',
+  release_not_read: 'Whether another change is being released could not be read from your AWS account, so yours '
+    + 'was not started. Press Release again.',
   not_connected: 'Releasing first reads what is live in your AWS account, so nothing already there is changed. '
     + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.'
 };
+
+// How far another change's release has got, as the person sees its stages
+const HELD_STAGE: Record<string, string> = {
+  tests: 'writing its tests',
+  clean_code: 'being made again cleanly',
+  review: 'in final review',
+  security: 'checking it is safe from attack',
+  going_live: 'going live'
+};
+
+// Who is releasing another change, when they started, and how far it got, so
+// the person can ask them, or see it was them on another computer, before
+// deciding to wait or release theirs in its place
+export function heldWords(held: {
+  person?: string | null; you?: boolean; started?: string | null; stage?: string | null
+}): string {
+  const who = held.you ? 'by you, on this computer or another' : held.person ? `by ${held.person}` : null;
+  const at = held.started ? new Date(held.started) : null;
+  const when = at && !Number.isNaN(at.getTime())
+    ? at.toLocaleString(undefined, { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' })
+    : null;
+  const stage = held.stage ? HELD_STAGE[held.stage] : undefined;
+  const started = [who && `It was started ${who}`, when && `${who ? '' : 'It was started '}on ${when}`]
+    .filter(Boolean).join(' ');
+  return [started && `${started}.`, stage && `It is ${stage}.`].filter(Boolean).join(' ');
+}
 
 // The words for a release that could not be started
 export function releaseRefused(reason: unknown): string {
@@ -420,3 +460,26 @@ export const WORDS: Record<string, Record<string, string>> = {
   administrator: ADMINISTRATOR,
   examples: EXAMPLES
 };
+
+// What the person is told while Release waits, as the project is changing by itself
+export const RELEASE_WAITING: Record<ReleaseWaiting, string> = {
+  taking_in: 'Taking in what went live…',
+  removing_from_aws: 'Removing your application from AWS…'
+};
+
+// Released only once the change is tried, built and running, with nothing
+// under way, so the server never has to refuse it
+export function canRelease(state: {
+  stage: string | null;
+  turn: boolean;
+  releasing: boolean;
+  running: boolean;
+  waiting: ReleaseWaiting | null | undefined;
+}): boolean {
+  return state.stage === 'prototyping' && !state.turn && !state.releasing && state.running && !state.waiting;
+}
+
+// What the person is told while Release waits, or null
+export function releaseWaiting(waiting: ReleaseWaiting | null | undefined): string | null {
+  return waiting ? RELEASE_WAITING[waiting] : null;
+}

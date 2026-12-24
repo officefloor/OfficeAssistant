@@ -9,6 +9,7 @@ import {
   fetchApplication,
   fetchRelease,
   fetchReview,
+  fetchNewer,
   cancelRelease,
   fetchVoiceText,
   fetchWeb,
@@ -64,7 +65,11 @@ import {
   liveLink,
   exampleFailure,
   fileSize,
-  gaveWords
+  gaveWords,
+  heldWords,
+  canRelease as releaseAllowed,
+  faultWords,
+  releaseWaiting
 } from './failures';
 import { hush, isReadingAloud, isSpeaking, say, useHoldingSpeech, type Follow } from './speech';
 import { canRecord, startRecording, type Recording } from './voice';
@@ -475,6 +480,14 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     enabled: stage === 'prototyping' || stage === 'releasing' || stage === 'released'
   }).data;
   const [pressingRelease, setPressingRelease] = useState(false);
+  // OfficeAssistant itself went wrong, so whether a newer one is out to mend it
+  const faulted = release?.outcome === 'paused' && release.status === 'officeassistant_fault';
+  const newer = useQuery({
+    queryKey: ['newer'],
+    queryFn: fetchNewer,
+    refetchInterval: 30000,
+    enabled: faulted
+  }).data;
   // Where the application is live, and whether its first administrator is still to be added
   const live = useQuery({ queryKey: ['live'], queryFn: fetchLive, refetchInterval: 10000 }).data;
   // Where the account's costs are, said once the change is live
@@ -1195,7 +1208,10 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const blocked = !sessionId || (turn && !question) || carried !== null
     || (releasing && !finalReview && !goingLive) || (goingLive && (release?.advising === true || asking));
   // Released only once the change has built and runs, with nothing under way
-  const canRelease = stage === 'prototyping' && !turn && !releasing && application?.state === 'running';
+  const canRelease = releaseAllowed({ stage, turn, releasing, running: application?.state === 'running',
+    waiting: release?.waiting });
+  // Release waits while the project changes by itself, saying why
+  const waitingWords = stage === 'prototyping' && !releasing ? releaseWaiting(release?.waiting) : null;
   // Files are given while prototyping, once nothing is under way
   const showGiveButton = stage === 'prototyping' && !releasing;
   const canGive = showGiveButton && !blocked && voice === 'idle' && giving.length === 0;
@@ -1300,6 +1316,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           {releasing && release?.outcome === 'paused' && (
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
+              {faulted && <p className="detail">{faultWords(newer)}</p>}
               {release.status === 'domain_needed' && <DomainChoice />}
               {release.status === 'secrets_needed' && <ServicesSetUp />}
               {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
@@ -1555,7 +1572,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           <div className="release">
             <p className="detail">
               Another change is being released, from this computer or another, so yours waits until it goes live.
-              {heldRelease.held ? ` It is: ${heldRelease.held}` : ''} You can release yours in its place, which
+              {heldRelease.held ? ` It is: ${heldRelease.held}` : ''}
+              {heldWords(heldRelease) ? ` ${heldWords(heldRelease)}` : ''} You can release yours in its place, which
               stops that release, so it is pressed again once yours is live.
             </p>
             <button type="button" className="go" onClick={() => void pressRelease(false, true)} disabled={!canRelease}>
@@ -1716,6 +1734,14 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               <ReleaseMark />
               <span>Looks good, release</span>
             </button>
+          )}
+          {showReleaseButton && waitingWords && (
+            <span className="release-taking">
+              <span>{waitingWords}</span>
+              <span className="progress-track" role="progressbar" aria-label={waitingWords}>
+                <span className="progress-fill" />
+              </span>
+            </span>
           )}
           {showReleaseButton && (
             /* Pressed once the change has built, the application is running,

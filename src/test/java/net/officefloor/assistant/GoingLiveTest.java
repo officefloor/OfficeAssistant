@@ -15,6 +15,11 @@ import org.junit.jupiter.api.io.TempDir;
  */
 public class GoingLiveTest {
 
+	/**
+	 * Commit of a release branch as last seen.
+	 */
+	private static final String LOCK = "0123456789abcdef0123456789abcdef01234567";
+
 	@Test
 	public void nothingRunWhileNotConnected(@TempDir Path folder) {
 		GoingLive live = new GoingLive(() -> false);
@@ -24,7 +29,9 @@ public class GoingLiveTest {
 		}));
 		assertEquals(Release.NOT_INVESTIGATING, live.investigate(folder));
 		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null), live.push(folder, Git.MAIN));
-		assertEquals(Release.NOT_CONNECTED, live.deleteBranch(folder, Change.RELEASE_BRANCH));
+		assertEquals(Release.NOT_CONNECTED, live.deleteBranch(folder, Change.RELEASE_BRANCH, LOCK));
+		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null),
+				live.lease(folder, Change.RELEASE_BRANCH, null));
 		assertEquals(new Release.Live.Run(Release.NOT_CONNECTED, null), live.run(folder, "abc", false));
 		assertEquals(new Release.Live.Answer(Release.NOT_CONNECTED, null), live.deployed(folder, true));
 		assertEquals(Release.NOT_CONNECTED, live.fetch(folder));
@@ -38,7 +45,8 @@ public class GoingLiveTest {
 		assertEquals(Release.SET_UP_FAILED, live.setUp(folder, (done, of) -> {
 		}).status());
 		assertEquals(Release.PUSH_FAILED, live.push(folder, Change.RELEASE_BRANCH).status());
-		assertEquals(Release.FAILED, live.deleteBranch(folder, Change.RELEASE_BRANCH));
+		assertEquals(Release.FAILED, live.deleteBranch(folder, Change.RELEASE_BRANCH, LOCK));
+		assertEquals(Release.PUSH_FAILED, live.lease(folder, Change.RELEASE_BRANCH, LOCK).status());
 		assertEquals(new Release.Live.Run(Release.FAILED, null), live.run(folder, "abc", true));
 		assertEquals(Release.FAILED, live.deployed(folder, false).status());
 		assertEquals(Release.FAILED, live.fetch(folder));

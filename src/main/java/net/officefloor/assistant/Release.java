@@ -220,6 +220,12 @@ public class Release {
 		RELEASE_DEPLOYING,
 
 		/**
+		 * The release branch kept in AWS could not be read, so whether another
+		 * change is being released is not known, and nothing is started.
+		 */
+		RELEASE_NOT_READ,
+
+		/**
 		 * Final review has nothing to check, as no code changed since it was last
 		 * checked.
 		 */
@@ -351,10 +357,49 @@ public class Release {
 	 *                run, all its tries together, so the page's bar never goes
 	 *                back for a new try.
 	 * @param runSeconds While running, the seconds this run has taken.
+	 * @param waiting What Release waits for before it may be pressed:
+	 *                {@link #TAKING_IN} while what went live is taken into the
+	 *                prototype, {@link ReleaseLogic#REMOVING_FROM_AWS} while the
+	 *                application is removed from AWS, or <code>null</code>.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
 			String doing, List<String> said, long seconds, Parts parts, boolean advising, long stageSeconds,
-			long runSeconds) {
+			long runSeconds, String waiting) {
+
+		/**
+		 * Instantiate, with Release waiting for nothing.
+		 *
+		 * @param run          Number of the run.
+		 * @param stage        {@link Stage} in lower case, or <code>null</code>.
+		 * @param attempt      Try of the stage.
+		 * @param outcome      {@link Outcome} in lower case.
+		 * @param status       Fixed status, or <code>null</code>.
+		 * @param message      What the AI last said, or <code>null</code>.
+		 * @param doing        What is being done, or <code>null</code>.
+		 * @param said         All the AI said in the latest run.
+		 * @param seconds      Seconds this try has taken.
+		 * @param parts        {@link Parts} being made, or <code>null</code>.
+		 * @param advising     Whether the AI is answering the person's Get Advice.
+		 * @param stageSeconds Seconds the stage has taken in this run.
+		 * @param runSeconds   Seconds this run has taken.
+		 */
+		public View(long run, String stage, int attempt, String outcome, String status, String message,
+				String doing, List<String> said, long seconds, Parts parts, boolean advising, long stageSeconds,
+				long runSeconds) {
+			this(run, stage, attempt, outcome, status, message, doing, said, seconds, parts, advising, stageSeconds,
+					runSeconds, null);
+		}
+
+		/**
+		 * Obtains this {@link View}, with what Release waits for.
+		 *
+		 * @param why What Release waits for, or <code>null</code>.
+		 * @return {@link View}.
+		 */
+		public View waitingFor(String why) {
+			return new View(this.run, this.stage, this.attempt, this.outcome, this.status, this.message, this.doing,
+					this.said, this.seconds, this.parts, this.advising, this.stageSeconds, this.runSeconds, why);
+		}
 
 		/**
 		 * Instantiate, with no times of the stage and run.
@@ -1038,8 +1083,10 @@ public class Release {
 		 * @param status {@link #OPERATIONS_NONE}, {@link #OPERATIONS_CURRENT},
 		 *               {@link #OPERATIONS_OLDER} or {@link #OPERATIONS_NEWER}, else
 		 *               {@link #NOT_CONNECTED} or {@link #FAILED} when not read.
+		 * @param failure Why not read, as AWS says, when {@link #FAILED}, else
+		 *                <code>null</code>.
 		 */
-		record Operations(String status, Pipeline pipeline) {
+		record Operations(String status, Pipeline pipeline, String failure) {
 
 			/**
 			 * Instantiate, with the pipeline not known.
@@ -1047,7 +1094,17 @@ public class Release {
 			 * @param status Status.
 			 */
 			public Operations(String status) {
-				this(status, null);
+				this(status, null, null);
+			}
+
+			/**
+			 * Instantiate, read.
+			 *
+			 * @param status   Status.
+			 * @param pipeline {@link Pipeline}, else <code>null</code> if not known.
+			 */
+			public Operations(String status, Pipeline pipeline) {
+				this(status, pipeline, null);
 			}
 		}
 
@@ -1223,7 +1280,7 @@ public class Release {
 
 		/**
 		 * Pushes a branch to where the code is kept, in the narrow sign in,
-		 * replacing what is kept of it, as when the release branch is taken.
+		 * replacing what is kept of it, as for a prototype's branch.
 		 *
 		 * @param folder Folder of the project.
 		 * @param branch Branch.
@@ -1231,6 +1288,24 @@ public class Release {
 		 *         {@link #CODE_GONE} or {@link #PUSH_FAILED}.
 		 */
 		default Answer replace(Path folder, String branch) {
+			return this.push(folder, branch);
+		}
+
+		/**
+		 * Pushes a branch to where the code is kept, in the narrow sign in, only
+		 * if what is kept of it is still as last seen, replacing it, as for the
+		 * release branch, the lock, so two computers never replace each other's
+		 * without knowing.
+		 *
+		 * @param folder   Folder of the project.
+		 * @param branch   Branch.
+		 * @param expected Commit kept of it as last seen, or <code>null</code>
+		 *                 when it must not be kept.
+		 * @return {@link Answer}, {@link #PUSHED}, {@link #PUSH_REJECTED} when not
+		 *         as last seen, {@link #NOT_CONNECTED}, {@link #CODE_GONE} or
+		 *         {@link #PUSH_FAILED}.
+		 */
+		default Answer lease(Path folder, String branch, String expected) {
 			return this.push(folder, branch);
 		}
 
@@ -1274,13 +1349,17 @@ public class Release {
 
 		/**
 		 * Deletes a branch from where the code is kept, in the narrow sign in,
-		 * such as the release branch once released. One not there is deleted.
+		 * only if it is still as last seen, such as the release branch once
+		 * released, so a lock another computer took meanwhile is never deleted.
+		 * One not there is deleted.
 		 *
-		 * @param folder Folder of the project.
-		 * @param branch Branch.
-		 * @return {@link #DELETED}, {@link #NOT_CONNECTED} or {@link #FAILED}.
+		 * @param folder   Folder of the project.
+		 * @param branch   Branch.
+		 * @param expected Commit kept of it as last seen.
+		 * @return {@link #DELETED}, {@link #PUSH_REJECTED} when not as last seen,
+		 *         {@link #NOT_CONNECTED} or {@link #FAILED}.
 		 */
-		default String deleteBranch(Path folder, String branch) {
+		default String deleteBranch(Path folder, String branch, String expected) {
 			return DELETED;
 		}
 
@@ -1939,12 +2018,32 @@ public class Release {
 	static final String BUSY = "busy";
 
 	/**
+	 * Why a run paused: OfficeAssistant itself failed checking the change, which
+	 * only a newer OfficeAssistant can mend, as in {@link #isFault(Stage, String)}.
+	 */
+	public static final String OFFICEASSISTANT_FAULT = "officeassistant_fault";
+
+	/**
 	 * The reasons that pause the run, as they are not the change's, and trying
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
 			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, DOMAIN_NEEDED,
-			SECRETS_NEEDED);
+			SECRETS_NEEDED, OFFICEASSISTANT_FAULT);
+
+	/**
+	 * Indicates whether a status means OfficeAssistant itself failed, never the
+	 * change: the tests could not be run against the code before the change, or
+	 * the migrations' path differs, which the checks before it always catch. Trying
+	 * again, or going back, can not mend it.
+	 *
+	 * @param stage  {@link Stage} checked.
+	 * @param status Status it found.
+	 * @return <code>true</code> if OfficeAssistant's own fault.
+	 */
+	static boolean isFault(Stage stage, String status) {
+		return ((stage == Stage.TESTS) && NOT_CHECKED.equals(status)) || SCHEMA_PATH_DIFFERS.equals(status);
+	}
 
 	/**
 	 * Longest a run waits for a busy provider, before trying once more.
@@ -2599,8 +2698,18 @@ public class Release {
 	 * @param id          Identifier of the change.
 	 * @param summary     Its summary, once written, else <code>null</code>.
 	 * @param isDeploying Whether it is deploying, so is not taken over.
+	 * @param commit      Commit of the release branch as read, which taking it
+	 *                    replaces only while still so.
+	 * @param person      Who started the release, so the person can ask them,
+	 *                    or know it was them on another computer, else
+	 *                    <code>null</code>.
+	 * @param started     When it was started, as ISO 8601, else
+	 *                    <code>null</code>.
+	 * @param stage       Identifier of the {@link Stage} it reached, else
+	 *                    <code>null</code>.
 	 */
-	public record Held(String id, String summary, boolean isDeploying) {
+	public record Held(String id, String summary, boolean isDeploying, String commit, String person, String started,
+			String stage) {
 	}
 
 	/**
@@ -2682,11 +2791,27 @@ public class Release {
 						return Status.NOT_CONNECTED;
 					}
 					if (pipeline(git) != null) {
-						// One change released at a time, by whoever holds the release branch
-						Held held = this.heldBy(folder, git, id);
+						// A release branch this computer could not let go before, let go first
+						this.letGoLeft(folder, git);
+
+						// One change released at a time, by whoever holds the release branch, and
+						// never started while that is not known
+						Lock lock = this.readLock(folder, git);
+						if (NOT_CONNECTED.equals(lock.status())) {
+							this.live.connect();
+							return Status.NOT_CONNECTED;
+						} else if (!lock.isKnown()) {
+							return Status.RELEASE_NOT_READ;
+						}
+						Held shown = this.held;
+						Held held = lock.isFree() || lock.isMine(id) ? null : this.heldBy(folder, git, lock);
 						this.held = held;
 						if ((held != null) && held.isDeploying()) {
 							return Status.RELEASE_DEPLOYING;
+						} else if ((held != null) && isTakeWanted
+								&& ((shown == null) || !held.commit().equals(shown.commit()))) {
+							// Changed since the person was shown it, so they are asked again
+							return Status.RELEASE_HELD;
 						} else if ((held != null) && !isTakeWanted) {
 							return Status.RELEASE_HELD;
 						}
@@ -3064,6 +3189,41 @@ public class Release {
 			this.said(turn.said());
 		}
 		return turn;
+	}
+
+	/**
+	 * Pauses as OfficeAssistant itself failed, the AI first telling the person
+	 * what went wrong, changing nothing. Try again carries on from the stage, once
+	 * OfficeAssistant is started again, newer.
+	 */
+	private Tried faulted(Path folder, String project, String id, Stage stage, int attempt, String status)
+			throws IOException, InterruptedException {
+		this.doing(null);
+		Turn told = this.ai.turn(project, faultInstruction(id, stage, status, this.schemaMessage), this.activity);
+		this.said(told.said());
+		if (this.pause(folder, new Paused(stage, attempt, status, OFFICEASSISTANT_FAULT))) {
+			return new Tried(false, true, status);
+		}
+		return new Tried(false, false, status);
+	}
+
+	/**
+	 * Obtains the instruction for the AI to tell the person OfficeAssistant
+	 * itself failed.
+	 *
+	 * @param id      Identifier of the change.
+	 * @param stage   {@link Stage} checked.
+	 * @param status  Status found, as {@link #isFault(Stage, String)}.
+	 * @param message What the check said, or <code>null</code>.
+	 * @return Instruction.
+	 */
+	static String faultInstruction(String id, Stage stage, String status, String message) {
+		return "Release the change " + id + ": OfficeAssistant itself failed checking the " + stage.id()
+				+ " stage, as " + why(status, null) + ((message != null) ? ". It said: " + message : "")
+				+ ". This is a fault in OfficeAssistant, not in the change, so changing the code can not mend it."
+				+ " Change no file. Look into it as far as you can without changing anything, then tell the person,"
+				+ " in two or three plain sentences, what went wrong, that it is not their change, and that a"
+				+ " newer OfficeAssistant may mend it.";
 	}
 
 	/**
@@ -3537,7 +3697,12 @@ public class Release {
 				return;
 			}
 			if ((stage == Stage.TESTS) && !carryOn) {
-				this.lock(folder, git, id);
+				String locked = this.lock(folder, git, id);
+				if (locked != null) {
+					// Taken by another meanwhile, or changed since the person was shown it
+					this.finish(folder, Outcome.WENT_BACK, Stage.TESTS, locked);
+					return;
+				}
 				// What is live, read from AWS itself before anything is written, so the
 				// AI is told which migrations it must keep, and the change checked
 				this.doing(READING_LIVE);
@@ -3701,17 +3866,13 @@ public class Release {
 	 * its fixes.
 	 */
 	private void back(Git git, Path folder, String id, Stage stage) throws Git.GitException, IOException {
-		if (((stage == Stage.GOING_LIVE) || (pipeline(git) != null)) && this.live.isConnected()
-				&& this.isHeldBy(folder, git, id)) {
+		if ((stage == Stage.GOING_LIVE) || (pipeline(git) != null)) {
 			// Not released, so the release branch is let go, for another to take,
-			// keeping on main the migrations it applied to the database
+			// keeping on main the migrations it applied to the database, there first
 			if (stage == Stage.GOING_LIVE) {
 				this.keepApplied(folder, git, Change.RELEASE_BRANCH, id);
 			}
-			String deleted = this.live.deleteBranch(folder, Change.RELEASE_BRANCH);
-			if (!DELETED.equals(deleted)) {
-				System.err.println("The release branch could not be removed where the code is kept: " + deleted);
-			}
+			this.letGo(folder, git, id, stage == Stage.GOING_LIVE);
 		}
 		if ((stage == Stage.REVIEW) || (stage == Stage.SECURITY) || (stage == Stage.GOING_LIVE)
 				|| (stage == Stage.READY)) {
@@ -3830,7 +3991,9 @@ public class Release {
 			}
 			pipeline = setUp.pipeline();
 		} else if (!OPERATIONS_CURRENT.equals(operations)) {
-			return new Tried(false, false, SET_UP_FAILED);
+			// Not read, such as the person deleting it in AWS, which releasing again
+			// can not mend, so looked into as a set up that failed
+			return this.investigate(folder, project, id, from, status, read.failure());
 		}
 
 		// Where the code is kept, on main, so the code goes with it
@@ -3845,24 +4008,37 @@ public class Release {
 			}
 			this.progress(Stage.GOING_LIVE, attempt, status);
 
-			// main first, as a new repository's first branch is its default, which is never deleted
 			this.doing(KEEPING_CODE);
-			Live.Answer pushed = this.live.push(folder, Git.MAIN);
-			if (CODE_GONE.equals(pushed.status())) {
-				// Deleted in AWS, so made again, then kept from this computer
-				Live.SetUp setUp = this.live.setUp(folder, this::parts);
-				pushed = SET_UP.equals(setUp.status()) ? this.live.push(folder, Git.MAIN)
-						: new Live.Answer(setUp.status(), null);
-			}
-			if (PUSHED.equals(pushed.status())) {
-				pushed = this.live.push(folder, releaseBranch);
-				if (PUSH_REJECTED.equals(pushed.status())) {
-					if (!this.isHeldBy(folder, git, id)) {
-						// Taken by another change's release, as the person chose there
+			Live.Answer pushed;
+			if (!FETCHED.equals(this.live.fetch(folder))) {
+				// main first to a repository with none, as its first branch is its
+				// default, which is never deleted
+				pushed = this.live.push(folder, Git.MAIN);
+				if (CODE_GONE.equals(pushed.status())) {
+					// Deleted in AWS, so made again, then kept from this computer
+					Live.SetUp setUp = this.live.setUp(folder, this::parts);
+					pushed = SET_UP.equals(setUp.status()) ? this.live.push(folder, Git.MAIN)
+							: new Live.Answer(setUp.status(), null);
+				}
+				if (PUSHED.equals(pushed.status())) {
+					pushed = this.keepLock(folder, git, id);
+				}
+			} else {
+				// The lock first, then main, only while main in AWS is the main this
+				// release started from, so main moves only under the lock
+				pushed = this.keepLock(folder, git, id);
+				if (PUSHED.equals(pushed.status())) {
+					pushed = git.holds(KEPT_MAIN, Git.MAIN) ? this.live.push(folder, Git.MAIN)
+							: new Live.Answer(PUSH_REJECTED, null);
+					if (PUSH_REJECTED.equals(pushed.status())) {
+						// Another change went live meanwhile, having taken the release branch
 						return new Tried(false, false, RELEASE_TAKEN);
 					}
-					pushed = this.live.replace(folder, releaseBranch);
 				}
+			}
+			if (RELEASE_TAKEN.equals(pushed.status())) {
+				// Taken by another change's release, as the person chose there
+				return new Tried(false, false, RELEASE_TAKEN);
 			}
 			if (!PUSHED.equals(pushed.status())) {
 				status = NOT_CONNECTED.equals(pushed.status()) ? NOT_CONNECTED : PUSH_FAILED;
@@ -3883,7 +4059,9 @@ public class Release {
 			// may have released since
 			this.readHistory(git, folder);
 			String schema = this.schema(git, folder);
-			if (schema != null) {
+			if (isFault(Stage.GOING_LIVE, schema)) {
+				return this.faulted(folder, project, id, Stage.GOING_LIVE, attempt, schema);
+			} else if (schema != null) {
 				return new Tried(false, false, schema);
 			}
 
@@ -4472,15 +4650,9 @@ public class Release {
 		// What is live, for prototyping, as the migrations read once the run ended
 		commitLive(git, DEPLOYED.equals(deployed.status()) ? deployed.address() : null, appliedRead(folder),
 				this.author(Person.OFFICEASSISTANT));
-		Live.Answer kept = this.live.push(folder, Git.MAIN);
-		if (!PUSHED.equals(kept.status())) {
-			// Live, and kept here, so pushed with the next release
-			System.err.println("main, now live, could not be kept: " + kept.status());
-		}
-		String deleted = this.live.deleteBranch(folder, releaseBranch);
-		if (!DELETED.equals(deleted)) {
-			System.err.println("The release branch could not be removed where the code is kept: " + deleted);
-		}
+		// main kept in AWS before the release branch is let go, so no release
+		// goes live without this change. Not able to, both are kept once able.
+		this.letGo(folder, git, id, true);
 		if (git.hasBranch(releaseBranch)) {
 			git.deleteBranch(releaseBranch);
 		}
@@ -4560,6 +4732,21 @@ public class Release {
 	private volatile boolean syncing = false;
 
 	/**
+	 * What Release waits for while what went live is taken into the prototype.
+	 */
+	public static final String TAKING_IN = "taking_in";
+
+	/**
+	 * Indicates whether what went live is being taken into the prototype, so
+	 * the page waits to offer Release.
+	 *
+	 * @return <code>true</code> while it is taken in.
+	 */
+	public boolean isSyncing() {
+		return this.syncing;
+	}
+
+	/**
 	 * Projects whose prototype took in what went live since OfficeAssistant
 	 * started.
 	 */
@@ -4570,6 +4757,12 @@ public class Release {
 	 * asked each time the page reads the projects.
 	 */
 	private final Map<Path, Long> syncLooked = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/**
+	 * When each project was last looked at to let go of a release branch this
+	 * computer could not let go before.
+	 */
+	private final Map<Path, Long> letGoLooked = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/**
 	 * How often a project is looked at to take in what went live.
@@ -4606,6 +4799,16 @@ public class Release {
 	 * @param isBusy Whether an AI turn is under way.
 	 */
 	public void syncPrototype(Path folder, java.util.function.BooleanSupplier isBusy) {
+		if ((folder != null) && !this.running && this.live.isConnected()
+				&& Files.exists(letGoFile(folder))) {
+			// A release branch this computer could not let go, let go once connected
+			long now = System.nanoTime();
+			Long looked = this.letGoLooked.get(folder);
+			if ((looked == null) || ((now - looked) >= this.syncEvery.toNanos())) {
+				this.letGoLooked.put(folder, now);
+				this.executor.execute(() -> this.letGoLeft(folder, new Git(folder)));
+			}
+		}
 		if ((folder == null) || this.synced.contains(folder) || !this.live.isConnected()
 				|| isBusy.getAsBoolean()) {
 			return;
@@ -4715,14 +4918,8 @@ public class Release {
 	 *         change, which carries on with it, or when it can not be told,
 	 *         as each push of the release checks again.
 	 */
-	private Held heldBy(Path folder, Git git, String id) {
-		if (!FETCHED.equals(this.live.fetch(folder, Change.RELEASE_BRANCH))) {
-			return null;
-		}
-		String holder = holder(git, KEPT_RELEASE);
-		if ((holder == null) || holder.equals(id)) {
-			return null;
-		}
+	private Held heldBy(Path folder, Git git, Lock lock) {
+		String holder = lock.holder();
 		String summary = null;
 		try {
 			JsonNode release = mapper.readTree(git.read(KEPT_RELEASE,
@@ -4733,26 +4930,82 @@ public class Release {
 		} catch (RuntimeException ex) {
 			// No summary yet
 		}
+		String person = null;
+		String started = null;
+		String stage = null;
+		try {
+			// Who started it, and when, as its first commit says
+			String first = git.commitWith(Change.RELEASE_CHANGE, List.of(holder), false, KEPT_RELEASE);
+			if (first != null) {
+				Git.Made made = git.made(first);
+				person = made.name();
+				started = made.when();
+				List<String> passed = git.trailers(TRAILER, first + ".." + KEPT_RELEASE);
+				Stage last = passed.isEmpty() ? null : Stage.of(passed.get(0));
+				stage = (last == null) ? Stage.TESTS.id()
+						: (last.ordinal() + 1 < Stage.values().length) ? Stage.values()[last.ordinal() + 1].id()
+								: last.id();
+			}
+		} catch (Git.GitException ex) {
+			// Not known, so not shown
+		}
 		boolean isDeploying = false;
 		try {
-			isDeploying = RUN_RUNNING.equals(this.live.run(folder, git.commit(KEPT_RELEASE), false).run());
-		} catch (Git.GitException ex) {
+			isDeploying = RUN_RUNNING.equals(this.live.run(folder, lock.commit(), false).run());
+		} catch (RuntimeException ex) {
 			// Not known, so taken as not deploying
 		}
-		return new Held(holder, summary, isDeploying);
+		return new Held(holder, summary, isDeploying, lock.commit(), person, started, stage);
 	}
 
 	/**
-	 * Indicates whether the release branch, where the code is kept, is held by
-	 * this change, or by none.
+	 * What is kept of the release branch in AWS, as read just now.
+	 *
+	 * @param status {@link #FETCHED}, {@link #NOT_FOUND} or {@link #NOT_SET_UP}
+	 *               when none is kept, else why not read, such as
+	 *               {@link #NOT_CONNECTED}.
+	 * @param holder Change it is the release of, when {@link #FETCHED}.
+	 * @param commit Its commit, when {@link #FETCHED}.
 	 */
-	private boolean isHeldBy(Path folder, Git git, String id) {
-		String fetched = this.live.fetch(folder, Change.RELEASE_BRANCH);
-		if (NOT_FOUND.equals(fetched)) {
-			return true;
+	private record Lock(String status, String holder, String commit) {
+
+		/**
+		 * Whether none is kept.
+		 */
+		boolean isFree() {
+			return NOT_FOUND.equals(this.status) || NOT_SET_UP.equals(this.status);
 		}
-		String holder = FETCHED.equals(fetched) ? holder(git, KEPT_RELEASE) : null;
-		return (holder == null) || holder.equals(id);
+
+		/**
+		 * Whether it is the release of the change.
+		 */
+		boolean isMine(String id) {
+			return FETCHED.equals(this.status) && id.equals(this.holder);
+		}
+
+		/**
+		 * Whether what is kept is known, so is never taken as free, or as this
+		 * change's, when not.
+		 */
+		boolean isKnown() {
+			return this.isFree() || FETCHED.equals(this.status);
+		}
+	}
+
+	/**
+	 * Reads what is kept of the release branch in AWS, into
+	 * {@link #KEPT_RELEASE}.
+	 */
+	private Lock readLock(Path folder, Git git) {
+		String fetched = this.live.fetch(folder, Change.RELEASE_BRANCH);
+		if (!FETCHED.equals(fetched)) {
+			return new Lock(fetched, null, null);
+		}
+		try {
+			return new Lock(FETCHED, holder(git, KEPT_RELEASE), git.commit(KEPT_RELEASE));
+		} catch (Git.GitException ex) {
+			return new Lock(FAILED, null, null);
+		}
 	}
 
 	/**
@@ -4781,16 +5034,126 @@ public class Release {
 	 * Anything that stops it being kept is left to the next push of the
 	 * release, which checks again.
 	 */
-	private void lock(Path folder, Git git, String id) throws Git.GitException {
+	private String lock(Path folder, Git git, String id) throws Git.GitException {
 		String base = git.mergeBase(Git.MAIN, Change.BRANCH + id);
 		git.makeBranch(Change.RELEASE_BRANCH, base, lockMessage(id), this.author(Person.OFFICEASSISTANT));
 		if ((pipeline(git) != null) && this.live.isConnected()) {
 			this.doing(KEEPING_CODE);
-			Live.Answer kept = this.live.replace(folder, Change.RELEASE_BRANCH);
-			if (!PUSHED.equals(kept.status())) {
+			// Made only when none is kept, or taken only while as the person was shown
+			Held taking = this.held;
+			Live.Answer kept = this.live.lease(folder, Change.RELEASE_BRANCH,
+					(taking != null) ? taking.commit() : null);
+			if (PUSH_REJECTED.equals(kept.status())) {
+				kept = this.rejected(folder, git, id);
+			}
+			if (RELEASE_TAKEN.equals(kept.status())) {
+				return RELEASE_TAKEN;
+			} else if (!PUSHED.equals(kept.status())) {
 				System.err.println("The release branch was not kept, so is kept with the next stage: "
 						+ kept.status());
 			}
+		}
+		return null;
+	}
+
+	/**
+	 * Pushes the release branch again, once refused, only while it is this
+	 * change's, as an earlier try of it left it, or none is kept.
+	 *
+	 * @return {@link Live.Answer}, {@link #RELEASE_TAKEN} when another change's
+	 *         release holds it.
+	 */
+	private Live.Answer rejected(Path folder, Git git, String id) {
+		Lock lock = this.readLock(folder, git);
+		if (lock.isMine(id)) {
+			return this.live.lease(folder, Change.RELEASE_BRANCH, lock.commit());
+		} else if (lock.isFree()) {
+			return this.live.lease(folder, Change.RELEASE_BRANCH, null);
+		} else if (lock.isKnown()) {
+			return new Live.Answer(RELEASE_TAKEN, null);
+		}
+		// Not known, so never replaced
+		return new Live.Answer(lock.status(), null);
+	}
+
+	/**
+	 * Pushes the release branch, adding to what is kept of it, else as
+	 * {@link #rejected(Path, Git, String)}.
+	 *
+	 * @return {@link Live.Answer}, {@link #RELEASE_TAKEN} when another change's
+	 *         release holds it.
+	 */
+	private Live.Answer keepLock(Path folder, Git git, String id) {
+		Live.Answer kept = this.live.push(folder, Change.RELEASE_BRANCH);
+		return PUSH_REJECTED.equals(kept.status()) ? this.rejected(folder, git, id) : kept;
+	}
+
+	/**
+	 * Obtains the file naming the change whose release branch this computer has
+	 * still to let go, as it could not, such as while not connected. It is kept
+	 * in the project's Git folder, as going back clears {@link #WORK_FOLDER}.
+	 *
+	 * @param folder Folder of the project.
+	 * @return File.
+	 */
+	static Path letGoFile(Path folder) {
+		return folder.resolve(".git").resolve("officeassistant-let-go.json");
+	}
+
+	/**
+	 * Lets go of the release branch kept in AWS, only while it is this
+	 * change's, so a lock another computer took is never deleted. When
+	 * keeping main, main is kept in AWS first, as it moves only under the lock.
+	 * Not able to, it is let go once it can be, as noted in
+	 * {@link #letGoFile(Path)}.
+	 *
+	 * @param isMainKept Whether {@link Git#MAIN} is kept in AWS first, as what
+	 *                   went live, or the migrations a deploy applied.
+	 */
+	private void letGo(Path folder, Git git, String id, boolean isMainKept) throws IOException {
+		Path left = letGoFile(folder);
+		Lock lock = this.live.isConnected() ? this.readLock(folder, git) : new Lock(NOT_CONNECTED, null, null);
+		if (lock.isKnown() && !lock.isMine(id)) {
+			// None, or another's, so nothing to let go
+			Files.deleteIfExists(left);
+			return;
+		}
+		String done = lock.status();
+		if (lock.isMine(id)) {
+			Live.Answer kept = isMainKept ? this.live.push(folder, Git.MAIN) : new Live.Answer(PUSHED, null);
+			if (PUSH_REJECTED.equals(kept.status())) {
+				// Moved on in AWS though this held the lock, so never kept from here
+				System.err.println("main could not be kept, as it moved on in AWS");
+			}
+			done = (PUSHED.equals(kept.status()) || PUSH_REJECTED.equals(kept.status()))
+					? this.live.deleteBranch(folder, Change.RELEASE_BRANCH, lock.commit())
+					: kept.status();
+			if (DELETED.equals(done) || PUSH_REJECTED.equals(done)) {
+				// Let go, or taken meanwhile by another
+				Files.deleteIfExists(left);
+				return;
+			}
+		}
+		// Not able to, so let go once able, with main kept first
+		System.err.println("The release branch is let go once it can be: " + done);
+		Files.writeString(left, mapper.writeValueAsString(Map.of("id", id, "main", isMainKept)) + "\n",
+				StandardCharsets.UTF_8);
+	}
+
+	/**
+	 * Lets go of a release branch this computer could not let go before, once
+	 * connected.
+	 */
+	void letGoLeft(Path folder, Git git) {
+		Path left = letGoFile(folder);
+		JsonNode noted = read(left);
+		if ((noted == null) || !this.live.isConnected()) {
+			return;
+		}
+		try {
+			this.letGo(folder, git, noted.path("id").asString(), noted.path("main").asBoolean(false));
+		} catch (IOException ex) {
+			System.err.println("The release branch could not be let go: " + ex.getMessage());
 		}
 	}
 
@@ -4812,19 +5175,15 @@ public class Release {
 		if ((pipeline(git) == null) || !this.live.isConnected()) {
 			return null;
 		}
-		Live.Answer kept = this.live.push(folder, Change.RELEASE_BRANCH);
-		if (PUSH_REJECTED.equals(kept.status())) {
-			if (!this.isHeldBy(folder, git, id)) {
-				return RELEASE_TAKEN;
-			}
-			// Kept as an earlier try of this change left it
-			kept = this.live.replace(folder, Change.RELEASE_BRANCH);
-		}
-		if (!PUSHED.equals(kept.status())) {
+		Live.Answer kept = this.keepLock(folder, git, id);
+		if (RELEASE_TAKEN.equals(kept.status())) {
+			return RELEASE_TAKEN;
+		} else if (!PUSHED.equals(kept.status())) {
 			System.err.println("The release branch was not kept, so is kept with the next stage: " + kept.status());
 		}
 		return null;
 	}
+
 
 	/**
 	 * Takes a newer {@link Git#MAIN} into the change as its release starts, as
@@ -5402,6 +5761,9 @@ public class Release {
 			}
 			this.doing(CHECKING);
 			status = this.judge(stage, git, folder, id);
+			if (isFault(stage, status)) {
+				return this.faulted(folder, project, id, stage, attempt, status);
+			}
 			if ((stage == Stage.SECURITY) && NOT_FIXED.equals(status) && !this.followUp.isEmpty()) {
 				// One follow up, naming only what must be fixed, never looking again
 				Turn followed = this.followUpTurn(project, id, attempt);
@@ -5420,6 +5782,9 @@ public class Release {
 				}
 				this.doing(CHECKING);
 				status = this.judge(stage, git, folder, id);
+				if (isFault(stage, status)) {
+					return this.faulted(folder, project, id, stage, attempt, status);
+				}
 			}
 			if ((stage == Stage.REVIEW) && KEPT_STATUSES.contains(status)) {
 				// A fix changing what is kept is got right while prototyping
