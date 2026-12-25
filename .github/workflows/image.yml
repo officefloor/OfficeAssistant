@@ -29,12 +29,6 @@ on:
         description: 'Skip the tests, for a quick build of the artifact'
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      ref:
-        description: 'The commit to build'
-        type: string
-        default: ''
 
 permissions:
   contents: read
@@ -80,8 +74,6 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.ref }}
 
       - name: Version
         id: version
