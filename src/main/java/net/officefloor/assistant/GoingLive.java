@@ -652,6 +652,34 @@ public class GoingLive implements Release.Live {
 	}
 
 	@Override
+	public java.util.List<String> servicesGiven(Path folder, String address) {
+		// A service outside AWS is one whose secret the person gives
+		OfficeBuildTools.Outcome secrets = run(folder, "Reading the services outside AWS",
+				(tools) -> tools.secrets(null, this.properties, GoingLive::progress));
+		java.util.Set<String> components = new java.util.TreeSet<>();
+		if ((secrets != null) && (secrets.getDetails().get("needs") instanceof java.util.List<?> needs)) {
+			for (Object each : needs) {
+				if ((each instanceof java.util.Map<?, ?> need) && (need.get("component") != null)) {
+					components.add(String.valueOf(need.get("component")));
+				}
+			}
+		} else {
+			System.err.println("The services outside AWS could not be read: " + message(secrets));
+		}
+		java.util.List<String> given = new java.util.ArrayList<>();
+		for (String component : components) {
+			OfficeBuildTools.Outcome outcome = run(folder, "Reading the values of " + component,
+					(tools) -> tools.componentValues(component));
+			if ((outcome != null) && (outcome.getDetails().get("values") instanceof java.util.List<?> values)
+					&& values.stream().anyMatch((each) -> (each instanceof java.util.Map<?, ?> value)
+							&& address.equals(value.get("value")))) {
+				given.add(component);
+			}
+		}
+		return given;
+	}
+
+	@Override
 	public Saved provideSecret(Path folder, String component, String need, String secret, Path file) {
 		if (!this.isConnected()) {
 			return new Saved(Release.NOT_CONNECTED, null);

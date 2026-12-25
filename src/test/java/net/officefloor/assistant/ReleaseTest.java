@@ -2783,6 +2783,73 @@ public class ReleaseTest {
 	}
 
 	@Test
+	public void changesTheDomainOnceLive() throws Exception {
+		assertFalse(Release.askDomain(this.project, true), "Not live, so its first release asks");
+		List<String> given = new ArrayList<>();
+		StandInLive live = new StandInLive() {
+
+			private String kept = "old-shop.com";
+
+			@Override
+			public Domain domain(Path folder, String domain, boolean bring) {
+				if (domain != null) {
+					try {
+						Path settings = folder.resolve("app/src/main/resources/officecloud/lambda.properties");
+						Files.createDirectories(settings.getParent());
+						Files.writeString(settings, "domain=" + domain + "\n");
+					} catch (IOException ex) {
+						throw new UncheckedIOException(ex);
+					}
+					this.kept = domain;
+				}
+				return new Domain(Release.DOMAIN_READY, this.kept, "https://" + this.kept, List.of());
+			}
+
+			@Override
+			public List<String> servicesGiven(Path folder, String address) {
+				given.add(address);
+				return List.of("google");
+			}
+		};
+		live.regionChosen = true;
+		this.release.live(live);
+		this.ready();
+
+		// Asked again as the person wants to change it
+		Path asked = this.project.resolve(".git").resolve("officeassistant-domain-asked");
+		Files.writeString(asked, "");
+		assertTrue(Release.isDomainAsked(this.project));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals(Release.DOMAIN_NEEDED, this.release.view(this.project, PROJECT).status());
+
+		// Kept as it is, so asked no more, with nothing committed
+		String head = this.git("rev-parse", "HEAD").get(0);
+		assertEquals("https://old-shop.com",
+				this.release.chooseDomain(this.project, Release.KEEP_DOMAIN, null).address());
+		assertFalse(Release.isDomainAsked(this.project));
+		assertEquals(head, this.git("rev-parse", "HEAD").get(0));
+
+		// Changed, so Google is given the new address before it goes live
+		Files.writeString(asked, "");
+		assertEquals(Release.DOMAIN_READY, this.release.chooseDomain(this.project, "buy", "new-shop.com").status());
+		assertFalse(Release.isDomainAsked(this.project));
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("paused", Release.ADDRESS_CHANGED), Arrays.asList(view.outcome(), view.status()));
+		assertEquals(Release.addressInstruction("https://new-shop.com", List.of("google")),
+				this.instructions.get(this.instructions.size() - 1));
+		assertTrue(live.pushed.isEmpty(), "Nothing deployed");
+
+		// Told, so it goes live, asking once
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(List.of("https://new-shop.com"), given);
+	}
+
+	@Test
 	public void followingShowsWhatThePipelineIsDoing() throws Exception {
 		List<Release.View> shown = new ArrayList<>();
 		StandInLive live = new StandInLive() {

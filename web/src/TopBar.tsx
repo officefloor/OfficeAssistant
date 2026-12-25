@@ -7,6 +7,7 @@ import {
   fetchAiStatus,
   fetchAws,
   fetchAwsCosts,
+  askDomain,
   fetchLive,
   openAwsCosts,
   fetchStatus,
@@ -238,6 +239,10 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
   // Another administrator, at any time once live, such as for a person who lost theirs
   const live = useQuery({ queryKey: ['live'], queryFn: fetchLive });
   const [adding, setAdding] = useState(false);
+  const ask = useMutation({
+    mutationFn: askDomain,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['live'] })
+  });
   // Kept under Advanced, closed each time the menu opens, so it is never pressed by accident
   return (
     <details className="aws-advanced">
@@ -248,6 +253,18 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
             Add an administrator…
           </button>
           {adding && <Administrators first={false} />}
+          <button
+            type="button"
+            className="secondary"
+            disabled={ask.isPending}
+            onClick={() => ask.mutate(!live.data?.domainAsked)}
+          >
+            {live.data.domainAsked ? 'Do not change where it is found' : 'Change where your application is found'}
+          </button>
+          {live.data.domainAsked && (
+            <p className="detail">Your next release will ask where your application is found, before it goes live.</p>
+          )}
+          {ask.isError && <p className="problem">That could not be done. Try again.</p>}
         </>
       )}
       <p className="detail">

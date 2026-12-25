@@ -4,6 +4,7 @@ import {
   AdministratorRefused,
   addAdministrator,
   fetchAdministratorWays,
+  fetchLive,
   openAdministratorSignIn,
   type AdministratorWay,
   chooseDomain,
@@ -384,6 +385,8 @@ export function domainRefused(reason: string | null): string {
 // application is found: a domain bought through AWS, one they have, or the
 // address AWS gives
 export function DomainChoice() {
+  // Already live, so it was asked again, and may be kept as it is
+  const live = useQuery({ queryKey: ['live'], queryFn: fetchLive }).data;
   const [kind, setKind] = useState<DomainChoiceKind | null>(null);
   const [domain, setDomain] = useState('');
   const [chosen, setChosen] = useState<DomainChosen | null>(null);
@@ -411,7 +414,7 @@ export function DomainChoice() {
     setKind(next);
     setChosen(null);
     setProblem(null);
-    if (next === 'none') {
+    if (next === 'none' || next === 'keep') {
       choose.mutate({ kind: next, domain: '' });
     }
   };
@@ -429,9 +432,16 @@ export function DomainChoice() {
   return (
     <div className="domain-choice">
       <div className="ai-options">
+        {live?.address && (
+          <button type="button" aria-pressed={kind === 'keep'} onClick={() => pick('keep')}>
+            Keep {new URL(live.address).host}
+          </button>
+        )}
         <button type="button" aria-pressed={kind === 'buy'} onClick={() => pick('buy')}>Buy a domain through AWS</button>
         <button type="button" aria-pressed={kind === 'bring'} onClick={() => pick('bring')}>Use a domain I have</button>
-        <button type="button" aria-pressed={kind === 'none'} onClick={() => pick('none')}>Keep the address AWS gives</button>
+        <button type="button" aria-pressed={kind === 'none'} onClick={() => pick('none')}>
+          {live?.address ? 'Use the address AWS gives' : 'Keep the address AWS gives'}
+        </button>
       </div>
       <p className="detail domain-costs">
         A domain bought through AWS costs a yearly fee, which AWS shows before you buy it. For a domain bought

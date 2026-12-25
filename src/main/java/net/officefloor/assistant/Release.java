@@ -573,6 +573,18 @@ public class Release {
 	public static final String DOMAIN_NEEDED = "domain_needed";
 
 	/**
+	 * Why going live is paused: the person changed where the application is
+	 * found, and a service outside AWS, such as Google's sign in, is given its
+	 * address, so the AI guides them through giving it the new one.
+	 */
+	public static final String ADDRESS_CHANGED = "address_changed";
+
+	/**
+	 * Choice keeping where the live application is found, once asked again.
+	 */
+	public static final String KEEP_DOMAIN = "keep";
+
+	/**
 	 * The domain is kept, or AWS's own address chosen.
 	 */
 	public static final String DOMAIN_READY = "ready";
@@ -960,6 +972,18 @@ public class Release {
 		 */
 		default Secrets secrets(Path folder) {
 			return new Secrets(Release.READ, List.of());
+		}
+
+		/**
+		 * Finds the services outside AWS given the application's address, such as
+		 * Google's sign in, so are told it once it changes.
+		 *
+		 * @param folder  Folder of the project.
+		 * @param address Address, such as <code>https://bloom-shop.com</code>.
+		 * @return Name of each component whose service is given it.
+		 */
+		default List<String> servicesGiven(Path folder, String address) {
+			return List.of();
 		}
 
 		/**
@@ -2029,7 +2053,7 @@ public class Release {
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
 			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, DOMAIN_NEEDED,
-			SECRETS_NEEDED, OFFICEASSISTANT_FAULT);
+			ADDRESS_CHANGED, SECRETS_NEEDED, OFFICEASSISTANT_FAULT);
 
 	/**
 	 * Indicates whether a status means OfficeAssistant itself failed, never the
@@ -3944,12 +3968,24 @@ public class Release {
 		Live.Domain domain = this.live.domain(folder, null, false);
 		if (NOT_CONNECTED.equals(domain.status())) {
 			return this.waitFor(folder, from, status, NOT_CONNECTED);
-		} else if (DOMAIN_NOT_CHOSEN.equals(domain.status())) {
+		} else if (DOMAIN_NOT_CHOSEN.equals(domain.status()) || isDomainAsked(folder)) {
 			this.guide(project, DOMAIN_INSTRUCTION);
 			return this.waitFor(folder, from, status, DOMAIN_NEEDED);
 		} else if (!DOMAIN_READY.equals(domain.status()) && !DOMAIN_CLOUDFRONT.equals(domain.status())) {
 			// The hosting keeps AWS's own address should none be kept
 			System.err.println("The domain could not be read: " + domain.status());
+		}
+
+		// Each service outside AWS given the address told it, once it changed
+		if (Files.isRegularFile(movedFile(folder))) {
+			if (DOMAIN_READY.equals(domain.status()) && !ADDRESS_CHANGED.equals(carriedOn)) {
+				List<String> services = this.live.servicesGiven(folder, domain.address());
+				if (!services.isEmpty()) {
+					this.guide(project, addressInstruction(domain.address(), services));
+					return this.waitFor(folder, from, status, ADDRESS_CHANGED);
+				}
+			}
+			Files.deleteIfExists(movedFile(folder));
 		}
 
 		// Each service outside AWS set up, its secret straight into AWS
@@ -4168,18 +4204,83 @@ public class Release {
 	}
 
 	/**
-	 * Obtains the instruction to guide the person through setting up each
-	 * service outside AWS whose secret is missing.
+	 * Obtains the file saying the person asked to change where the live
+	 * application is found, so its next release asks again. It is in the
+	 * project's Git folder, as going back clears {@link #WORK_FOLDER}.
+	 */
+	private static Path domainAskedFile(Path folder) {
+		return folder.resolve(".git").resolve("officeassistant-domain-asked");
+	}
+
+	/**
+	 * Obtains the file saying where the live application is found was changed,
+	 * so the services given its address are still to be told.
+	 */
+	private static Path movedFile(Path folder) {
+		return folder.resolve(".git").resolve("officeassistant-address-moved");
+	}
+
+	/**
+	 * Indicates whether the next release asks again where the application is
+	 * found.
 	 *
-	 * @param missing Each {@link Live.Need} missing.
+	 * @param folder Folder of the project.
+	 * @return <code>true</code> if the person asked to change it.
+	 */
+	public static boolean isDomainAsked(Path folder) {
+		return Files.isRegularFile(domainAskedFile(folder));
+	}
+
+	/**
+	 * Has the next release ask again where the live application is found, or no
+	 * longer.
+	 *
+	 * @param folder  Folder of the project.
+	 * @param isAsked Whether to ask.
+	 * @return <code>false</code> when the application is not live, as its first
+	 *         release asks anyway.
+	 * @throws IOException If fails to keep it.
+	 */
+	public static boolean askDomain(Path folder, boolean isAsked) throws IOException {
+		if (!isAsked) {
+			Files.deleteIfExists(domainAskedFile(folder));
+			return true;
+		} else if (deployed(folder) == null) {
+			return false;
+		}
+		Files.writeString(domainAskedFile(folder), "");
+		return true;
+	}
+
+	/**
+	 * Obtains the instruction to guide the person through giving each service
+	 * outside AWS the application's new address.
+	 *
+	 * @param address  New address.
+	 * @param services Component of each service.
 	 * @return Instruction.
 	 */
-	static final String DOMAIN_INSTRUCTION = "Going live paused at the first release, for the person to choose where"
+	static String addressInstruction(String address, List<String> services) {
+		return "Going live paused, as the person changed where their application is found to " + address
+				+ ", and services outside AWS were given its address before: " + String.join(", ", services)
+				+ ". For each, read how it is set up with the tool describe_component, and its values with"
+				+ " component_values. Guide the person in plain words, step by step, through adding the new address in"
+				+ " the service's console in the web window, where they sign in themselves. They keep the address"
+				+ " already there beside it, as people use it until this release is live, and change no secret. Then"
+				+ " they press Continue release on OfficeAssistant's page. Change nothing in the project, and nothing"
+				+ " in AWS. " + NARRATE;
+	}
+
+	/**
+	 * Instruction to help the person choose where their application is found.
+	 */
+	static final String DOMAIN_INSTRUCTION = "Going live paused, at the first release or as the person asked to change it, for them to choose where"
 			+ " their application is found on the internet, before anything else is set up, as services such as"
 			+ " Google's sign in name its address. OfficeAssistant's page offers three choices: buy a domain through"
 			+ " AWS, which costs a yearly fee AWS shows before they buy it in the AWS window; use a domain they"
 			+ " already have, whose name servers they then set where they bought it, which can take hours to take"
-			+ " effect; or keep the address AWS gives, which costs nothing and can be changed later. Explain the choices"
+			+ " effect; or keep the address AWS gives, which costs nothing and can be changed later. Already live, they may"
+			+ " also keep the address it has. Explain the choices"
 			+ " in plain words and help them decide, such as the name to choose. They choose on the page, then press"
 			+ " Continue release. If you told them before, say it briefly. Change nothing in the project, and nothing"
 			+ " in AWS. " + NARRATE;
@@ -4189,8 +4290,9 @@ public class Release {
 	 * paused for it, and commits it with the code.
 	 *
 	 * @param folder Folder of the project.
-	 * @param choice <code>buy</code>, <code>bring</code> or <code>none</code>
-	 *               for AWS's own address.
+	 * @param choice <code>buy</code>, <code>bring</code>, <code>none</code>
+	 *               for AWS's own address, or {@link #KEEP_DOMAIN} for the one it
+	 *               has.
 	 * @param domain Domain to buy or bring, else ignored.
 	 * @return {@link Live.Domain}, {@link #NOT_NEEDED} as its status when not
 	 *         paused for it.
@@ -4201,6 +4303,14 @@ public class Release {
 			Paused paused = paused(folder);
 			if ((paused == null) || (paused.stage() != Stage.GOING_LIVE) || !DOMAIN_NEEDED.equals(paused.reason())) {
 				return none;
+			}
+			if (KEEP_DOMAIN.equals(choice)) {
+				Live.Domain kept = this.live.domain(folder, null, false);
+				if (DOMAIN_NOT_CHOSEN.equals(kept.status())) {
+					return new Live.Domain(NOT_VALID, null, null, List.of()); // none to keep
+				}
+				askDomain(folder, false);
+				return kept;
 			}
 			Git git = new Git(folder);
 			boolean isNone = "none".equals(choice);
@@ -4214,18 +4324,30 @@ public class Release {
 			Live.Domain chosen = this.live.domain(folder, given, "bring".equals(choice));
 			if (DOMAIN_NOT_BOUGHT.equals(chosen.status())) {
 				this.live.showDomainPurchase(chosen.domain());
-			} else if ((DOMAIN_READY.equals(chosen.status()) || DOMAIN_CLOUDFRONT.equals(chosen.status()))
-					&& !git.isClean()) {
-				git.commitAll(DOMAIN_READY.equals(chosen.status()) ? "Publish at " + chosen.address()
-						: "Publish at the address AWS gives", this.author(Person.OFFICEASSISTANT));
+			} else if (DOMAIN_READY.equals(chosen.status()) || DOMAIN_CLOUDFRONT.equals(chosen.status())) {
+				if (!git.isClean()) {
+					git.commitAll(DOMAIN_READY.equals(chosen.status()) ? "Publish at " + chosen.address()
+							: "Publish at the address AWS gives", this.author(Person.OFFICEASSISTANT));
+					if (isDomainAsked(folder)) {
+						Files.writeString(movedFile(folder), "");
+					}
+				}
+				askDomain(folder, false);
 			}
 			return chosen;
-		} catch (Git.GitException ex) {
+		} catch (IOException | Git.GitException ex) {
 			System.err.println("The domain could not be chosen: " + ex.getMessage());
 			return new Live.Domain(FAILED, null, null, List.of());
 		}
 	}
 
+	/**
+	 * Obtains the instruction to guide the person through setting up each
+	 * service outside AWS whose secret is missing.
+	 *
+	 * @param missing Each {@link Live.Need} missing.
+	 * @return Instruction.
+	 */
 	static String secretsInstruction(List<Live.Need> missing) {
 		StringBuilder needs = new StringBuilder();
 		for (Live.Need need : missing) {

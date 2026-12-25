@@ -447,6 +447,8 @@ export async function chooseRegion(region: string): Promise<void> {
 export interface Live {
   address: string | null;
   administratorNeeded: boolean;
+  // Whether the next release asks again where the application is found
+  domainAsked: boolean;
 }
 
 export async function fetchLive(): Promise<Live | null> {
@@ -454,10 +456,11 @@ export async function fetchLive(): Promise<Live | null> {
   if (!response.ok) {
     return null;
   }
-  const live: { address?: unknown; administratorNeeded?: unknown } = await response.json();
+  const live: { address?: unknown; administratorNeeded?: unknown; domainAsked?: unknown } = await response.json();
   return {
     address: typeof live.address === 'string' ? live.address : null,
-    administratorNeeded: live.administratorNeeded === true
+    administratorNeeded: live.administratorNeeded === true,
+    domainAsked: live.domainAsked === true
   };
 }
 
@@ -498,13 +501,25 @@ async function base64(file: Blob): Promise<string> {
 
 // Where the application is found: a domain bought through AWS, one the person
 // has, or the address AWS gives
-export type DomainChoiceKind = 'buy' | 'bring' | 'none';
+export type DomainChoiceKind = 'buy' | 'bring' | 'none' | 'keep';
 
 export interface DomainChosen {
   status: 'ready' | 'cloudfront' | 'not_bought' | 'name_servers';
   domain?: string;
   address?: string;
   nameServers: string[];
+}
+
+// Has the next release ask again where the live application is found, or no longer
+export async function askDomain(ask: boolean): Promise<void> {
+  const response = await fetch('/api/release/domain/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ask })
+  });
+  if (!response.ok) {
+    throw new Error(`Changing where it is found was not kept (${response.status})`);
+  }
 }
 
 // The domain could not be chosen. The reason says why
