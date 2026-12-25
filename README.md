@@ -122,6 +122,7 @@ The local OfficeBootstrap configuration starts both images. The published config
 | `docker/officebuild-mcp` | Starts OfficeBuild's MCP server over HTTP for the AI, or over standard input and output for development |
 | `docs/architecture.md` | The architecture of OfficeAssistant and the system around it |
 | `docs/ai-interface.md` | The interface every AI image implements |
+| `docs/openai.md` | The plan for OpenAI as an AI a person can choose, not yet built |
 | `.github/workflows/image.yml` | Builds and tests every push and pull request. A build of `main` keeps its image as an artifact. See Publishing |
 | `.github/workflows/release.yml` | Run by hand. Releases the image. See Publishing |
 | `VERSION` | The version in development, which the next release publishes |
