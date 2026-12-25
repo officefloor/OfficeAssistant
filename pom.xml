@@ -46,6 +46,10 @@
 		<officebuild-version>1.0.0-SNAPSHOT</officebuild-version>
 		<!-- The AWS SDK, as OfficeBuild uses it -->
 		<aws-sdk-version>2.60.4</aws-sdk-version>
+		<!-- Newer than OfficeFloor and the AWS SDK name, for the known flaws they fix, as OfficeCloud's BOM has -->
+		<jackson3-version>3.1.10</jackson3-version>
+		<httpclient5-version>5.6.6</httpclient5-version>
+		<httpcore5-version>5.4.3</httpcore5-version>
 		<compiler-version>3.16.0</compiler-version>
 		<surefire-version>3.7.0</surefire-version>
 		<jar-version>3.5.1</jar-version>
@@ -57,6 +61,28 @@
 
 	<dependencyManagement>
 		<dependencies>
+			<dependency>
+				<groupId>tools.jackson</groupId>
+				<artifactId>jackson-bom</artifactId>
+				<version>${jackson3-version}</version>
+				<type>pom</type>
+				<scope>import</scope>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.client5</groupId>
+				<artifactId>httpclient5</artifactId>
+				<version>${httpclient5-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.core5</groupId>
+				<artifactId>httpcore5</artifactId>
+				<version>${httpcore5-version}</version>
+			</dependency>
+			<dependency>
+				<groupId>org.apache.httpcomponents.core5</groupId>
+				<artifactId>httpcore5-h2</artifactId>
+				<version>${httpcore5-version}</version>
+			</dependency>
 			<dependency>
 				<groupId>net.officefloor</groupId>
 				<artifactId>bom</artifactId>
