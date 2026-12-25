@@ -113,7 +113,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
-      # OfficeAssistant contains OfficeBuild, made from OfficeCloud on OfficeFloor.
+      # OfficeAssistant contains OfficeBuild, made from OfficeCloud and
+      # OfficeAuthentication on OfficeFloor.
       # None is published yet, so they are built and installed from their public
       # repositories first.
       - name: Check out OfficeFloor
@@ -133,6 +134,15 @@ jobs:
 
       - name: Install OfficeCloud
         run: mvn -B -f .deps/OfficeCloud/bom/pom.xml install -DskipTests
+
+      - name: Check out OfficeAuthentication
+        uses: actions/checkout@v7
+        with:
+          repository: officefloor/OfficeAuthentication
+          path: .deps/OfficeAuthentication
+
+      - name: Install OfficeAuthentication
+        run: mvn -B -f .deps/OfficeAuthentication/pom.xml install -DskipTests
 
       - name: Check out OfficeBuild
         uses: actions/checkout@v7
