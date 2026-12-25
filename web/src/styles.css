@@ -1285,3 +1285,67 @@ p.problem {
 .aws-advanced button.danger {
   font-size: 0.9rem;
 }
+
+/* The account's costs, and its running budget */
+.aws-costs summary {
+  cursor: pointer;
+}
+
+.aws-costs > button,
+.budget-form button {
+  margin-top: 0.5rem;
+}
+
+.budget-form label {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.cost-spent strong {
+  font-size: 1.5rem;
+}
+
+.cost-months {
+  width: 100%;
+  margin: 0.5rem 0;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.cost-months caption {
+  text-align: left;
+  color: var(--muted);
+}
+
+.cost-months th {
+  font-weight: normal;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.cost-months td:last-child {
+  text-align: right;
+}
+
+.cost-bar {
+  width: 100%;
+  padding: 1px 0.5rem;
+}
+
+.cost-bar div {
+  height: 0.75rem;
+  border-radius: 0 4px 4px 0;
+  background: var(--accent);
+}
+
+.cost-allowances {
+  padding-left: 1.25rem;
+  font-size: 0.875rem;
+}
+
+.cost-advice {
+  white-space: pre-wrap;
+  padding: 0.75rem;
+  border-radius: 8px;
+  background: var(--bubble-ai);
+}

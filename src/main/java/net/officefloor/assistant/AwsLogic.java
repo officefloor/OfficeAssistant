@@ -72,19 +72,53 @@ public class AwsLogic {
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void getCosts(ServerHttpConnection connection) throws IOException {
-		AiSessionLogic.writeJson(connection, 200, AwsCosts.json(AwsCosts.get().view()));
+		AiSessionLogic.writeJson(connection, 200, AwsCosts.get().view());
 	}
 
 	/**
-	 * Answers <code>POST /api/aws/costs</code>: the person pressed Costs, so
-	 * AWS's Billing page opens in the web window, for an account whose costs are
-	 * only there. Answers the status, as {@link AwsCosts#open()}.
+	 * Answers <code>POST /api/aws/costs</code>: the person asked for AWS's
+	 * Billing page, so it opens in the web window. Answers the status, as {@link AwsCosts#open()}.
 	 *
 	 * @param connection {@link ServerHttpConnection}.
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void openCosts(ServerHttpConnection connection) throws IOException {
 		AiSessionLogic.writeJson(connection, 200, Map.of("status", AwsCosts.get().open()));
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/costs/budget</code>,
+	 * <code>{"amount":"10","email":"..."}</code>: the person set their running
+	 * budget. The email may be left out once there is one. Answers the status, as
+	 * {@link AwsCosts#setBudget(String, String)}.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void setBudget(ServerHttpConnection connection) throws IOException {
+		String amount;
+		String email;
+		try {
+			JsonNode given = mapper.readTree(connection.getRequest().getEntity().readAllBytes());
+			amount = given.path("amount").asString("");
+			email = given.path("email").asString(null);
+		} catch (JacksonException ex) {
+			amount = "";
+			email = null;
+		}
+		AiSessionLogic.writeJson(connection, 200, Map.of("status", AwsCosts.get().setBudget(amount, email)));
+	}
+
+	/**
+	 * Answers <code>POST /api/aws/costs/advice</code>: the person pressed Ask
+	 * the AI about this, on their costs. What it says is given with the costs.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void adviseCosts(ServerHttpConnection connection) throws IOException {
+		AwsCosts.get().advise(Projects.get().getActive());
+		AiSessionLogic.writeJson(connection, 202, Map.of("status", "advising"));
 	}
 
 	/**

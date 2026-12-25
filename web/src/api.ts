@@ -812,8 +812,59 @@ export async function connectAws(): Promise<void> {
   }
 }
 
-// The account's costs: billing_page when only AWS's Billing page shows them
-export type AwsCosts = { status: 'billing_page' | 'not_read'; address?: string };
+// A free allowance of the account in use. near once AWS expects it close to its limit
+export type Allowance = {
+  service: string;
+  what?: string;
+  unit?: string;
+  used: number;
+  forecast?: number;
+  limit: number;
+  near: boolean;
+};
+
+// The account's costs: billing_page when only AWS's Billing page shows them,
+// read with the figures of its running budget, in US dollars, or no_budget.
+// What AWS has not worked out yet is left out
+export type AwsCosts = {
+  status: 'billing_page' | 'read' | 'no_budget' | 'not_read';
+  address?: string;
+  // Whether AWS is being asked now
+  reading?: boolean;
+  // First day of the month the figures are of, in UTC
+  month?: string;
+  budget?: string;
+  spent?: string;
+  forecast?: string;
+  credits?: string;
+  months?: { month: string; spent: string }[];
+  allowances?: Allowance[];
+  // Whether the AI is being asked about them, and what it said
+  advising?: boolean;
+  advice?: string;
+};
+
+// How setting the running budget ended
+export type BudgetAnswer = 'set' | 'not_an_amount' | 'not_an_email' | 'not_connected' | 'billing_page' | 'failed';
+
+export async function setAwsBudget(amount: string, email: string | null): Promise<BudgetAnswer> {
+  const response = await fetch('/api/aws/costs/budget', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(email === null ? { amount } : { amount, email })
+  });
+  if (!response.ok) {
+    throw new Error(`The running budget was not set (${response.status})`);
+  }
+  return ((await response.json()) as { status: BudgetAnswer }).status;
+}
+
+export async function askAboutCosts(): Promise<void> {
+  const response = await fetch('/api/aws/costs/advice', { method: 'POST' });
+  if (!response.ok) {
+    throw new Error(`Your AI could not be asked (${response.status})`);
+  }
+}
 
 export async function fetchAwsCosts(): Promise<AwsCosts> {
   const response = await fetch('/api/aws/costs');

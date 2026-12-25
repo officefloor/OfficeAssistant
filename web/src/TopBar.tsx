@@ -6,10 +6,8 @@ import {
   disconnectAws,
   fetchAiStatus,
   fetchAws,
-  fetchAwsCosts,
   askDomain,
   fetchLive,
-  openAwsCosts,
   fetchStatus,
   listRemoval,
   ProjectRefused,
@@ -18,6 +16,7 @@ import {
   startProject,
   type Folder
 } from './api';
+import { AwsCostsCard } from './Costs';
 import { awsSignInAs, awsWords } from './aws';
 import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
 import { liveLink } from './failures';
@@ -221,7 +220,7 @@ function AwsSection({ onDone }: { onDone: () => void }) {
         </button>
       )}
       {connect.isError && <p className="problem">Connecting to AWS could not start. Try again.</p>}
-      {state === 'connected' && <AwsCostsLink />}
+      {state === 'connected' && <AwsCostsCard />}
       {state === 'connected' && <RemoveFromAws onDone={onDone} />}
     </section>
   );
@@ -278,24 +277,6 @@ function RemoveFromAws({ onDone }: { onDone: () => void }) {
         <p className="problem">{removalRefused(list.error instanceof RemovalRefused ? list.error.reason : 'failed')}</p>
       )}
     </details>
-  );
-}
-
-// The account's costs, on AWS's own Billing page when only it shows them
-function AwsCostsLink() {
-  const costs = useQuery({ queryKey: ['awsCosts'], queryFn: fetchAwsCosts, refetchInterval: 10000 });
-  const open = useMutation({ mutationFn: openAwsCosts });
-  if (costs.data?.status !== 'billing_page') {
-    return null;
-  }
-  return (
-    <div className="aws-costs">
-      <p className="detail">Your running costs are on AWS's Billing page, where you can also set a spend limit.</p>
-      <button type="button" className="secondary" disabled={open.isPending} onClick={() => open.mutate()}>
-        See your costs
-      </button>
-      {open.isError && <p className="problem">AWS's Billing page could not be opened. Try again.</p>}
-    </div>
   );
 }
 

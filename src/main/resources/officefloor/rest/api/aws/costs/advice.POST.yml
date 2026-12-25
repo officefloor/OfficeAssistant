@@ -1,0 +1,3 @@
+adviseCosts:
+  class: net.officefloor.assistant.AwsLogic
+  method: adviseCosts

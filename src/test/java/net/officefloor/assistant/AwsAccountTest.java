@@ -82,6 +82,21 @@ public class AwsAccountTest {
 	}
 
 	@Test
+	public void costsAskedOfTheStandInByTheirOwnPath() {
+		java.util.List<String> paths = new java.util.concurrent.CopyOnWriteArrayList<>();
+		this.aws.createContext("/costs", (exchange) -> {
+			String target = exchange.getRequestHeaders().getFirst("X-Amz-Target");
+			paths.add(target.substring(target.indexOf('.') + 1));
+			this.answer(exchange, target.endsWith("DescribeBudget") ? 400 : 200,
+					target.endsWith("DescribeBudget") ? "{\"__type\":\"NotFoundException\"}" : "{}");
+		});
+		assertEquals("no_budget", net.officefloor.build.deployer.Costs.read(
+				AwsAccount.access(CREDENTIALS, URI.create(this.endpoint() + AwsAccount.COSTS_PATH)),
+				"arn:aws:iam::123456789012:user/person", java.time.Instant.now()).get("status"));
+		assertEquals(List.of("DescribeBudget", "GetAccountPlanState", "GetFreeTierUsage"), paths);
+	}
+
+	@Test
 	public void paidWithRoomForAFreePlan() {
 		this.subscriptions = List.of(plan("FREE", "ACTIVE"), plan("FREE", "ACTIVE"), plan("PRO", "ACTIVE"));
 		assertNull(AwsAccount.check(CREDENTIALS, this.endpoint()));

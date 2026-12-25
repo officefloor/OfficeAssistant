@@ -1,0 +1,3 @@
+setBudget:
+  class: net.officefloor.assistant.AwsLogic
+  method: setBudget

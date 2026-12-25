@@ -1,9 +1,13 @@
 package net.officefloor.assistant;
 
 import java.net.URI;
+import java.util.Optional;
 
+import net.officefloor.build.deployer.AwsAccess;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProvider;
 import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.awscore.client.builder.AwsClientBuilder;
+import software.amazon.awssdk.awscore.client.builder.AwsSyncClientBuilder;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.freetier.FreeTierClient;
 import software.amazon.awssdk.services.freetier.FreeTierClientBuilder;
@@ -39,6 +43,55 @@ public class AwsAccount {
 	 * Region of AWS's account plan and pricing plan services.
 	 */
 	private static final Region REGION = Region.US_EAST_1;
+
+	/**
+	 * Path of the stand in asked of the costs, so it tells them from the check
+	 * before going live.
+	 */
+	static final String COSTS_PATH = "/costs";
+
+	/**
+	 * Obtains how the account the person connected is asked of its costs, for
+	 * OfficeAssistant's own fixed steps, never the AI.
+	 *
+	 * @return {@link AwsAccess}, or <code>null</code> if not connected, or going
+	 *         live is to AWS Emulator with no stand in for the account.
+	 */
+	static AwsAccess access() {
+		String given = System.getenv(ENDPOINT_VARIABLE);
+		boolean isStandIn = (given != null) && !given.isBlank();
+		String emulator = System.getenv(GoingLive.EMULATOR_VARIABLE);
+		AwsCredentialsProvider credentials = AwsConnection.get().credentials();
+		if ((credentials == null) || (!isStandIn && (emulator != null) && !emulator.isBlank())) {
+			return null;
+		}
+		return isStandIn ? access(credentials, URI.create(given.strip() + COSTS_PATH)) : AwsAccess.aws(credentials);
+	}
+
+	/**
+	 * Obtains how a stand in for the account is asked.
+	 */
+	static AwsAccess access(AwsCredentialsProvider credentials, URI endpoint) {
+		AwsAccess aws = AwsAccess.aws(credentials);
+		return new AwsAccess() {
+
+			@Override
+			public <B extends AwsClientBuilder<B, C> & AwsSyncClientBuilder<B, C>, C> B configure(B builder,
+					Region region) {
+				return aws.configure(builder, region).endpointOverride(endpoint);
+			}
+
+			@Override
+			public Optional<URI> getEndpoint() {
+				return Optional.of(endpoint);
+			}
+
+			@Override
+			public AwsCredentialsProvider getCredentials() {
+				return credentials;
+			}
+		};
+	}
 
 	/**
 	 * Checks the account.

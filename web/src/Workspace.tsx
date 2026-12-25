@@ -40,6 +40,7 @@ import {
   askAdvice,
   AdviceRefused,
 } from './api';
+import { BudgetChoice } from './Costs';
 import { Administrators, ConnectAws, DomainChoice, GoingLive, ServicesSetUp } from './GoingLive';
 import {
   answerFailure,
@@ -1317,6 +1318,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             <div className="release-state">
               <p className="detail">{releasePaused(release.status)}</p>
               {faulted && <p className="detail">{faultWords(newer)}</p>}
+              {release.status === 'budget_needed' && <BudgetChoice />}
               {release.status === 'domain_needed' && <DomainChoice />}
               {release.status === 'secrets_needed' && <ServicesSetUp />}
               {showsAwsSetup(release.status) && AWS_SETUP_VIDEO && (
@@ -1396,6 +1398,11 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                 What your website costs to run is on AWS's Billing page. Open it from the menu, with See your costs.
                 You can set a spend limit there, but take care: once spending reaches it, AWS pauses your website,
                 and close to it, AWS may stop the new parts a release needs. So set it well above what you spend.
+              </p>
+            )}
+            {(costs?.status === 'read' || costs?.status === 'no_budget') && (
+              <p className="detail release-costs">
+                What your website costs to run is in Settings, with See your costs.
               </p>
             )}
             <div className="progress-track release-track" role="progressbar" aria-label="Released"

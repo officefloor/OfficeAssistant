@@ -573,6 +573,12 @@ public class Release {
 	public static final String DOMAIN_NEEDED = "domain_needed";
 
 	/**
+	 * Reason going live pauses once at the first release, for the person to set
+	 * the running budget of their AWS account, or carry on without one.
+	 */
+	public static final String BUDGET_NEEDED = "budget_needed";
+
+	/**
 	 * Why going live is paused: the person changed where the application is
 	 * found, and a service outside AWS, such as Google's sign in, is given its
 	 * address, so the AI guides them through giving it the new one.
@@ -1086,6 +1092,17 @@ public class Release {
 		 */
 		default String checkAccount() {
 			return null;
+		}
+
+		/**
+		 * Indicates whether the AWS account is known to have no running budget, so
+		 * the person is asked for it.
+		 *
+		 * @return <code>true</code> if known to have none. Never of an account from
+		 *         AWS's new sign up, whose costs are on AWS's Billing page.
+		 */
+		default boolean isBudgetNeeded() {
+			return false;
 		}
 
 		/**
@@ -2052,7 +2069,7 @@ public class Release {
 	 * again at once can not help: the AI's, and what the person does in AWS.
 	 */
 	static final Set<String> PAUSING = Set.of("signed_out", "billing", BUSY, ReleaseAi.SILENT, NOT_CONNECTED,
-			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, DOMAIN_NEEDED,
+			FREE_ACCOUNT_PLAN, NO_FREE_PLAN_LEFT, OPERATIONS_NEWER, SET_UP_FAILED, IN_AWS, BUDGET_NEEDED, DOMAIN_NEEDED,
 			ADDRESS_CHANGED, SECRETS_NEEDED, OFFICEASSISTANT_FAULT);
 
 	/**
@@ -3961,6 +3978,12 @@ public class Release {
 				this.guide(project, accountInstruction(account));
 				return this.waitFor(folder, from, status, account);
 			}
+
+			// The running budget asked for once, so never forced on the person
+			if (!Files.isRegularFile(budgetAskedFile(folder)) && this.live.isBudgetNeeded()) {
+				Files.writeString(budgetAskedFile(folder), "");
+				return this.waitFor(folder, from, status, BUDGET_NEEDED);
+			}
 		}
 
 		// The domain chosen first, as a plug in set up next names the address
@@ -4201,6 +4224,13 @@ public class Release {
 			Turn turn = this.ai.advise(project, instruction, this.activity);
 			this.said(turn.said());
 		}
+	}
+
+	/**
+	 * Obtains the file saying the person was asked for their running budget.
+	 */
+	private static Path budgetAskedFile(Path folder) {
+		return folder.resolve(".git").resolve("officeassistant-budget-asked");
 	}
 
 	/**

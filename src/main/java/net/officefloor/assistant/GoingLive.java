@@ -197,6 +197,11 @@ public class GoingLive implements Release.Live {
 		return this.account.get();
 	}
 
+	@Override
+	public boolean isBudgetNeeded() {
+		return AwsCosts.get().isBudgetNeeded();
+	}
+
 	/**
 	 * Indicates whether connected to AWS. Not knowing is not connected, so the
 	 * release waits for the person to connect again, rather than failing.

@@ -2221,6 +2221,19 @@ public class ReleaseTest {
 		}
 
 		/**
+		 * Whether the account has no running budget, and how often it was asked.
+		 */
+		private volatile boolean budgetNeeded = false;
+
+		private final AtomicInteger budgetChecks = new AtomicInteger();
+
+		@Override
+		public boolean isBudgetNeeded() {
+			this.budgetChecks.incrementAndGet();
+			return this.budgetNeeded;
+		}
+
+		/**
 		 * What the person was shown in AWS, for each account check found.
 		 */
 		private final List<String> shown = new ArrayList<>();
@@ -2644,6 +2657,27 @@ public class ReleaseTest {
 		assertEquals(3, live.checks.get());
 		assertEquals(List.of(Release.RUN_SUCCEEDED), live.ran);
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+	}
+
+	@Test
+	public void asksForTheRunningBudgetOnceAndNeverForcesIt() throws Exception {
+		StandInLive live = new StandInLive();
+		live.regionChosen = true;
+		live.budgetNeeded = true;
+		this.release.live(live);
+		this.ready();
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		Release.View view = this.release.view(this.project, PROJECT);
+		assertEquals(Arrays.asList("going_live", "paused", Release.BUDGET_NEEDED, "1"),
+				Arrays.asList(view.stage(), view.outcome(), view.status(), String.valueOf(view.attempt())));
+		assertTrue(live.pushed.isEmpty(), "Nothing kept, so nothing deployed");
+
+		// Continued without one, so goes live, never asked again
+		this.release.start(this.project, PROJECT);
+		this.runCaptured();
+		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
+		assertEquals(1, live.budgetChecks.get());
 	}
 
 	@Test
