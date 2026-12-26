@@ -245,6 +245,16 @@ public class AwsConnectionTest {
 	}
 
 	@Test
+	public void keyHasNoLeadingZeroForTheSdkToDrop() {
+		// About one key in 128 would, so enough are made to always find one
+		for (int i = 0; i < 5_000; i++) {
+			ECPoint point = ((ECPublicKey) AwsConnection.newKey().getPublic()).getW();
+			assertTrue(point.getAffineX().bitLength() > 248, "x fills its 32 bytes");
+			assertTrue(point.getAffineY().bitLength() > 248, "y fills its 32 bytes");
+		}
+	}
+
+	@Test
 	public void endsWhenAwsEndsTheSession() throws Exception {
 		this.expiresIn = 60;
 		this.sessionEnded = true;

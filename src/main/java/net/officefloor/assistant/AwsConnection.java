@@ -574,6 +574,33 @@ public class AwsConnection {
 	}
 
 	/**
+	 * Makes the key binding the refresh token to this computer.
+	 * <p>
+	 * AWS's SDK drops a leading zero byte of the public key as it refreshes,
+	 * rather than keeping each coordinate at 32 bytes, so AWS would be given a
+	 * different key to the one the session is bound to. About one key in 128 has
+	 * one, so another is made in its place.
+	 *
+	 * @return Key, with no leading zero byte in its public key.
+	 */
+	static KeyPair newKey() {
+		try {
+			KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
+			generator.initialize(new ECGenParameterSpec("secp256r1"));
+			KeyPair key;
+			ECPublicKey publicKey;
+			do {
+				key = generator.generateKeyPair();
+				publicKey = (ECPublicKey) key.getPublic();
+			} while ((publicKey.getW().getAffineX().bitLength() <= 248)
+					|| (publicKey.getW().getAffineY().bitLength() <= 248));
+			return key;
+		} catch (GeneralSecurityException ex) {
+			throw new IllegalStateException(ex);
+		}
+	}
+
+	/**
 	 * Exchanges the code for the session, keeping it as <code>aws login</code>
 	 * keeps it.
 	 *
@@ -585,14 +612,7 @@ public class AwsConnection {
 	private void exchange(String code, String verifier, String redirect) throws IOException {
 
 		// The key binding the refresh token to this computer
-		KeyPair key;
-		try {
-			KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");
-			generator.initialize(new ECGenParameterSpec("secp256r1"));
-			key = generator.generateKeyPair();
-		} catch (GeneralSecurityException ex) {
-			throw new IllegalStateException(ex);
-		}
+		KeyPair key = newKey();
 		ECPublicKey publicKey = (ECPublicKey) key.getPublic();
 		ECPrivateKey privateKey = (ECPrivateKey) key.getPrivate();
 
