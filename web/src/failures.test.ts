@@ -106,6 +106,7 @@ describe('main moved on while the change was made', () => {
 
   it('connects to AWS first, when the code is kept there', () => {
     expect(releaseRefused('not_connected')).toContain('sign in to AWS');
+    expect(releaseRefused('not_connected')).toContain('press Sign in complete, continue.');
   });
 });
 

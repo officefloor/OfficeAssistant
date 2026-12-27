@@ -279,7 +279,7 @@ const REFUSED: Record<string, string> = {
   release_not_read: 'Whether another change is being released could not be read from your AWS account, so yours '
     + 'was not started. Press Release again.',
   not_connected: 'Releasing first reads what is live in your AWS account, so nothing already there is changed. '
-    + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Release again.'
+    + 'A window has opened for you to sign in to AWS, or to create an account. Once you are signed in, press Sign in complete, continue.'
 };
 
 // How far another change's release has got, as the person sees its stages

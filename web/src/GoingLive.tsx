@@ -29,8 +29,10 @@ import { regionName, suggestRegion } from './regions';
 // sign in is already open. This only opens it again, should the person have
 // closed it. Signed in as the account's root user, the person makes their
 // administrator here. It is shown in the release's progress, whose bar is
-// greyed while it waits for the person, or below why Release did not start.
-export function ConnectAws() {
+// greyed while it waits for the person, and which carries on by itself. Where
+// Release was pressed first, nothing has started, so the person continues it
+// here, once AWS says they are signed in.
+export function ConnectAws({ onContinue, canContinue = true }: { onContinue?: () => void; canContinue?: boolean }) {
   const queryClient = useQueryClient();
   const aws = useQuery({ queryKey: ['aws'], queryFn: fetchAws, refetchInterval: 3000 }).data;
   const connect = useMutation({
@@ -47,6 +49,17 @@ export function ConnectAws() {
       <button type="button" className="secondary" disabled={connect.isPending} onClick={() => connect.mutate()}>
         Open AWS's sign in again
       </button>
+      {onContinue && (
+        <button
+          type="button"
+          className="go"
+          disabled={aws?.state !== 'connected' || !canContinue}
+          onClick={onContinue}
+          title={aws?.state === 'connected' ? 'Carry on with your release.' : 'Carry on once you have signed in to AWS.'}
+        >
+          Sign in complete, continue
+        </button>
+      )}
     </div>
   );
 }

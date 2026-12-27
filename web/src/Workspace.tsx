@@ -361,7 +361,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const [working, setWorking] = useState<string | null>(null);
   const [turn, setTurn] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  // Release was pressed before signing in to AWS, so its sign in is shown with the problem
+  // Release was pressed before signing in to AWS, so its sign in is shown, with
+  // Release greyed, until the person continues
   const [releaseNeedsAws, setReleaseNeedsAws] = useState(false);
   const [voice, setVoice] = useState<'idle' | 'starting' | 'listening' | 'working'>('idle');
   const [spoken, setSpoken] = useState(0);
@@ -677,8 +678,11 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
     } catch (failure) {
       const reason = failure instanceof ReleaseRefused ? failure.reason : 'failed';
-      setProblem(releaseRefused(reason));
-      setReleaseNeedsAws(reason === 'not_connected');
+      if (reason === 'not_connected') {
+        setReleaseNeedsAws(true);
+      } else {
+        setProblem(releaseRefused(reason));
+      }
     } finally {
       if (mounted.current) {
         setPressingRelease(false);
@@ -1200,6 +1204,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   // Released only once the change has built and runs, with nothing under way
   const canRelease = releaseAllowed({ stage, turn, releasing, running: application?.state === 'running',
     waiting: release?.waiting });
+  // Release was pressed, and waits only for the person to sign in to AWS
+  const releaseAwaitsAws = releaseNeedsAws && stage === 'prototyping' && !releasing;
   // Release waits while the project changes by itself, saying why
   const waitingWords = stage === 'prototyping' && !releasing ? releaseWaiting(release?.waiting) : null;
   // Files are given while prototyping, once nothing is under way
@@ -1567,7 +1573,12 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         </div>
         {notAnswering && <p className="problem">Office Assistant is not answering. Trying again.</p>}
         {problem && <p className="problem">{problem}</p>}
-        {problem && releaseNeedsAws && <ConnectAws />}
+        {releaseAwaitsAws && (
+          <div className="release">
+            <p className="detail">{releaseRefused('not_connected')}</p>
+            <ConnectAws onContinue={() => void pressRelease()} canContinue={canRelease} />
+          </div>
+        )}
         {releaseCancellable && confirmingCancel && (
           <div className="release">
             <p className="detail">
@@ -1735,8 +1746,10 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               type="button"
               className="foot-button release-button"
               onClick={() => void pressRelease()}
-              disabled={!canRelease}
-              title={canRelease ? 'Get your change ready to go live.' : 'Release once your application is running.'}
+              disabled={!canRelease || releaseAwaitsAws}
+              title={releaseAwaitsAws
+                ? 'Your release continues once you have signed in to AWS.'
+                : canRelease ? 'Get your change ready to go live.' : 'Release once your application is running.'}
             >
               <ReleaseMark />
               <span>Release</span>
