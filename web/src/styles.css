@@ -1074,6 +1074,16 @@ p.problem {
   font-size: 0.95rem;
 }
 
+/* What OfficeAssistant itself says of the release, such as why the tests run again */
+.release-notice {
+  align-self: stretch;
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--accent);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
 .test-title {
   color: var(--text);
   font-weight: 600;

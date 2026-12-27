@@ -58,6 +58,7 @@ import {
   noTestsReason,
   turnFailure,
   attemptWords,
+  againWords,
   partsFilled,
   releaseFilled,
   partsMade,
@@ -254,7 +255,8 @@ function clock(seconds: number): string {
 // the questions it asked are on the left, and what the person said on the right.
 export interface Entry {
   key: string;
-  kind: 'answer' | 'error' | 'asked' | 'person' | 'tests';
+  // A notice is OfficeAssistant's own, never the AI's.
+  kind: 'answer' | 'error' | 'asked' | 'person' | 'tests' | 'notice';
   text: string;
   // A run of the tests, kept as it last was, so it stays where it ran
   tests?: TestRun;
@@ -266,6 +268,7 @@ const ENTRY_CLASS: Record<Entry['kind'], string> = {
   asked: 'bubble ai-asked',
   person: 'bubble person-said',
   tests: 'test-run',
+  notice: 'release-notice',
 };
 
 // One line in the conversation for a run of the tests: a bar for the tests
@@ -292,8 +295,8 @@ function TestRunLine({ tests }: { tests: TestRun }) {
       <span className="test-title">{title}</span>
       {before && (
         <span className="test-explain">
-          The tests are run on your app as it was before this change. Here tests should fail, as that shows they check
-          what you asked for.
+          The tests are run on your app as it was before this change. Here a test should fail, as that shows they check
+          what you asked for. One failing is enough, so they stop there.
         </span>
       )}
       {known && (
@@ -552,6 +555,29 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       }
     }
   }, [release?.run, release?.said?.length]);
+
+  // Why a stage or its tests are done again, said once, before the run it is of
+  const againSaid = useRef(new Set<string>());
+  const again = release?.outcome === 'running' ? againWords(release.stage, release.doing, release.status, release.attempt) : null;
+  const againKey = again && release ? `${release.run} ${release.stage} ${release.attempt} ${again}` : null;
+  useEffect(() => {
+    if (!again || !againKey || againSaid.current.has(againKey)) {
+      return;
+    }
+    againSaid.current.add(againKey);
+    const notice: Entry = { key: String(nextKey.current++), kind: 'notice', text: again };
+    setEntries((current) => {
+      // The run may have been seen starting first
+      const last = current[current.length - 1];
+      return last?.kind === 'tests' && last.tests?.state === 'running'
+        ? [...current.slice(0, -1), notice, last]
+        : [...current, notice];
+    });
+    if (isReadingAloud()) {
+      following.current = true;
+      say(again, followReading(() => shownEntries.current.get(notice.key)));
+    }
+  }, [againKey]);
 
   useEffect(() => {
     if (!release) {

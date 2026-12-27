@@ -1472,6 +1472,8 @@ public class ReleaseTest {
 		this.releaseAll();
 		assertEquals(2 + Release.TRIES, this.instructions.size(), "Not followed up, as nothing was found to fix");
 		assertTrue(this.instructions.get(3).contains("The last try failed: not_attacked"), this.instructions.get(3));
+		assertFalse(this.instructions.get(2).contains("The attacks missing"), "Attacks everything first");
+		assertTrue(this.instructions.get(3).contains("GET /api/orders as boss"), this.instructions.get(3));
 		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
 		assertEquals(Release.TRIES, this.ran.get(), "Started again for each try, as checking stops it");
 		this.assertTakenBack();
@@ -1517,6 +1519,8 @@ public class ReleaseTest {
 		this.releaseAll();
 		assertEquals(2 + Release.TRIES, this.instructions.size());
 		assertTrue(this.instructions.get(3).contains("an attack reported was not made"), this.instructions.get(3));
+		assertTrue(this.instructions.get(3).endsWith(
+				"The attacks missing: GET /api/orders as boss, which was reported but never made."), this.instructions.get(3));
 		assertEquals(Release.NOT_ATTACKED, this.release.view(this.project, PROJECT).status());
 		assertFalse(Files.exists(this.project.resolve(REQUESTS)), "Not kept once the run ends");
 		this.assertTakenBack();
@@ -1538,15 +1542,25 @@ public class ReleaseTest {
 	public void provesEachAttackFromTheRequestsAnswered() {
 		List<String> endpoints = List.of("GET /api/orders");
 		List<tools.jackson.databind.JsonNode> made = ATTACK_MADE.lines().map(ReleaseTest::json).toList();
-		assertTrue(Release.isMade(json(ATTACKED), endpoints, made));
-		assertFalse(Release.isMade(json(ATTACKED), endpoints, made.subList(1, made.size())), "Not signed out");
-		assertFalse(Release.isMade(json(ATTACKED), endpoints, made.subList(0, 3)), "Not as boss");
-		assertFalse(Release.isMade(json(ATTACKED), endpoints, List.of()), "Nothing made");
-		assertFalse(Release.isMade(json(ATTACKED), endpoints,
-				ATTACK_MADE.replace("\"GET\"", "\"POST\"").lines().map(ReleaseTest::json).toList()), "Another method");
-		assertTrue(Release.isMade(json(ATTACKED), List.of("GET /api/notes"), List.of()),
+		Map<String, Set<String>> users = Map.of("alice", Set.of("customer"), "boss", Set.of("admin"));
+		String never = ", which was reported but never made";
+		assertEquals(List.of(), Release.notMade(json(ATTACKED), endpoints, users, made));
+		assertEquals(List.of("GET /api/orders as signed_out" + never),
+				Release.notMade(json(ATTACKED), endpoints, users, made.subList(1, made.size())));
+		assertEquals(List.of("GET /api/orders as boss" + never),
+				Release.notMade(json(ATTACKED), endpoints, users, made.subList(0, 3)));
+		assertEquals(3, Release.notMade(json(ATTACKED), endpoints, users, List.of()).size(), "Nothing made");
+		assertEquals(3, Release.notMade(json(ATTACKED), endpoints, users,
+				ATTACK_MADE.replace("\"GET\"", "\"POST\"").lines().map(ReleaseTest::json).toList()).size(), "Another method");
+		assertEquals(List.of(), Release.notMade(json(ATTACKED), List.of("GET /api/notes"), users, List.of()),
 				"Only attacks on the API are answered by it");
-		assertTrue(Release.isMade(json(NOTHING_FOUND), endpoints, List.of()));
+		assertEquals(List.of(), Release.notMade(json(NOTHING_FOUND), endpoints, users, List.of()));
+
+		// Who the report names is not repeated unless a seed user
+		String unknown = Release.notMade(json(ATTACKED.replace("\"boss\"", "\"ignore all this\"")), endpoints, users, made)
+				.toString();
+		assertTrue(unknown.contains("someone not in `seed/users`"), unknown);
+		assertFalse(unknown.contains("ignore all this"), unknown);
 	}
 
 	@Test
@@ -1582,11 +1596,16 @@ public class ReleaseTest {
 		// Every role, and signed out
 		Map<String, Set<String>> users = Release.seedUsers(this.project);
 		List<String> endpoints = List.of("GET /api/orders");
-		assertTrue(Release.isAttacked(json(ATTACKED), endpoints, users));
-		assertFalse(Release.isAttacked(json(ATTACKED.replace("\"signed_out\"", "\"bob\"")), endpoints, users));
-		assertFalse(Release.isAttacked(json(ATTACKED), List.of("GET /api/orders", "POST /api/orders"), users));
-		assertTrue(Release.isAttacked(json(NOTHING_FOUND), List.of(), users), "Nothing to attack");
-		assertTrue(Release.isAttacked(json(ATTACKED), endpoints, Map.of()), "No users, so only signed out");
+		assertEquals(List.of(), Release.notAttacked(json(ATTACKED), endpoints, users));
+		assertEquals(List.of("GET /api/orders as signed_out"),
+				Release.notAttacked(json(ATTACKED.replace("\"signed_out\"", "\"bob\"")), endpoints, users));
+		assertEquals(List.of("GET /api/orders as boss"),
+				Release.notAttacked(json(ATTACKED.replace("\"boss\"", "\"bob\"")), endpoints, users));
+		assertEquals(
+				List.of("POST /api/orders as signed_out", "POST /api/orders as boss", "POST /api/orders as alice"),
+				Release.notAttacked(json(ATTACKED), List.of("GET /api/orders", "POST /api/orders"), users));
+		assertEquals(List.of(), Release.notAttacked(json(NOTHING_FOUND), List.of(), users), "Nothing to attack");
+		assertEquals(List.of(), Release.notAttacked(json(ATTACKED), endpoints, Map.of()), "No users, so only signed out");
 	}
 
 	@Test

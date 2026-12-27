@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   attemptWords,
+  againWords,
   exampleFailure,
   fileSize,
   gaveWords,
@@ -142,6 +143,30 @@ describe('trying again', () => {
   it('never says going live failed when trying again', () => {
     expect(attemptWords('going_live', 2)).toBe('Putting it live again, try 2 of 3.');
     expect(attemptWords('tests', 2)).toContain('did not pass');
+  });
+
+  it('says why a stage is done again', () => {
+    expect(againWords('tests', 'checking_again', null, 1)).toContain('in case it was only a one-off problem');
+    expect(againWords('tests', 'check', 'check_failed', 2)).toContain('your AI is finding out why and fixing it');
+    expect(againWords('clean_code', 'check', 'quality_failed', 3)).toContain('rules for good code');
+    expect(againWords('security', null, 'not_attacked', 2)).toContain('missed some parts of your application');
+    expect(againWords('clean_code', null, 'no_summary', 2))
+      .toBe('Making your change again cleanly did not say what changed. So your AI is trying again. Try 2 of 3.');
+    // In an earlier stage's words when kept from it, or the AI's own reason
+    expect(againWords('security', null, 'store_shape_changed', 2)).toContain('what it already keeps');
+    expect(againWords('tests', null, 'too_many_steps', 3)).toBe('Your AI did not finish that try, so it is trying again. Try 3 of 3.');
+  });
+
+  it('says a security problem is being fixed, in the same try or the next', () => {
+    expect(againWords('security', null, 'not_fixed', 1)).toMatch(/so your AI is fixing it\.$/);
+    expect(againWords('security', null, 'not_fixed', 2)).toContain('Try 2 of 3.');
+  });
+
+  it('says nothing the first time, while waiting for the AI, or going live', () => {
+    expect(againWords('tests', 'checking', null, 1)).toBeNull();
+    expect(againWords('tests', null, 'busy', 2)).toBeNull();
+    expect(againWords('security', null, 'silent', 2)).toBeNull();
+    expect(againWords('going_live', null, 'deploy_failed', 2)).toBeNull();
   });
 });
 

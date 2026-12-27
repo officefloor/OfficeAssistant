@@ -360,6 +360,47 @@ export function attemptWords(stage: string | null | undefined, attempt: number):
     : `The last try did not pass, so trying again, ${attempt} of 3.`;
 }
 
+// Why a stage of the release is being done again, said in the conversation as it
+// starts again, or null when it is not. OfficeAssistant first runs tests that
+// fail once more, in case one only failed by chance. After that, or for anything
+// else that did not pass, the AI does the stage again in another try. Going live
+// says why itself, as the AI looks into it.
+export function againWords(
+  stage: string | null | undefined,
+  doing: string | null | undefined,
+  status: string | null | undefined,
+  attempt: number
+): string | null {
+  if (doing === 'checking_again') {
+    return 'Not every test passed. Running them once more, in case it was only a one-off problem.';
+  }
+  if (stage === 'going_live' || !status || status === 'busy' || status === 'silent') {
+    return null;
+  }
+  const tries = attempt > 1 ? ` Try ${attempt} of 3.` : '';
+  if (stage === 'security' && status === 'not_fixed') {
+    // Its one follow up is in the same try
+    return `The security check found a problem that still needs fixing, so your AI is fixing it.${tries}`;
+  }
+  if (attempt < 2) {
+    return null;
+  }
+  if (status === 'check_failed') {
+    return `The tests still did not pass, so your AI is finding out why and fixing it. The tests then run again.${tries}`;
+  }
+  if (status === 'quality_failed') {
+    return `The tests passed, but the code did not meet the rules for good code, so your AI is fixing it. The tests then run again.${tries}`;
+  }
+  if (status === 'not_attacked') {
+    return 'The security check missed some parts of your application, or some kinds of user, so your AI is doing it again '
+      + `to try them all. Nothing is wrong with your application.${tries}`;
+  }
+  const why = [`${stage}/${status}`, `clean_code/${status}`].find((key) => Object.hasOwn(RELEASE, key));
+  return why
+    ? `${RELEASE[why]} So your AI is trying again.${tries}`
+    : `Your AI did not finish that try, so it is trying again.${tries}`;
+}
+
 // The release's four stages, in order, each a quarter of its bar, with the
 // minutes a stage often takes, so the bar moves on slowly through its quarter
 const RELEASE_QUARTERS: Record<string, { step: number; minutes: number }> = {

@@ -2410,6 +2410,12 @@ public class Release {
 	private volatile Live live = Live.WORKS;
 
 	/**
+	 * Attacks missing as the security stage was last judged, told the AI as it
+	 * tries again.
+	 */
+	private volatile List<String> missingAttacks = List.of();
+
+	/**
 	 * What checking the migrations last found wrong, for the AI, or
 	 * <code>null</code>.
 	 */
@@ -3309,10 +3315,27 @@ public class Release {
 	}
 
 	/**
+	 * Tells the AI the attacks missing, so it makes only them, as the rest were
+	 * made and are kept.
+	 *
+	 * @param missing Attacks missing, each an endpoint and who to attack it as.
+	 * @return Sentences to end the instruction.
+	 */
+	static String onlyMissing(List<String> missing) {
+		return "Everything else was attacked, so do not attack it again. Make only the attacks missing, and add them to"
+				+ " those already in `" + SECURITY_FILE + "`, keeping the rest of it. Should one find an issue, fix it as"
+				+ " above. The attacks missing: " + String.join("; ", missing) + ".";
+	}
+
+	/**
 	 * Obtains the instruction of a turn.
 	 */
 	private String instructionOf(Stage stage, String id, String failed, boolean carryOn) {
 		String instruction = instruction(stage, id, failed, carryOn, this.settings.followUp());
+		List<String> missing = this.missingAttacks;
+		if (NOT_ATTACKED.equals(failed) && !missing.isEmpty()) {
+			return instruction + " " + onlyMissing(missing);
+		}
 		String message = this.schemaMessage;
 		// The first try has no failure, as a list of statuses can not hold one
 		return ((message != null) && (failed != null) && SCHEMA_STATUSES.contains(failed)) ? instruction + " " + message
@@ -6441,8 +6464,13 @@ public class Release {
 		List<String> endpoints = endpoints(folder);
 		// With no way of signing in, nobody is signed in to attack as
 		Map<String, Set<String>> users = isSigningIn(folder) ? seedUsers(folder) : Map.of();
-		if (!isAttacked(report, endpoints, users)
-				|| !isMade(report, endpoints, requests(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE)))) {
+		Set<String> missing = new java.util.LinkedHashSet<>(notAttacked(report, endpoints, users));
+		missing.addAll(notMade(report, endpoints, users,
+				requests(folder.resolve(WORK_FOLDER).resolve(REQUESTS_FILE))));
+		this.missingAttacks = List.copyOf(missing);
+		if (!missing.isEmpty()) {
+			// Only endpoints and seed users, kept in the container's log, so why it is attacked again is seen
+			System.err.println("Attacks missing: " + String.join("; ", missing));
 			return NOT_ATTACKED;
 		}
 		for (JsonNode finding : report.path("findings")) {
@@ -6610,17 +6638,19 @@ public class Release {
 	}
 
 	/**
-	 * Determines whether every endpoint was attacked signed out, and as a seed
-	 * user holding each role.
+	 * Lists the attacks missing for every endpoint to be attacked signed out,
+	 * and as a seed user holding each role.
 	 *
 	 * @param report    Content of {@link #SECURITY_FILE}, already valid.
 	 * @param endpoints Endpoints.
 	 * @param users     Each seed user's groups.
-	 * @return <code>true</code> when every endpoint was.
+	 * @return Each endpoint and who to attack it as, such as
+	 *         <code>GET /api/orders as boss</code>. Empty when none is missing.
 	 */
-	static boolean isAttacked(JsonNode report, List<String> endpoints, Map<String, Set<String>> users) {
+	static List<String> notAttacked(JsonNode report, List<String> endpoints, Map<String, Set<String>> users) {
 		Set<String> roles = new java.util.TreeSet<>();
 		users.values().forEach(roles::addAll);
+		Set<String> missing = new java.util.LinkedHashSet<>();
 		for (String endpoint : endpoints) {
 			Set<String> as = new java.util.HashSet<>();
 			for (JsonNode attack : report.path("attacks")) {
@@ -6629,15 +6659,17 @@ public class Release {
 				}
 			}
 			if (!as.contains(SIGNED_OUT)) {
-				return false;
+				missing.add(endpoint + " as " + SIGNED_OUT);
 			}
 			for (String role : roles) {
 				if (as.stream().noneMatch((user) -> users.getOrDefault(user, Set.of()).contains(role))) {
-					return false;
+					// The first seed user holding it, who may hold others missing too
+					users.entrySet().stream().filter((user) -> user.getValue().contains(role)).map(Map.Entry::getKey)
+							.sorted().findFirst().ifPresent((user) -> missing.add(endpoint + " as " + user));
 				}
 			}
 		}
-		return true;
+		return List.copyOf(missing);
 	}
 
 	/**
@@ -6672,17 +6704,21 @@ public class Release {
 	}
 
 	/**
-	 * Determines whether each attack on an endpoint of the API was made, as the
-	 * requests the application answered show: one to the endpoint, signed out
-	 * or as the user it was tried as. Attacks on anything else, such as a page,
-	 * are not answered by the API, so are not looked for.
+	 * Lists the attacks reported on endpoints of the API that were never made,
+	 * as the requests the application answered show: one to the endpoint, signed
+	 * out or as the user it was tried as. Attacks on anything else, such as a
+	 * page, are not answered by the API, so are not looked for.
 	 *
 	 * @param report    Content of {@link #SECURITY_FILE}, already valid.
 	 * @param endpoints Endpoints of the API.
+	 * @param users     Each seed user's groups.
 	 * @param requests  Requests the application answered.
-	 * @return <code>true</code> when every attack was made.
+	 * @return Each endpoint and who it was reported attacked as. Empty when
+	 *         every attack was made.
 	 */
-	static boolean isMade(JsonNode report, List<String> endpoints, List<JsonNode> requests) {
+	static List<String> notMade(JsonNode report, List<String> endpoints, Map<String, Set<String>> users,
+			List<JsonNode> requests) {
+		Set<String> missing = new java.util.LinkedHashSet<>();
 		for (JsonNode attack : report.path("attacks")) {
 			String endpoint = attack.path("endpoint").asString("").strip();
 			if (!endpoints.contains(endpoint)) {
@@ -6692,21 +6728,19 @@ public class Release {
 			String method = endpoint.substring(0, space);
 			String path = endpoint.substring(space + 1);
 			String as = attack.path("as").asString("").strip();
-			boolean isMade = false;
-			for (JsonNode request : requests) {
-				if (method.equalsIgnoreCase(request.path("method").asString(""))
-						&& path.equals(request.path("path").asString(""))
-						&& (SIGNED_OUT.equals(as) ? !request.path("user").isString()
-								: as.equals(request.path("user").asString("")))) {
-					isMade = true;
-					break;
-				}
-			}
+			boolean isMade = requests.stream()
+					.anyMatch((request) -> method.equalsIgnoreCase(request.path("method").asString(""))
+							&& path.equals(request.path("path").asString(""))
+							&& (SIGNED_OUT.equals(as) ? !request.path("user").isString()
+									: as.equals(request.path("user").asString(""))));
 			if (!isMade) {
-				return false;
+				// Who it names is only repeated when known, never the report's own text
+				missing.add(endpoint + " as " + ((SIGNED_OUT.equals(as) || users.containsKey(as))
+						? as + ", which was reported but never made"
+						: "someone not in `" + SEED_USERS + "`, which was reported but never made, so remove it"));
 			}
 		}
-		return true;
+		return List.copyOf(missing);
 	}
 
 	/**
