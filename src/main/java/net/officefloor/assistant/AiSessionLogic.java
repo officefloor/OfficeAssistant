@@ -255,6 +255,9 @@ public class AiSessionLogic {
 			// What the person tries keeps running, so the AI sees and works its
 			// window, until the AI first builds it
 			session.prompted(prompt, Instant.now());
+			if (!opening) {
+				WebMcp.get().personSaid();
+			}
 		}
 		try {
 			byte[] request = mapper.writeValueAsString(Map.of("text", prompt)).getBytes(StandardCharsets.UTF_8);
@@ -332,6 +335,7 @@ public class AiSessionLogic {
 			error(connection, 400, "An answer is needed.");
 			return;
 		}
+		WebMcp.get().personSaid();
 		try {
 			byte[] request = mapper.writeValueAsString(Map.of("id", question, "answer", answer))
 					.getBytes(StandardCharsets.UTF_8);
@@ -418,7 +422,7 @@ public class AiSessionLogic {
 	}
 
 	private static void unavailable(ServerHttpConnection connection) throws IOException {
-		error(connection, 503, "OfficeAssistant is not ready. It may still be starting.");
+		error(connection, 503, "Office Assistant is not ready. It may still be starting.");
 	}
 
 	static void error(ServerHttpConnection connection, int status, String message) throws IOException {

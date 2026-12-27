@@ -247,6 +247,20 @@ public class ApplicationTest {
 	}
 
 	@Test
+	public void startedAgainWhenBuiltWhileStarting() throws Exception {
+		this.application.start(TRYING);
+		this.await(() -> this.happened.size(), 1);
+
+		// The AI builds, stopping the one still starting, so the turn's end starts it again
+		this.application.building();
+		this.application.start(TRYING);
+		this.await(() -> this.happened.size(), 2);
+		assertEquals("run 2026-12-05T10-15-00Z/0000", this.happened.get(1), "Run again, rather than taken as starting");
+		this.letGo.countDown();
+		this.await(() -> this.application.view().state(), "running");
+	}
+
+	@Test
 	public void leftRunningWhenNothingChanged() throws Exception {
 		this.letGo.countDown();
 		this.application.start(TRYING, "version 1");

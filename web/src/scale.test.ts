@@ -37,7 +37,7 @@ describe('the scale the page shows at', () => {
     expect(sent).toEqual([2, 2.5]);
   });
 
-  it('carries on when OfficeAssistant does not answer', () => {
+  it('carries on when Office Assistant does not answer', () => {
     const { window } = view(1.5);
     expect(() => followScale(window as unknown as Window, () => Promise.reject(new Error('starting')))).not.toThrow();
   });

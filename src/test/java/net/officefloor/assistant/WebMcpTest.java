@@ -142,7 +142,7 @@ public class WebMcpTest {
 				"web.browser_press_key", "web.aws_console_browser_snapshot", "web.aws_console_browser_type",
 				"web.aws_console_browser_take_screenshot", "web.aws_console_browser_tabs",
 				"web.aws_console_browser_press_key", "web.aws_window_browser_snapshot",
-				"web.aws_window_browser_take_screenshot", "web.save_image"),
+				"web.aws_window_browser_take_screenshot", "web.save_image", "web.take_back"),
 				tools.stream().map(McpSchema.Tool::name).toList(),
 				"Running code is never offered, nor typing in the web window");
 		McpSchema.Tool console = tools.get(4);
@@ -153,7 +153,7 @@ public class WebMcpTest {
 		assertTrue(seen.description().contains("root user"), seen.description());
 		McpSchema.Tool screenshot = tools.get(1);
 		assertEquals(List.of("target"), List.copyOf(((Map<?, ?>) screenshot.inputSchema().get("properties")).keySet()),
-				"No file is written where OfficeAssistant runs");
+				"No file is written where Office Assistant runs");
 		assertEquals(List.of("target"), screenshot.inputSchema().get("required"));
 		assertTrue(screenshot.description().startsWith("In the web window"), screenshot.description());
 	}
@@ -460,11 +460,11 @@ public class WebMcpTest {
 
 		// Given for a page OfficeAssistant opened, so handed back once over
 		mcp.gave();
-		assertTrue(mcp.isTakeOver(), "The page offers Done");
+		assertTrue(mcp.isTakeOver(), "The person has it");
 		mcp.handBack();
 		assertFalse(mcp.isTakeOver(), "Handed back");
 
-		// Taken by pressing Browse the web, so the person's until Done
+		// Taken by pressing Browse the web, so the person's until they finish
 		mcp.personHas();
 		mcp.gave();
 		mcp.handBack();
@@ -472,14 +472,14 @@ public class WebMcpTest {
 		mcp.done();
 		assertFalse(mcp.isTakeOver());
 
-		// Given, then taken, so the person's until Done
+		// Given, then taken, so the person's until they finish
 		mcp.gave();
 		mcp.personHas();
 		mcp.handBack();
 		assertTrue(mcp.isTakeOver(), "Taken by the person");
 		mcp.done();
 
-		// Given, then Done, so nothing more to hand back
+		// Given, then finished with, so nothing more to hand back
 		mcp.gave();
 		mcp.done();
 		mcp.handBack();
@@ -491,7 +491,7 @@ public class WebMcpTest {
 		this.showing("https://acme.example/", "https://acme.example/about");
 		WebMcp mcp = this.mcp();
 		mcp.personHas();
-		assertTrue(mcp.isTakeOver(), "The page offers Done");
+		assertTrue(mcp.isTakeOver(), "The person has it");
 		assertEquals(WebMcp.TAKE_OVER, status(mcp.call("browser_click", Map.of("target", "e4"), null, (message) -> {
 		})));
 		assertEquals(WebMcp.TAKE_OVER, status(mcp.call("save_image", Map.of("target", "e3", "name", "logo"), null,
@@ -513,6 +513,38 @@ public class WebMcpTest {
 		assertEquals("done", ComponentServer.text(mcp.call("browser_click", Map.of("target", "e4"), null,
 				(message) -> {
 				})));
+	}
+
+	@Test
+	public void takenBackOnceThePersonSaysTheyHaveFinished() {
+		WebMcp mcp = this.mcp();
+
+		// Said before having it, so says nothing of being finished in it
+		mcp.personSaid();
+		mcp.personHas();
+		McpSchema.CallToolResult refused = mcp.call("take_back", Map.of(), null, (message) -> {
+		});
+		assertEquals(WebMcp.TAKE_OVER, status(refused));
+		assertTrue(refused.isError());
+		assertTrue(mcp.isTakeOver(), "Never taken while they do their part");
+
+		// They answered, and the AI understood they have finished
+		mcp.personSaid();
+		assertTrue(mcp.isTakeOver(), "Only the AI knows what they said");
+		assertEquals(WebMcp.TAKEN_BACK, status(mcp.call("take_back", Map.of(), null, (message) -> {
+		})));
+		assertFalse(mcp.isTakeOver());
+
+		// Given another page, so what was said before is not of it
+		mcp.personSaid();
+		mcp.gave();
+		assertEquals(WebMcp.TAKE_OVER, status(mcp.call("take_back", Map.of(), null, (message) -> {
+		})));
+		mcp.done();
+
+		// Already the AI's
+		assertEquals(WebMcp.TAKEN_BACK, status(mcp.call("take_back", Map.of(), null, (message) -> {
+		})));
 	}
 
 	@Test

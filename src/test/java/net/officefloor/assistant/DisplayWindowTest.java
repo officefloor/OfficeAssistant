@@ -49,7 +49,7 @@ public class DisplayWindowTest {
 		assertEquals(screen, DisplayWindow.scaled(screen, DisplayWindow.getPageScale(file)), "As the display says");
 
 		DisplayWindow.setPageScale(file, 2);
-		assertEquals(2, DisplayWindow.getPageScale(file), "Kept for when OfficeAssistant starts again");
+		assertEquals(2, DisplayWindow.getPageScale(file), "Kept for when Office Assistant starts again");
 		assertEquals(new Screen(new Geometry(0, 64, 3456, 2096), 2),
 				DisplayWindow.scaled(screen, DisplayWindow.getPageScale(file)));
 		assertNull(DisplayWindow.scaled(null, 2), "No screen attached");

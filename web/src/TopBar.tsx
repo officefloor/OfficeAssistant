@@ -32,7 +32,7 @@ function FolderCheck({ name, folder }: { name: string; folder: Folder }) {
     <li className={folder.writable ? 'ok' : 'problem'}>
       <span className="mark" aria-hidden="true">{folder.writable ? '✓' : '!'}</span>
       <span>
-        {folder.writable ? `${name} are kept safely.` : `${name} cannot be kept. They will be lost when OfficeAssistant restarts.`}
+        {folder.writable ? `${name} are kept safely.` : `${name} cannot be kept. They will be lost when Office Assistant restarts.`}
         <span className="detail">{folder.path}</span>
       </span>
     </li>
@@ -348,24 +348,24 @@ function SettingsMenu({ open, onToggle, onDone }: { open: boolean; onToggle: () 
           </label>
           <LiveSection />
           <AwsSection onDone={onDone} />
-          <h3>OfficeAssistant is running</h3>
+          <h3>Office Assistant is running</h3>
           {status.isPending && (
             <div className="checking">
-              <p>Checking OfficeAssistant…</p>
-              <div className="progress-track" role="progressbar" aria-label="Checking OfficeAssistant">
+              <p>Checking Office Assistant…</p>
+              <div className="progress-track" role="progressbar" aria-label="Checking Office Assistant">
                 <div className="progress-fill" />
               </div>
             </div>
           )}
           {status.isError && (
-            <p className="problem">OfficeAssistant is not answering. Try closing and opening it again.</p>
+            <p className="problem">Office Assistant is not answering. Try closing and opening it again.</p>
           )}
           {status.isSuccess && (
             <ul className="checks">
               <li className="ok">
                 <span className="mark" aria-hidden="true">✓</span>
                 <span>
-                  OfficeAssistant is running.
+                  Office Assistant is running.
                   <span className="detail">Version {status.data.version}, on Java {status.data.java}</span>
                 </span>
               </li>

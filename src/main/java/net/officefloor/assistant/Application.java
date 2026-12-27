@@ -750,8 +750,12 @@ public class Application {
 	 * A build has started, as the AI builds or checks the application. A notice
 	 * closes, as the application's window does once its application stops to be
 	 * built, so the person sees it is being built.
+	 * <p>
+	 * The build also stops one still starting, so it is started again as the turn
+	 * ends, rather than taken as already starting.
 	 */
 	public synchronized void building() {
+		this.startingFor = null;
 		this.closeNotice();
 	}
 

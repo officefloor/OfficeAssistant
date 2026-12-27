@@ -18,7 +18,7 @@ public class WebLogic {
 	 *
 	 * @param open     Whether it is open.
 	 * @param takeOver Whether the person has it, having pressed Browse the web,
-	 *                 until they press Done.
+	 *                 until they close it or say they have finished.
 	 */
 	public record View(boolean open, boolean takeOver) {
 	}
@@ -40,7 +40,7 @@ public class WebLogic {
 	 * @param connection {@link ServerHttpConnection}.
 	 */
 	public void openWeb(ServerHttpConnection connection) {
-		// The person has it, so the AI only sees it until they press Done
+		// The person has it, so the AI only sees it
 		WebMcp.get().personHas();
 		Thread opening = new Thread(() -> {
 			WebWindow window = WebWindow.get();
@@ -53,17 +53,6 @@ public class WebLogic {
 		opening.setDaemon(true);
 		opening.start();
 		connection.getResponse().setStatus(HttpStatus.ACCEPTED);
-	}
-
-	/**
-	 * Answers <code>POST /api/web/done</code>: the person did their part in the
-	 * web window, handing it back to the AI.
-	 *
-	 * @param connection {@link ServerHttpConnection}.
-	 */
-	public void doneWeb(ServerHttpConnection connection) {
-		WebMcp.get().done();
-		connection.getResponse().setStatus(HttpStatus.NO_CONTENT);
 	}
 
 }

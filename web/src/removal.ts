@@ -8,7 +8,7 @@ export const REMOVAL_WARNING = [
   'This removes your application from AWS for good. Its web site, its data, its files, its users, '
     + 'its release pipeline and everything listed below are deleted, and can not be got back.',
   'Your code is deleted too, both in AWS and on this computer, so you start again from nothing.',
-  'It is best effort. It finds only what OfficeAssistant made, by the names it gives them now. '
+  'It is best effort. It finds only what Office Assistant made, by the names it gives them now. '
     + 'Anything you changed or added yourself in AWS, or that an older version named another way, may be left, '
     + 'and may keep costing money.',
   'Check in the AWS console yourself that everything is gone. You are responsible for your AWS account.'

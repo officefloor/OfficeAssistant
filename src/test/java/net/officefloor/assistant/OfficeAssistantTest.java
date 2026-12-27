@@ -411,7 +411,7 @@ public class OfficeAssistantTest {
 		MockHttpResponse response = this.server.send(MockHttpServer.mockRequest("/"));
 		assertEquals(200, response.getStatus().getStatusCode(), "Should serve the front end");
 		String html = response.getEntity(null);
-		assertTrue(html.contains("<title>OfficeAssistant</title>"), "Should be the front end: " + html);
+		assertTrue(html.contains("<title>Office Assistant</title>"), "Should be the front end: " + html);
 		assertTrue(html.contains("id=\"root\""), "Should have where the front end draws: " + html);
 	}
 

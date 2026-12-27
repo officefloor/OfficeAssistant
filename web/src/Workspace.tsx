@@ -4,7 +4,6 @@ import {
   answerAiQuestion,
   createAiSession,
   deleteAiSession,
-  doneWeb,
   fetchAiEvents,
   fetchApplication,
   fetchRelease,
@@ -12,7 +11,6 @@ import {
   fetchNewer,
   cancelRelease,
   fetchVoiceText,
-  fetchWeb,
   openAiConversation,
   openWeb,
   fetchTests,
@@ -78,8 +76,8 @@ import { canRecord, startRecording, type Recording } from './voice';
 // Longest the person can speak in one go, matching what the back end accepts
 const MAX_SPEAKING_SECONDS = 115;
 
-// What the AI is told as the person presses Done in the web window
-const WEB_DONE = 'I have done my part in the web window.';
+// Checks missed in a row, a second or more apart, before the person is told, as one alone soon passes
+const MISSED_BEFORE_TOLD = 3;
 
 const VOICE_FAILED = 'Your words could not be turned into text. Try again, or type what you need.';
 
@@ -414,13 +412,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     refetchInterval: 1000
   }).data;
 
-  // The web window, where the AI goes on the internet as the person watches
-  const web = useQuery({
-    queryKey: ['web'],
-    queryFn: fetchWeb,
-    refetchInterval: 1000
-  }).data;
   const [openingWeb, setOpeningWeb] = useState(false);
+  // Whether OfficeAssistant has stopped answering, until it answers again
+  const [notAnswering, setNotAnswering] = useState(false);
 
   // The application's tests, shown in the conversation where they run
   const tests = useQuery({
@@ -653,20 +647,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       })
       .catch(() => {
         if (mounted.current) {
-          setProblem('OfficeAssistant could not start. Try closing and opening it again.');
+          setProblem('Office Assistant could not start. Try closing and opening it again.');
         }
       });
-  };
-
-  // Hands the web window back to the AI, once the person has done their part
-  const pressDone = async () => {
-    try {
-      await doneWeb();
-    } catch {
-      // Told the AI all the same, which is what carries on
-    }
-    void queryClient.invalidateQueries({ queryKey: ['web'] });
-    await submit(WEB_DONE);
   };
 
   const pressRelease = async (largeWanted = false, take = takeWanted) => {
@@ -728,7 +711,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       })
       .catch(() => {
         if (!cancelled) {
-          setProblem('OfficeAssistant could not start. Try closing and opening it again.');
+          setProblem('Office Assistant could not start. Try closing and opening it again.');
         }
       });
     // Closing or reloading the page does not remove it, so the session is
@@ -803,7 +786,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         setPrompt((current) => current || sent.current);
         setTurn(false);
       } else if (event.name === 'question') {
-        const asked = data.text ?? 'OfficeAssistant needs an answer.';
+        const asked = data.text ?? 'Office Assistant needs an answer.';
         setQuestion({ id: String(data.id ?? ''), text: asked, options: data.options ?? ['OK'] });
         if (isReadingAloud()) {
           following.current = true;
@@ -815,6 +798,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
 
     // One request at a time, as two at once would both take the same events
     let asking = false;
+    let missed = 0;
     const poll = async () => {
       if (asking) {
         return;
@@ -825,6 +809,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         if (stopped) {
           return;
         }
+        missed = 0;
+        setNotAnswering(false);
         lastEventId.current = answer.last;
         for (const event of answer.events) {
           handle(event);
@@ -834,7 +820,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         }
       } catch {
         if (!stopped) {
-          setProblem('OfficeAssistant is not answering. Trying again.');
+          // Nothing is lost, as the next asks for all since the last answered
+          missed++;
+          setNotAnswering(missed >= MISSED_BEFORE_TOLD);
         }
       } finally {
         asking = false;
@@ -845,6 +833,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     const timer = window.setInterval(poll, 1000);
     return () => {
       stopped = true;
+      setNotAnswering(false);
       window.clearInterval(timer);
     };
   }, [sessionId]);
@@ -1125,7 +1114,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       return;
     }
     if (!canGive) {
-      setProblem('Give your files once OfficeAssistant has finished what it is doing.');
+      setProblem('Give your files once Office Assistant has finished what it is doing.');
       return;
     }
     hush();
@@ -1279,7 +1268,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       <div className="workspace-answers" aria-live="polite">
         <div className="answers">
           {entries.length === 0 && !question && !waiting && (
-            <p className="detail">OfficeAssistant's answers will appear here.</p>
+            <p className="detail">Office Assistant's answers will appear here.</p>
           )}
           {entries.map((entry) => (
             <p
@@ -1310,7 +1299,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           )}
           {waiting && working && <p className="detail ai-working">{working}</p>}
           {waiting && (
-            <div className="progress-track" role="progressbar" aria-label="OfficeAssistant is working">
+            <div className="progress-track" role="progressbar" aria-label="Office Assistant is working">
               <div className="progress-fill" />
             </div>
           )}
@@ -1371,7 +1360,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           )}
           {question && (
             <p className="detail">
-              OfficeAssistant is waiting for your answer. Choose one above, or type or say your own below.
+              Office Assistant is waiting for your answer. Choose one above, or type or say your own below.
             </p>
           )}
         </div>
@@ -1484,7 +1473,8 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         {/* One bar across the foot: the box, then one big button. It is Speak
             while the box is empty, and Send once there is something to send.
             While listening it is Send, right under the pointer that pressed
-            Speak, with Cancel beside it. */}
+            Speak, with Cancel beside it. Give a file is on the right of it, so
+            everything the person puts in is on the one line. */}
         <div className="prompt-bar">
         <textarea
           ref={input}
@@ -1522,6 +1512,32 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             {sending ? <SendMark /> : <MicrophoneMark />}
             <span>{goingLive && !speaking ? 'Get Advice' : sending ? 'Send' : 'Speak'}</span>
           </button>
+          {showGiveButton && (
+            <>
+              <button
+                type="button"
+                className="bar-button secondary"
+                disabled={!canGive}
+                onClick={() => filePicker.current?.click()}
+                title="Give Office Assistant a file you use, such as a spreadsheet of your prices or your order form, so what it builds matches how you work. You can also drop files here."
+              >
+                <FileMark />
+                <span>Give a file</span>
+              </button>
+              <input
+                ref={filePicker}
+                type="file"
+                multiple
+                hidden
+                aria-label="Give a file"
+                onChange={(event) => {
+                  const files = Array.from(event.target.files ?? []);
+                  event.target.value = '';
+                  void giveFiles(files);
+                }}
+              />
+            </>
+          )}
         </div>
         <div className="voice" aria-live="polite">
           {voice === 'starting' && <p className="detail">Getting your microphone ready…</p>}
@@ -1539,7 +1555,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               </div>
             </>
           )}
-          {waiting && voice === 'idle' && <p className="detail">OfficeAssistant is working…</p>}
+          {waiting && voice === 'idle' && <p className="detail">Office Assistant is working…</p>}
           {goingLive && (asking || release?.advising) && voice === 'idle' && (
             <>
               <p className="detail">Your AI is looking into your question…</p>
@@ -1549,19 +1565,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             </>
           )}
         </div>
+        {notAnswering && <p className="problem">Office Assistant is not answering. Trying again.</p>}
         {problem && <p className="problem">{problem}</p>}
         {problem && releaseNeedsAws && <ConnectAws />}
-        {web?.takeOver ? (
-          <div className="web">
-            <p className="detail">
-              The web window is yours. Your AI only sees it, to help you, and never sees what you type in a password
-              or payment box. Press Done to hand it back.
-            </p>
-            <button type="button" onClick={() => void pressDone()} disabled={!sessionId}>
-              Done
-            </button>
-          </div>
-        ) : null}
         {releaseCancellable && confirmingCancel && (
           <div className="release">
             <p className="detail">
@@ -1610,7 +1616,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         {showGiveButton && ((examples?.length ?? 0) > 0 || giving.length > 0) && (
           <div className="examples">
             <p className="detail">
-              Your files, kept only on this computer. OfficeAssistant learns their shape, never copying what is in
+              Your files, kept only on this computer. Office Assistant learns their shape, never copying what is in
               them.
             </p>
             <ul className="example-files">
@@ -1642,9 +1648,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
             </ul>
           </div>
         )}
-        {dragging && <p className="detail drop-here">Drop your files to give them to OfficeAssistant.</p>}
-        {/* A row of smaller buttons along the foot, in the style of Speak.
-            Release is green, as what to press once the change is done. */}
+        {dragging && <p className="detail drop-here">Drop your files to give them to Office Assistant.</p>}
         {/* A row of smaller buttons along the foot, in the style of Speak: on
             the left, the person's application and the web the AI browses with
             them, and on the right, in green, Release, what to press once the
@@ -1675,37 +1679,11 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                 .catch(() => setProblem('The web window could not be opened. Try again.'))
                 .finally(() => window.setTimeout(() => setOpeningWeb(false), 2000));
             }}
-            title="Open the web window, where OfficeAssistant looks at websites with you, such as your business online or design ideas."
+            title="Open the web window, where Office Assistant looks at websites with you, such as your business online or design ideas."
           >
             <WebMark />
             <span>Browse the web</span>
           </button>
-          {showGiveButton && (
-            <>
-              <button
-                type="button"
-                className="foot-button"
-                disabled={!canGive}
-                onClick={() => filePicker.current?.click()}
-                title="Give OfficeAssistant a file you use, such as a spreadsheet of your prices or your order form, so what it builds matches how you work. You can also drop files here."
-              >
-                <FileMark />
-                <span>Give a file</span>
-              </button>
-              <input
-                ref={filePicker}
-                type="file"
-                multiple
-                hidden
-                aria-label="Give a file"
-                onChange={(event) => {
-                  const files = Array.from(event.target.files ?? []);
-                  event.target.value = '';
-                  void giveFiles(files);
-                }}
-              />
-            </>
-          )}
           {releaseCancellable && !confirmingCancel && release?.outcome === 'paused' && (
             <button
               type="button"

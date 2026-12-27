@@ -3259,12 +3259,12 @@ public class Release {
 	 * @return Instruction.
 	 */
 	static String faultInstruction(String id, Stage stage, String status, String message) {
-		return "Release the change " + id + ": OfficeAssistant itself failed checking the " + stage.id()
+		return "Release the change " + id + ": Office Assistant itself failed checking the " + stage.id()
 				+ " stage, as " + why(status, null) + ((message != null) ? ". It said: " + message : "")
-				+ ". This is a fault in OfficeAssistant, not in the change, so changing the code can not mend it."
+				+ ". This is a fault in Office Assistant, not in the change, so changing the code can not mend it."
 				+ " Change no file. Look into it as far as you can without changing anything, then tell the person,"
 				+ " in two or three plain sentences, what went wrong, that it is not their change, and that a"
-				+ " newer OfficeAssistant may mend it.";
+				+ " newer Office Assistant may mend it.";
 	}
 
 	/**
@@ -4297,7 +4297,7 @@ public class Release {
 				+ " component_values. Guide the person in plain words, step by step, through adding the new address in"
 				+ " the service's console in the web window, where they sign in themselves. They keep the address"
 				+ " already there beside it, as people use it until this release is live, and change no secret. Then"
-				+ " they press Continue release on OfficeAssistant's page. Change nothing in the project, and nothing"
+				+ " they press Continue release on Office Assistant's page. Change nothing in the project, and nothing"
 				+ " in AWS. " + NARRATE;
 	}
 
@@ -4306,7 +4306,7 @@ public class Release {
 	 */
 	static final String DOMAIN_INSTRUCTION = "Going live paused, at the first release or as the person asked to change it, for them to choose where"
 			+ " their application is found on the internet, before anything else is set up, as services such as"
-			+ " Google's sign in name its address. OfficeAssistant's page offers three choices: buy a domain through"
+			+ " Google's sign in name its address. Office Assistant's page offers three choices: buy a domain through"
 			+ " AWS, which costs a yearly fee AWS shows before they buy it in the AWS window; use a domain they"
 			+ " already have, whose name servers they then set where they bought it, which can take hours to take"
 			+ " effect; or keep the address AWS gives, which costs nothing and can be changed later. Already live, they may"
@@ -4389,7 +4389,7 @@ public class Release {
 				+ " set up with the tool describe_component, and the values it needs, such as the redirect address,"
 				+ " with component_values. Guide the person in plain words, step by step, through the service's"
 				+ " console in the web window, where they sign in and agree to its terms themselves. They type each"
-				+ " secret, or give each file, on OfficeAssistant's page, which saves it straight to their AWS"
+				+ " secret, or give each file, on Office Assistant's page, which saves it straight to their AWS"
 				+ " account. Never ask them for a secret, nor to tell you one, and never read one in the window. Once"
 				+ " all are given they press Continue release. If you told them before, say it briefly. Change"
 				+ " nothing in the project, and nothing in AWS. " + NARRATE;
@@ -4511,15 +4511,15 @@ public class Release {
 		String why = FREE_ACCOUNT_PLAN.equals(account)
 				? "the person's AWS account is on AWS's Free plan, so the application can not go live yet. They move it"
 						+ " to the Paid plan in Billing and Cost Management, with Upgrade plan, which only the account's"
-						+ " root user may do, so OfficeAssistant opened the AWS window there, where they sign in with the"
+						+ " root user may do, so Office Assistant opened the AWS window there, where they sign in with the"
 						+ " email address they made the account with. Upgrading costs nothing by itself, and any credits"
 						+ " are kept. See the AWS window with the tools named web.aws_window_."
 				: "the person's AWS account already has 3 applications on CloudFront's free price plan, the most AWS"
-						+ " allows. They remove one they no longer need, in CloudFront, which OfficeAssistant opened in"
+						+ " allows. They remove one they no longer need, in CloudFront, which Office Assistant opened in"
 						+ " the web window, where they are signed in as their administrator. Look at their"
 						+ " distributions yourself with the tools named web.aws_console_, to say which are which.";
 		return "Going live paused, as " + why + " Tell them in plain words, step by step, what to do, and that once"
-				+ " done they press Continue release on OfficeAssistant's page. If you told them before, say it"
+				+ " done they press Continue release on Office Assistant's page. If you told them before, say it"
 				+ " briefly. Change nothing in the project, and nothing in AWS. " + NARRATE;
 	}
 
@@ -4624,7 +4624,7 @@ public class Release {
 	static final String SNAPSHOT_BUILD_IMAGE = "A package of OfficeFloor's own, named @officefloor/ or"
 			+ " net.officefloor, in a version ending -SNAPSHOT, not found while building, is never the change"
 			+ " or the platform's version: the release pipeline's build image holds such packages, and is older"
-			+ " than the project. It happens only while OfficeAssistant itself is developed. The reason is "
+			+ " than the project. It happens only while Office Assistant itself is developed. The reason is "
 			+ IN_AWS + ", telling the person to push the build image again, with build-image/push.sh and the"
 			+ " Region, in OfficeBuild, then press Try again.";
 
@@ -4670,8 +4670,8 @@ public class Release {
 								+ " such as the stack's events and what it names."
 						: "Your AWS console is not there, so work it out from what AWS says.")
 				+ " " + KEEP_CODE + " " + SPEND_LIMIT + " You can change nothing in AWS, and change nothing in the project. Then tell the person, in plain"
-				+ " words and step by step, what to change in the web window, which OfficeAssistant opened at the"
-				+ " same stack, where they are signed in as their administrator, and that once done they press Try again on OfficeAssistant's page. If nothing in"
+				+ " words and step by step, what to change in the web window, which Office Assistant opened at the"
+				+ " same stack, where they are signed in as their administrator, and that once done they press Try again on Office Assistant's page. If nothing in"
 				+ " AWS needs changing, such as AWS being busy, tell them to press Try again. " + NARRATE;
 	}
 

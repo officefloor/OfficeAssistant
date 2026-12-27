@@ -484,7 +484,7 @@ export function DomainChoice() {
         <>
           <p className="detail">
             Where you bought {chosen?.domain}, set its name servers to these four. It can take a few hours to take
-            effect. OfficeAssistant checks by itself, so you can leave this open.
+            effect. Office Assistant checks by itself, so you can leave this open.
           </p>
           <ul className="name-servers">
             {chosen?.nameServers.map((server) => <li key={server}>{server}</li>)}

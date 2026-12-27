@@ -449,7 +449,7 @@ public class ExampleFiles {
 				McpSchema.Tool.builder().name(NAME + "." + SUMMARY).title("Give an example file's summary")
 						.description("Gives back your summary of a file the person gave, once you have looked at"
 								+ " it: what it holds, and how it changes what the change's requirements ask for."
-								+ " OfficeAssistant keeps it in the change's requirements.json, under files,"
+								+ " Office Assistant keeps it in the change's requirements.json, under files,"
 								+ " committed with the code, so later changes see what the file showed. The file"
 								+ " itself stays on the person's computer. Describe its shape only, such as its"
 								+ " columns and words, never a real customer's details. Gives a fixed status:"

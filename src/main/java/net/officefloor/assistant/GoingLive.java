@@ -358,7 +358,7 @@ public class GoingLive implements Release.Live {
 				}));
 		if ((outcome != null) && outcome.isSuccess()) {
 			return this.readyNarrow(outcome) ? new SetUp(Release.SET_UP, null, pipeline(outcome.getDetails()))
-					: new SetUp(Release.SET_UP_FAILED, "The release pipeline was set up, but OfficeAssistant could not"
+					: new SetUp(Release.SET_UP_FAILED, "The release pipeline was set up, but Office Assistant could not"
 							+ " write the AWS profile " + AwsConnection.NARROW_PROFILE + " taking its narrow role");
 		} else if ("newer".equals(status(outcome))) {
 			return new SetUp(Release.OPERATIONS_NEWER, null);

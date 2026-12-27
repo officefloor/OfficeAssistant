@@ -15,7 +15,7 @@ export interface Status {
 export async function fetchStatus(): Promise<Status> {
   const response = await fetch('/api/status');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -42,7 +42,7 @@ export interface AiStatus {
 export async function fetchAiStatus(): Promise<AiStatus> {
   const response = await fetch('/api/ai/status');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -88,7 +88,7 @@ export interface AiEvents {
 export async function createAiSession(): Promise<string> {
   const response = await fetch('/api/ai/sessions', { method: 'POST' });
   if (!response.ok) {
-    throw new Error(`OfficeAssistant could not start (${response.status})`);
+    throw new Error(`Office Assistant could not start (${response.status})`);
   }
   return (await response.json()).id;
 }
@@ -149,7 +149,7 @@ export async function answerAiQuestion(session: string, id: string, answer: stri
 export async function fetchAiEvents(session: string, after: number): Promise<AiEvents> {
   const response = await fetch(`/api/ai/events?session=${encodeURIComponent(session)}&after=${after}`);
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -246,7 +246,7 @@ export interface Application {
 export async function fetchApplication(): Promise<Application> {
   const response = await fetch('/api/application');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -267,7 +267,7 @@ export interface TestRun {
 export async function fetchTests(): Promise<TestRun> {
   const response = await fetch('/api/tests');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -280,21 +280,7 @@ export async function showApplication(): Promise<void> {
   }
 }
 
-// The web window, where the AI goes on the internet and the person sees it go
-export interface WebWindow {
-  open: boolean;
-  // The AI asked the person to do a part there, such as signing in, until they press Done
-  takeOver: boolean;
-}
-
-export async function fetchWeb(): Promise<WebWindow> {
-  const response = await fetch('/api/web');
-  if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
-  }
-  return response.json();
-}
-
+// Opens the web window, where the AI goes on the internet and the person sees it go
 export async function openWeb(): Promise<void> {
   const response = await fetch('/api/web', { method: 'POST' });
   if (!response.ok) {
@@ -302,17 +288,10 @@ export async function openWeb(): Promise<void> {
   }
 }
 
-export async function doneWeb(): Promise<void> {
-  const response = await fetch('/api/web/done', { method: 'POST' });
-  if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
-  }
-}
-
 export async function fetchProjects(): Promise<Projects> {
   const response = await fetch('/api/projects');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -366,7 +345,7 @@ export async function startChange(): Promise<void> {
 export async function retryProjects(): Promise<void> {
   const response = await fetch('/api/projects/retry', { method: 'POST' });
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
 }
 
@@ -426,7 +405,7 @@ export async function askAdvice(text: string): Promise<void> {
     const body = (await response.json().catch(() => ({}))) as { reason?: string };
     throw new AdviceRefused(body.reason ?? 'failed');
   } else if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
 }
 
@@ -651,7 +630,7 @@ export async function addAdministrator(way: string, answers: Record<string, stri
 export async function fetchRelease(): Promise<Release> {
   const response = await fetch('/api/release');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -688,7 +667,7 @@ export interface Review {
 export async function fetchNewer(): Promise<'newer' | 'current' | 'not_known'> {
   const response = await fetch('/api/release/newer');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return (await response.json()).newer;
 }
@@ -696,7 +675,7 @@ export async function fetchNewer(): Promise<'newer' | 'current' | 'not_known'> {
 export async function fetchReview(): Promise<Review> {
   const response = await fetch('/api/release/review');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -704,7 +683,7 @@ export async function fetchReview(): Promise<Review> {
 export async function cancelRelease(): Promise<void> {
   const response = await fetch('/api/release', { method: 'DELETE' });
   if (!response.ok && response.status !== 409) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
 }
 
@@ -800,7 +779,7 @@ export async function makeAwsAdministrator(username: string, password: string): 
 export async function fetchAws(): Promise<AwsConnection> {
   const response = await fetch('/api/aws');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -869,7 +848,7 @@ export async function askAboutCosts(): Promise<void> {
 export async function fetchAwsCosts(): Promise<AwsCosts> {
   const response = await fetch('/api/aws/costs');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return response.json();
 }
@@ -981,7 +960,7 @@ async function exampleRefused(response: Response): Promise<ExampleRefused> {
 export async function fetchExamples(): Promise<ExampleFile[]> {
   const response = await fetch('/api/examples');
   if (!response.ok) {
-    throw new Error(`OfficeAssistant did not answer (${response.status})`);
+    throw new Error(`Office Assistant did not answer (${response.status})`);
   }
   return (await response.json()).files ?? [];
 }

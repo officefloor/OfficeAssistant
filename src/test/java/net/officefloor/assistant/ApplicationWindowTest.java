@@ -11,6 +11,9 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
 /**
  * Tests {@link ApplicationWindow}.
  *
@@ -52,7 +55,7 @@ public class ApplicationWindowTest {
 		String waiting = ApplicationWindow.noticePage(Application.Notice.WAITING);
 		assertTrue(waiting.contains("Once your application is built, it will be shown in a window like this."), waiting);
 		String failed = ApplicationWindow.noticePage(Application.Notice.FAILED);
-		assertTrue(failed.contains("Please ask OfficeAssistant to fix it."), failed);
+		assertTrue(failed.contains("Please ask Office Assistant to fix it."), failed);
 		assertTrue(failed.contains("<title>Your application has a problem</title>"), failed);
 	}
 
@@ -66,7 +69,7 @@ public class ApplicationWindowTest {
 				     6 children:
 				     0x400001 "Chromium clipboard": ("localhost" "OfficeAssistantApplication")  10x10+-100+-100  +-100+-100
 				     0x400003 "Cake orders": ("localhost" "OfficeAssistantApplication")  614x259+0+0  +2704+100
-				     0x200003 "OfficeAssistant": ("127.0.0.1" "Chromium")  1280x900+0+0  +0+0
+				     0x200003 "Office Assistant": ("127.0.0.1" "Chromium")  1280x900+0+0  +0+0
 				     0x500003 "Shifted": ("localhost" "Other")  800x600+0+0  +-26+40
 				""";
 		assertEquals(new ApplicationWindow.Geometry(2704, 100, 614, 259), ApplicationWindow.find(tree));
@@ -100,6 +103,47 @@ public class ApplicationWindowTest {
 		window.close();
 		assertTrue(window.command("https://localhost:8443", HASH, null, null, null).stream()
 				.noneMatch((part) -> part.contains("extension")), "Not for a notice");
+	}
+
+	/**
+	 * Chromium's own list of what was typed would open over the list of seed
+	 * users.
+	 */
+	@Test
+	public void chromiumRemembersNoSignIns() throws Exception {
+		Path profile = this.folder.resolve("profile");
+		Path file = profile.resolve("Default/Preferences");
+		ApplicationWindow window = new ApplicationWindow(profile);
+		ObjectMapper mapper = new ObjectMapper();
+
+		// A new profile
+		window.prepareProfile();
+		assertRemembersNothing(mapper.readTree(Files.readString(file)));
+
+		// One Chromium has used, all else in it kept
+		Files.writeString(file, """
+				{ "autofill": { "profile_enabled": true, "kept": 1 }, "profile": { "name": "Person 1" },
+				  "credentials_enable_service": true, "zoom": 2 }
+				""");
+		window.prepareProfile();
+		JsonNode used = mapper.readTree(Files.readString(file));
+		assertRemembersNothing(used);
+		assertEquals(1, used.at("/autofill/kept").asInt());
+		assertEquals("Person 1", used.at("/profile/name").asString());
+		assertEquals(2, used.at("/zoom").asInt());
+
+		// One cut short
+		Files.writeString(file, "{ \"autofill\": ");
+		window.prepareProfile();
+		assertRemembersNothing(mapper.readTree(Files.readString(file)));
+	}
+
+	private static void assertRemembersNothing(JsonNode preferences) {
+		for (String name : List.of("/autofill/profile_enabled", "/autofill/credit_card_enabled",
+				"/credentials_enable_service", "/credentials_enable_autosignin",
+				"/profile/password_manager_leak_detection")) {
+			assertTrue(preferences.at(name).isBoolean() && !preferences.at(name).asBoolean(), name);
+		}
 	}
 
 	@Test

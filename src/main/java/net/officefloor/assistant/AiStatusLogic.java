@@ -49,11 +49,11 @@ public class AiStatusLogic {
 		try {
 			HttpResponse<byte[]> response = AiClient.send(aiUrl, "GET", "/api/status", null, null, TIMEOUT);
 			if (response.statusCode() != 200) {
-				return AiStatus.unavailable("OfficeAssistant is not ready. Start it again.");
+				return AiStatus.unavailable("Office Assistant is not ready. Start it again.");
 			}
 			return parse(new String(response.body(), StandardCharsets.UTF_8));
 		} catch (Exception ex) {
-			return AiStatus.unavailable("OfficeAssistant is not ready. It may still be starting.");
+			return AiStatus.unavailable("Office Assistant is not ready. It may still be starting.");
 		}
 	}
 
@@ -78,7 +78,7 @@ public class AiStatusLogic {
 					node.path("modelName").asString(), node.path("authMode").asString(),
 					node.path("ready").asBoolean(), models);
 		} catch (Exception ex) {
-			return AiStatus.unavailable("OfficeAssistant is not working as it should. Start it again.");
+			return AiStatus.unavailable("Office Assistant is not working as it should. Start it again.");
 		}
 	}
 }

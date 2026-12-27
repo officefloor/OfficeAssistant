@@ -81,15 +81,15 @@ function AiCard() {
       <h2>Getting ready</h2>
       {ai.isPending && (
         <div className="checking">
-          <p>Getting OfficeAssistant ready…</p>
-          <div className="progress-track" role="progressbar" aria-label="Getting OfficeAssistant ready">
+          <p>Getting Office Assistant ready…</p>
+          <div className="progress-track" role="progressbar" aria-label="Getting Office Assistant ready">
             <div className="progress-fill" />
           </div>
         </div>
       )}
-      {ai.isError && <p className="problem">OfficeAssistant is not ready. Start it again.</p>}
+      {ai.isError && <p className="problem">Office Assistant is not ready. Start it again.</p>}
       {ai.isSuccess && !ai.data.available && (
-        <p className="problem">{ai.data.message ?? 'OfficeAssistant is not ready. Start it again.'}</p>
+        <p className="problem">{ai.data.message ?? 'Office Assistant is not ready. Start it again.'}</p>
       )}
       {ai.isSuccess && ai.data.available && (
         <>
@@ -183,7 +183,7 @@ export function Welcome() {
     <div className="welcome-panel">
       <h1>Welcome</h1>
       <p className="lead">
-        OfficeAssistant is your small business's own IT team for its online presence.
+        Office Assistant is your small business's own IT team for its online presence.
         It will build, try and look after your website and applications with you.
       </p>
       <AiCard />

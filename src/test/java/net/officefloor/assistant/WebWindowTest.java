@@ -38,7 +38,7 @@ public class WebWindowTest {
 	@Test
 	public void saysWhatItIsFor() {
 		String page = WebWindow.startPage();
-		assertTrue(page.contains("OfficeAssistant looks at websites here"), page);
+		assertTrue(page.contains("Office Assistant looks at websites here"), page);
 		assertTrue(page.contains("You can use it too"), page);
 	}
 

@@ -49,7 +49,7 @@ describe('a release paused for the AWS account', () => {
     expect(carryOnWords('domain_needed')).toBe('Continue release');
     expect(releasePaused('address_changed')).toContain('adding the new one');
     expect(carryOnWords('address_changed')).toBe('Continue release');
-    expect(releasePaused('operations_newer')).toContain('Start OfficeAssistant again');
+    expect(releasePaused('operations_newer')).toContain('Start Office Assistant again');
     expect(carryOnWords('operations_newer')).toBe('Carry on');
   });
 
@@ -248,15 +248,15 @@ describe('Release', () => {
   });
 });
 
-describe("OfficeAssistant's own fault", () => {
+describe("Office Assistant's own fault", () => {
   it('pauses saying it is not the change, to try again', () => {
-    expect(releasePaused('officeassistant_fault')).toContain('This is a fault in OfficeAssistant, not your change.');
+    expect(releasePaused('officeassistant_fault')).toContain('This is a fault in Office Assistant, not your change.');
     expect(carryOnWords('officeassistant_fault')).toBe('Try again');
   });
 
-  it('says to start OfficeAssistant again once a newer one is out, else to try later', () => {
-    expect(faultWords('newer')).toContain('Start OfficeAssistant again');
-    expect(faultWords('current')).toBe('No fix is out yet. Try again later, or start OfficeAssistant again.');
+  it('says to start Office Assistant again once a newer one is out, else to try later', () => {
+    expect(faultWords('newer')).toContain('Start Office Assistant again');
+    expect(faultWords('current')).toBe('No fix is out yet. Try again later, or start Office Assistant again.');
     expect(faultWords('not_known')).toBe(faultWords('current'));
     expect(faultWords(null)).toBe(faultWords('current'));
   });

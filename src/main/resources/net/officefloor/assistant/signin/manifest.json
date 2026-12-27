@@ -1,6 +1,6 @@
 {
 	"manifest_version": 3,
-	"name": "OfficeAssistant sign in",
+	"name": "Office Assistant sign in",
 	"description": "Offers the application's seed users when signing in, as a password manager does.",
 	"version": "1",
 	"content_scripts": [

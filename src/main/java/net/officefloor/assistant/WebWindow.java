@@ -75,7 +75,7 @@ public class WebWindow extends DisplayWindow {
 				<html lang="en">
 				<head>
 				<meta charset="UTF-8">
-				<title>OfficeAssistant's web window</title>
+				<title>Office Assistant's web window</title>
 				<style>
 				:root { color-scheme: light dark; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; line-height: 1.5; }
 				body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f7f7f5; color: #1d1d1b; }
@@ -86,9 +86,10 @@ public class WebWindow extends DisplayWindow {
 				</style>
 				</head>
 				<body><main>
-				<h1>OfficeAssistant's web window</h1>
-				<p>OfficeAssistant looks at websites here, so you see what it sees.</p>
-				<p>You can use it too. Type an address above, or ask OfficeAssistant to look at a site for you.</p>
+				<h1>Office Assistant's web window</h1>
+				<p>Office Assistant looks at websites here, so you see what it sees.</p>
+				<p>You can use it too. Type an address above, or ask Office Assistant to look at a site for you.</p>
+				<p>Close it whenever you have finished.</p>
 				</main></body>
 				</html>
 				""";
@@ -101,6 +102,14 @@ public class WebWindow extends DisplayWindow {
 	 */
 	WebWindow(Path profile) {
 		super(profile, WINDOW_CLASS, DEBUGGING_PORT, "The web window");
+	}
+
+	/**
+	 * Closed, the person has finished in it, so it is the AI's again.
+	 */
+	@Override
+	protected void closedByPerson() {
+		WebMcp.get().done();
 	}
 
 	/**
@@ -154,8 +163,8 @@ public class WebWindow extends DisplayWindow {
 	/**
 	 * Opens a page for the person, such as AWS's sign in, opening the window if
 	 * not open, and brings it in front. The person then has the window, and the
-	 * AI only sees it, until they press Done, or it is handed back as what it was
-	 * opened for is over.
+	 * AI only sees it, until they close it or say they have finished, or it is
+	 * handed back as what it was opened for is over.
 	 *
 	 * @param address Address of the page.
 	 */

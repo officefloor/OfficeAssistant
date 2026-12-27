@@ -93,7 +93,7 @@ public class QuestionsTest {
 	@Test
 	public void refusesAnotherFormat() {
 		assertNull(Questions.parse(QUESTIONS.replace("\"version\": 1", "\"version\": 2"), Questions.PROJECT),
-				"A later format needs a later OfficeAssistant");
+				"A later format needs a later Office Assistant");
 		assertNull(Questions.parse(QUESTIONS, "unknown"));
 		assertNull(Questions.parse(QUESTIONS.replace("\"id\": \"what\"", "\"id\": \"example\""), Questions.CHANGE),
 				"Repeated question");

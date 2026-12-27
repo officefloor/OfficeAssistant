@@ -1,4 +1,5 @@
 import { createRootRoute, createRoute, createRouter, Outlet } from '@tanstack/react-router';
+import logo from './OfficeFloorLogo.svg';
 import { TopBar } from './TopBar';
 import { Welcome } from './Welcome';
 
@@ -7,7 +8,10 @@ const rootRoute = createRootRoute({
   component: () => (
     <div className="page">
       <header className="masthead">
-        <span className="masthead-title">Office Assistant</span>
+        <span className="masthead-title">
+          <img src={logo} alt="" />
+          Office Assistant
+        </span>
         <TopBar />
       </header>
       <main>

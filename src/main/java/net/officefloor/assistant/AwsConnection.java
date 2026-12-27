@@ -1031,8 +1031,8 @@ public class AwsConnection {
 	 */
 	static String page(boolean connected) {
 		String title = connected ? "Connected to AWS" : "AWS was not connected";
-		String message = connected ? "You can go back to OfficeAssistant."
-				: "Go back to OfficeAssistant, where it says what to do next.";
+		String message = connected ? "You can go back to Office Assistant."
+				: "Go back to Office Assistant, where it says what to do next.";
 		return """
 				<!doctype html>
 				<html lang="en">

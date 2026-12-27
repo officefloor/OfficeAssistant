@@ -844,7 +844,7 @@ public class Change {
 		section.append("## This change\n\n");
 		section.append("This change is `").append(id).append("`, ").append(lowerFirst(set.title()))
 				.append(". Nothing is built until its questions are worked through with the person.\n\n");
-		section.append("When the person has said nothing yet, OfficeAssistant opens the conversation for them with `")
+		section.append("When the person has said nothing yet, Office Assistant opens the conversation for them with `")
 				.append(OPENING).append("` So start with the first question that is needed.\n\n");
 		section.append("The questions are in `").append(CHANGES).append('/').append(id).append('/')
 				.append(QUESTIONS_FILE).append("`. Work through them like this:\n\n");
@@ -852,7 +852,7 @@ public class Change {
 			section.append("* ").append(line).append('\n');
 		}
 		section.append("\nThen write `").append(CHANGES).append('/').append(id).append('/').append(REQUIREMENTS_FILE)
-				.append("`, and stop. OfficeAssistant then starts the building, in a new conversation, with `")
+				.append("`, and stop. Office Assistant then starts the building, in a new conversation, with `")
 				.append(BUILDING).append("`\n");
 		section.append("It holds `version` ").append(REQUIREMENTS_VERSION).append(", `set` `").append(set.id())
 				.append("`, your short `summary` of what is to be built, and `answers`: for each question its `id`, ")
@@ -886,7 +886,7 @@ public class Change {
 	static String releasingSection(String id) {
 		return "## This change\n\nThis change is `" + id + "`, being released. Its requirements are in `" + CHANGES
 				+ "/" + id + "/" + REQUIREMENTS_FILE
-				+ "`. OfficeAssistant asks for each stage of the release in turn, as At the release says.\n";
+				+ "`. Office Assistant asks for each stage of the release in turn, as At the release says.\n";
 	}
 
 	/**

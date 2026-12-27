@@ -353,7 +353,7 @@ public class AwsRemoval {
 	 */
 	String instruction() {
 		StringBuilder text = new StringBuilder();
-		text.append("The person pressed Remove from AWS in OfficeAssistant, to remove the application ")
+		text.append("The person pressed Remove from AWS in Office Assistant, to remove the application ")
 				.append(this.application)
 				.append(" from their AWS account for good, and start again. Some of it could not be removed, ")
 				.append(this.failure).append(".");

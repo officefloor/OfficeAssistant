@@ -4,8 +4,8 @@
 // Why a project could not be set up, started or chosen
 const REASONS: Record<string, string> = {
   unpack_failed:
-    'OfficeAssistant could not get what it needs to set up your application. Check you are connected to the internet, then try again.',
-  plugin_not_matching: 'This version of OfficeAssistant can not set up an application. Update OfficeAssistant, then try again.',
+    'Office Assistant could not get what it needs to set up your application. Check you are connected to the internet, then try again.',
+  plugin_not_matching: 'This version of Office Assistant can not set up an application. Update Office Assistant, then try again.',
   name_not_valid: 'That name can not be used. Use letters, numbers and spaces, starting with a letter.',
   already_exists: 'There is already a project of that name. Choose another name.',
   not_found: 'That project is no longer there.',

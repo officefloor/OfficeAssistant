@@ -57,7 +57,7 @@ export function awsWords(aws: AwsConnection): string {
         ? `You signed in as the account owner again. Disconnect, then connect as ${aws.administrator.username}, `
           + 'choosing to sign in as an IAM user.'
         : `You signed in to account ${awsAccount(aws.account)} as its owner. AWS lets tools do nothing as the owner, `
-          + 'to keep your account safe. So choose a user name and password for yourself, and OfficeAssistant makes '
+          + 'to keep your account safe. So choose a user name and password for yourself, and Office Assistant makes '
           + 'you an administrator of your account. Then you sign in as that user.';
     case 'ended':
       return 'Your connection to AWS ended, as it does after a while to keep your account safe. Connect again to carry on.';

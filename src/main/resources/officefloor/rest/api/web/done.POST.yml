@@ -1,3 +1,0 @@
-doneWeb:
-  class: net.officefloor.assistant.WebLogic
-  method: doneWeb

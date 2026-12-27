@@ -13,6 +13,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Supplier;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
 /**
  * <p>
  * The application's window: a {@link DisplayWindow} trusting only the
@@ -147,6 +152,44 @@ public class ApplicationWindow extends DisplayWindow implements Application.Wind
 	}
 
 	/**
+	 * Turns off what Chromium itself remembers of forms: what was typed, and
+	 * passwords. Its own list would open over the {@link SignInList}, which is
+	 * the only one the person needs. All else in the profile is kept.
+	 */
+	@Override
+	protected void prepareProfile() throws IOException {
+		Path file = this.profile.resolve("Default").resolve("Preferences");
+		ObjectMapper mapper = new ObjectMapper();
+		ObjectNode preferences = mapper.createObjectNode();
+		if (Files.isRegularFile(file)) {
+			try {
+				if (mapper.readTree(Files.readAllBytes(file)) instanceof ObjectNode existing) {
+					preferences = existing;
+				}
+			} catch (JacksonException ex) {
+				// Chromium could not read it either, so starts afresh
+			}
+		}
+		preferences.put("credentials_enable_service", false);
+		preferences.put("credentials_enable_autosignin", false);
+		child(preferences, "autofill").put("profile_enabled", false).put("credit_card_enabled", false);
+		child(preferences, "profile").put("password_manager_leak_detection", false);
+		Files.createDirectories(file.getParent());
+		Files.write(file, mapper.writeValueAsBytes(preferences));
+	}
+
+	/**
+	 * Obtains a group of the preferences, added if not there.
+	 *
+	 * @param preferences Preferences.
+	 * @param name        Name of the group.
+	 * @return Group.
+	 */
+	private static ObjectNode child(ObjectNode preferences, String name) {
+		return (preferences.get(name) instanceof ObjectNode group) ? group : preferences.putObject(name);
+	}
+
+	/**
 	 * Obtains the page of a notice.
 	 *
 	 * @param notice {@link Application.Notice}.
@@ -157,7 +200,7 @@ public class ApplicationWindow extends DisplayWindow implements Application.Wind
 		switch (notice) {
 		case FAILED:
 			title = "Your application has a problem";
-			text = "Your application has technical issues, so it can not be shown. Please ask OfficeAssistant to fix it.";
+			text = "Your application has technical issues, so it can not be shown. Please ask Office Assistant to fix it.";
 			break;
 		default:
 			title = "Your application will be shown here";
@@ -209,7 +252,7 @@ public class ApplicationWindow extends DisplayWindow implements Application.Wind
 			connection.setConnectTimeout(1000);
 			connection.setReadTimeout(1000);
 			try (InputStream answer = connection.getInputStream()) {
-				for (tools.jackson.databind.JsonNode page : new tools.jackson.databind.ObjectMapper()
+				for (JsonNode page : new ObjectMapper()
 						.readTree(answer.readAllBytes())) {
 					String url = page.path("url").asString("");
 					String title = page.path("title").asString("");

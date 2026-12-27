@@ -786,18 +786,18 @@ public class ReleaseTest {
 	public void pausesAsOfficeAssistantItselfFailedWhenTheTestsCanNotRunBefore() throws Exception {
 		this.before = Release.NOT_CHECKED;
 		this.ai = (instruction) -> {
-			if (!instruction.contains("OfficeAssistant itself failed")) {
+			if (!instruction.contains("Office Assistant itself failed")) {
 				this.write("tests/orders.spec.ts", "orders\n");
 			}
 			return new Release.Turn(null, "Done.");
 		};
 		this.releaseAll();
 		assertEquals(1, this.checkedBefore.size(), "Not tried again, as the AI can not mend it");
-		assertEquals("Release the change " + ID + ": OfficeAssistant itself failed checking the tests stage, as the"
-				+ " tests could not be run against the code before the change. This is a fault in OfficeAssistant, not"
+		assertEquals("Release the change " + ID + ": Office Assistant itself failed checking the tests stage, as the"
+				+ " tests could not be run against the code before the change. This is a fault in Office Assistant, not"
 				+ " in the change, so changing the code can not mend it. Change no file. Look into it as far as you"
 				+ " can without changing anything, then tell the person, in two or three plain sentences, what went"
-				+ " wrong, that it is not their change, and that a newer OfficeAssistant may mend it.",
+				+ " wrong, that it is not their change, and that a newer Office Assistant may mend it.",
 				this.instructions.get(1));
 		assertEquals(new Release.View(1, "tests", 1, "paused", Release.OFFICEASSISTANT_FAULT, "Done.", null,
 				List.of("Done.", "Done."), 0), this.release.view(this.project, PROJECT));
@@ -1881,7 +1881,7 @@ public class ReleaseTest {
 	@Test
 	public void commitsWhereItIsLiveOnlyWhenItChanges() throws Exception {
 		Git git = new Git(this.project);
-		Git.Author author = new Git.Author("OfficeAssistant", "officeassistant@officefloor.net");
+		Git.Author author = new Git.Author("Office Assistant", "officeassistant@officefloor.net");
 		this.git("switch", "--quiet", "--create", "live-test");
 		Release.commitLive(git, "https://one.example.com", null, author);
 		String first = git.commit("HEAD");

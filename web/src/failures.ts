@@ -12,7 +12,7 @@ const REASONS: Record<string, string> = {
   not_understood: 'Your AI could not take that request. Try saying it another way.',
   unanswered: 'Your AI stopped, as its question was not answered. Send your message again when you are ready.',
   tools_unavailable:
-    'Your AI could not reach the tools that build your application. Close OfficeAssistant, then start it again.',
+    'Your AI could not reach the tools that build your application. Close Office Assistant, then start it again.',
   failed: 'Your AI could not finish. Try again.'
 };
 
@@ -51,20 +51,20 @@ export function answerFailure(status: number): string {
 // Why the application could not be started for the person to try, as
 // OfficeBuild's run gives it
 const APPLICATION: Record<string, string> = {
-  build_failed: 'Your application could not be built, so it can not be tried yet. Ask OfficeAssistant to fix it.',
+  build_failed: 'Your application could not be built, so it can not be tried yet. Ask Office Assistant to fix it.',
   seed_not_loaded:
-    "Your application's sample data could not be loaded, so it can not be tried yet. Ask OfficeAssistant to fix it.",
+    "Your application's sample data could not be loaded, so it can not be tried yet. Ask Office Assistant to fix it.",
   emulator_not_started:
-    'The place your application runs could not be started. Close OfficeAssistant, then start it again.',
+    'The place your application runs could not be started. Close Office Assistant, then start it again.',
   unavailable:
-    'The tools that run your application are not answering. Close OfficeAssistant, then start it again.'
+    'The tools that run your application are not answering. Close Office Assistant, then start it again.'
 };
 
 // The words for an application that could not be started
 export function applicationFailure(reason: unknown): string {
   return typeof reason === 'string' && Object.hasOwn(APPLICATION, reason)
     ? APPLICATION[reason]
-    : 'Your application could not be started, so it can not be tried yet. Ask OfficeAssistant to fix it.';
+    : 'Your application could not be started, so it can not be tried yet. Ask Office Assistant to fix it.';
 }
 
 // Why a stage of the release did not pass, by the stage and its fixed status
@@ -156,8 +156,8 @@ const PAUSED: Record<string, string> = {
     + "CloudFront's free price plan. Once upgraded, press Continue release.",
   no_free_plan_left: "Your AWS account already has 3 applications on CloudFront's free price plan, the most AWS allows. "
     + 'Remove one you no longer need, in the web window that has opened, then press Continue release.',
-  operations_newer: "Your application's release pipeline was set up by a newer OfficeAssistant, so this one leaves it as it is. "
-    + 'Start OfficeAssistant again to update it, then press Carry on.',
+  operations_newer: "Your application's release pipeline was set up by a newer Office Assistant, so this one leaves it as it is. "
+    + 'Start Office Assistant again to update it, then press Carry on.',
   in_aws: 'Your application could not be put live, as something in your AWS account needs changing. '
     + 'Your AI has looked into why, and said what to change. Make those changes in the web window, '
     + 'then press Try again. Your change is kept.',
@@ -176,8 +176,8 @@ const PAUSED: Record<string, string> = {
   set_up_failed: 'The release pipeline could not be set up in your AWS account. Your AI has looked into why, '
     + 'and said what to change. Make those changes in the web window that has opened, '
     + 'then press Try again. Nothing has gone live, and your change is kept.',
-  officeassistant_fault: 'OfficeAssistant itself went wrong while checking your change. '
-    + 'This is a fault in OfficeAssistant, not your change. Your AI has said what it found.'
+  officeassistant_fault: 'Office Assistant itself went wrong while checking your change. '
+    + 'This is a fault in Office Assistant, not your change. Your AI has said what it found.'
 };
 
 // Whether a newer OfficeAssistant is out, read from the configuration it was started from
@@ -186,9 +186,9 @@ export type Newer = 'newer' | 'current' | 'not_known';
 // What to do once OfficeAssistant itself went wrong, as only a newer one can mend it
 export function faultWords(newer: Newer | null | undefined): string {
   return newer === 'newer'
-    ? 'A newer OfficeAssistant is out, which may mend this. Start OfficeAssistant again, as you did the first time, '
+    ? 'A newer Office Assistant is out, which may mend this. Start Office Assistant again, as you did the first time, '
       + 'to get it, then press Try again.'
-    : 'No fix is out yet. Try again later, or start OfficeAssistant again.';
+    : 'No fix is out yet. Try again later, or start Office Assistant again.';
 }
 
 // Paused for the person to do something in AWS, so carrying on says what they did
@@ -244,7 +244,7 @@ export const RELEASE_LIVE = 'Your change is live, for everyone to use.';
 // What going live waits for the person to do: connect to AWS
 export function needsAws(status: unknown): string {
   return status === 'not_connected'
-    ? 'An AWS account is needed for OfficeAssistant to deploy your application, for everyone to use. '
+    ? 'An AWS account is needed for Office Assistant to deploy your application, for everyone to use. '
       + 'A window has opened for you to sign in to AWS, or to create an account. '
       + 'Going live carries on by itself once you are signed in.'
     : 'Getting ready to go live…';
@@ -419,7 +419,7 @@ export function liveLink(address: string | null | undefined): string | null {
 // Why a file the person gave was not taken
 const EXAMPLES: Record<string, string> = {
   too_large: 'That file is larger than 10 MB, so it can not be given. Give a smaller one, or only part of it.',
-  not_named: 'That file has no name OfficeAssistant can keep. Rename it, then give it again.',
+  not_named: 'That file has no name Office Assistant can keep. Rename it, then give it again.',
   not_prototyping: 'Files are given while your change is being tried, before you release it.',
   not_found: 'That file was not given in full. Give it again.',
   failed: 'That file could not be given. Try again.'

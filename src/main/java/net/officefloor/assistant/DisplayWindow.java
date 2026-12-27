@@ -424,6 +424,7 @@ public class DisplayWindow {
 			for (String lock : List.of("SingletonLock", "SingletonCookie", "SingletonSocket")) {
 				Files.deleteIfExists(this.profile.resolve(lock));
 			}
+			this.prepareProfile();
 			ProcessBuilder builder = new ProcessBuilder(this.command(options, target, at, screen(display), display))
 					.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD);
 			builder.environment().put("DISPLAY", DISPLAY);
@@ -432,6 +433,17 @@ public class DisplayWindow {
 			System.err.println(this.name + " could not be opened");
 			return;
 		}
+		Process shown = this.browser;
+		shown.onExit().thenRun(() -> {
+			// Closed by OfficeAssistant, or another opened, it is no longer this one
+			boolean isPerson;
+			synchronized (this) {
+				isPerson = (this.browser == shown);
+			}
+			if (isPerson) {
+				this.closedByPerson();
+			}
+		});
 		this.asked = at;
 		long number = ++this.opened;
 		// Moved inside the display, so where it opens says nothing of its frame
@@ -440,6 +452,23 @@ public class DisplayWindow {
 			learn.setDaemon(true);
 			learn.start();
 		}
+	}
+
+	/**
+	 * Prepares the window's profile, as its browser is about to start, so is not
+	 * using it.
+	 *
+	 * @throws IOException If fails to prepare it.
+	 */
+	protected void prepareProfile() throws IOException {
+		// As Chromium has it
+	}
+
+	/**
+	 * The person closed the window, or its browser ended by itself.
+	 */
+	protected void closedByPerson() {
+		// Nothing more to do
 	}
 
 	/**
