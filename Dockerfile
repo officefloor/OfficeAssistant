@@ -19,7 +19,7 @@ RUN apt-get update \
 
 # whisper.cpp 1.9.6, by its commit so it can never change
 RUN mkdir -p /tmp/whisper /out \
- && curl --fail --silent --show-error --location \
+ && curl --fail --silent --show-error --location --retry 8 \
       "https://github.com/ggml-org/whisper.cpp/archive/${WHISPER_COMMIT}.tar.gz" \
       | tar --extract --gzip --strip-components=1 --directory /tmp/whisper \
  && cmake -S /tmp/whisper -B /tmp/whisper/build \
@@ -34,7 +34,7 @@ RUN mkdir -p /tmp/whisper /out \
  && rm -rf /tmp/whisper
 
 # The base model, which understands many languages, checked so it is the one expected
-RUN curl --fail --silent --show-error --location \
+RUN curl --fail --silent --show-error --location --retry 8 \
       "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" \
       --output /out/ggml-base.bin \
  && echo "${WHISPER_MODEL_SHA256}  /out/ggml-base.bin" | sha256sum --check
@@ -50,7 +50,7 @@ LABEL org.opencontainers.image.title="OfficeAssistant" \
 # OfficeBootstrap installs on Mac and Windows. Debian's own xpra is too old.
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends ca-certificates curl \
- && curl --fail --silent --show-error --location https://xpra.org/xpra.asc \
+ && curl --fail --silent --show-error --location --retry 8 https://xpra.org/xpra.asc \
       --output /usr/share/keyrings/xpra.asc \
  && echo "deb [signed-by=/usr/share/keyrings/xpra.asc] https://xpra.org/dists bookworm main" \
       > /etc/apt/sources.list.d/xpra.list
@@ -80,7 +80,7 @@ RUN apt-get update \
 # application builds the same way in OfficeAssistant and in their IDE. Apache 2.0.
 ARG MAVEN_VERSION=3.9.16
 ARG MAVEN_SHA512=831a8591fe20c8243b1dbe7d71e3244f31d1665b0804b2e825e38cbbe5ce0cafb8338851f90780735568773e0a6cd07bbec107cda0b896b008b861075358b6f6
-RUN curl --fail --silent --show-error --location \
+RUN curl --fail --silent --show-error --location --retry 8 \
       "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/${MAVEN_VERSION}/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
       --output /tmp/maven.tar.gz \
  && echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum --check \
@@ -107,7 +107,7 @@ RUN case "${TARGETARCH:-amd64}" in \
  && apt-get update \
  && apt-get install --yes --no-install-recommends xz-utils \
  && rm -rf /var/lib/apt/lists/* \
- && curl --fail --silent --show-error --location \
+ && curl --fail --silent --show-error --location --retry 8 \
       "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${arch}.tar.xz" \
       --output /tmp/node.tar.xz \
  && echo "${sha256}  /tmp/node.tar.xz" | sha256sum --check \
@@ -131,7 +131,7 @@ RUN echo "AWS Emulator ${AWS_EMULATOR_RELEASE}" \
       amd64|arm64) arch="${TARGETARCH:-amd64}" ;; \
       *) echo "No AWS Emulator for ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
- && curl --fail --silent --show-error --location \
+ && curl --fail --silent --show-error --location --retry 8 \
       "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest/aws-emulator_${arch}.deb" \
       --output /tmp/aws-emulator.deb \
  && apt-get update \
@@ -148,7 +148,7 @@ ENV PATH=/opt/aws-emulator/bin:$PATH \
 # PostgreSQL's own packages, pinned. OfficeCloud starts it as the person, with
 # its data in their home, so no database is made here. PostgreSQL licence.
 ARG POSTGRESQL_VERSION=16.16-1.pgdg12+1
-RUN curl --fail --silent --show-error --location https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+RUN curl --fail --silent --show-error --location --retry 8 https://www.postgresql.org/media/keys/ACCC4CF8.asc \
       --output /usr/share/keyrings/postgresql.asc \
  && echo "deb [signed-by=/usr/share/keyrings/postgresql.asc] https://apt.postgresql.org/pub/repos/apt bookworm-pgdg main" \
       > /etc/apt/sources.list.d/postgresql.list \
