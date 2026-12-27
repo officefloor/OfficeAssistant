@@ -376,6 +376,8 @@ export interface Release {
   seconds: number;
   // While deploying: how many of the parts AWS is making are made, or null
   parts?: { done: number; of: number } | null;
+  // While AWS sets up the application: how many of its parts are made, or null
+  deploying?: { done: number; of: number } | null;
   // While going live: whether the AI is answering the person's Get Advice
   advising?: boolean;
   // What Release waits for before it may be pressed, or null

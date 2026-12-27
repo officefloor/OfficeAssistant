@@ -245,6 +245,25 @@ public class ExampleFilesTest {
 	}
 
 	@Test
+	public void unsummarisedAreThoseGivenBeforeTheChange() throws Exception {
+		ExampleFiles examples = this.examples();
+		assertEquals(List.of(), examples.unsummarised(this.folder));
+		assertEquals(List.of(), examples.unsummarised(null));
+		examples.save(this.folder, "menu.pdf", "%PDF-1.7".getBytes());
+		examples.save(this.folder, "prices.csv", "Bread,4.50".getBytes());
+		assertEquals(List.of("menu.pdf", "prices.csv"), examples.unsummarised(this.folder), "No change yet");
+		this.requirements();
+		examples.call(ExampleFiles.SUMMARY, Map.of("name", "menu.pdf", "holds", "The menu", "changes", "Shows it"));
+		assertEquals(List.of("prices.csv"), examples.unsummarised(this.folder));
+
+		// Given again, so its summary is of the file before
+		examples.save(this.folder, "menu.pdf", "%PDF-1.7 longer".getBytes());
+		assertEquals(List.of("menu.pdf", "prices.csv"), examples.unsummarised(this.folder));
+		assertEquals("I gave you the file `prices.csv` for this change. Look at it with examples.read, then give back"
+				+ " its summary with examples.summary.", ExampleFiles.look(List.of("prices.csv")));
+	}
+
+	@Test
 	public void promptAsksToLook() {
 		assertEquals("I gave you the file `prices.csv` for this change. Look at it with examples.read, then give back"
 				+ " its summary with examples.summary. Then tell me, in plain words, what it shows, and change the"

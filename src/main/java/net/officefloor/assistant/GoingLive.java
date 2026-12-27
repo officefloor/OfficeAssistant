@@ -551,7 +551,20 @@ public class GoingLive implements Release.Live {
 				Release.DEPLOY_FAILED ->
 			run;
 		default -> Release.FAILED;
-		}, (action == null) ? null : String.valueOf(action));
+		}, (action == null) ? null : String.valueOf(action), partsMade(outcome.getDetails()));
+	}
+
+	/**
+	 * Obtains how many of the application's parts AWS has made, from
+	 * OfficeBuild's answer.
+	 *
+	 * @param details Details of the answer.
+	 * @return {@link Release.Parts}, or <code>null</code> when not told.
+	 */
+	static Release.Parts partsMade(Map<String, ?> details) {
+		return ((details.get("parts_made") instanceof Number made) && (details.get("parts_of") instanceof Number of))
+				? new Release.Parts(made.intValue(), of.intValue())
+				: null;
 	}
 
 	@Override

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   attemptWords,
   againWords,
+  deployingWords,
   exampleFailure,
   fileSize,
   gaveWords,
+  withFiles,
   heldWords,
   carryOnWords,
   liveLink,
@@ -64,6 +66,12 @@ describe("going live's steps", () => {
   it('says how many are done, so a long wait is seen moving on', () => {
     expect(partsMade({ done: 5, of: 12 })).toBe('5 of 12 steps done');
     expect(partsMade({ done: 0, of: 4 })).toBe('0 of 4 steps done');
+  });
+
+  it("says how many of the application's parts AWS has made", () => {
+    expect(deployingWords({ done: 12, of: 30 })).toBe('AWS has made 12 of 30 parts of your application');
+    expect(deployingWords({ done: 0, of: 0 })).toBe('');
+    expect(deployingWords(null)).toBe('');
   });
 
   it('says nothing when none are told', () => {
@@ -217,6 +225,13 @@ describe('example files', () => {
   it('shows the person gave the files', () => {
     expect(gaveWords(['prices.xlsx'])).toBe('I gave you the file prices.xlsx.');
     expect(gaveWords(['a.csv', 'b.pdf', 'c.txt'])).toBe('I gave you the files a.csv, b.pdf and c.txt.');
+  });
+
+  it("says the files given with the next change's first request", () => {
+    expect(withFiles('Show our prices', ['prices.xlsx'])).toBe('Show our prices. I gave you the file prices.xlsx.');
+    expect(withFiles('Can you show our prices?', ['a.csv', 'b.pdf'])).toBe(
+      'Can you show our prices? I gave you the files a.csv and b.pdf.');
+    expect(withFiles('Show our prices', [])).toBe('Show our prices');
   });
 });
 

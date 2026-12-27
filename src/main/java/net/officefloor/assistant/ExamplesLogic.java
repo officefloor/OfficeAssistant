@@ -98,9 +98,9 @@ public class ExamplesLogic {
 		byte[] part = connection.getRequest().getEntity().readAllBytes();
 		ExampleFiles examples = ExampleFiles.get();
 		Path folder = examples.project().folder();
-		if ((folder == null) || (examples.project().prototyping() == null)) {
+		if ((folder == null) || ((examples.project().prototyping() == null) && !examples.project().isReleased())) {
 			failure(connection, 409, ExampleFiles.NOT_PROTOTYPING,
-					"Files are given while your change is being tried, before releasing it.");
+					"Files are given while your change is being tried, or before you ask for the next.");
 			return;
 		}
 		String id = AiSessionLogic.query(connection, "upload");

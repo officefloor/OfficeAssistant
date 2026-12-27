@@ -2916,6 +2916,8 @@ public class ReleaseTest {
 		live.regionChosen = true;
 		live.progress.addAll(List.of(new Release.Live.Run(Release.RUN_NONE, null),
 				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_CHECK_VERSION),
+				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY),
+				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY, new Release.Parts(12, 30)),
 				new Release.Live.Run(Release.RUN_RUNNING, Release.ACTION_DEPLOY)));
 		this.release.live(live);
 		this.release.following(Duration.ofMillis(1), Duration.ofMinutes(1));
@@ -2925,10 +2927,16 @@ public class ReleaseTest {
 
 		// Seen as it moves on, each shown after it is read
 		assertEquals(Arrays.asList(Release.DEPLOY_STARTING, Release.DEPLOY_STARTING, Release.DEPLOY_STARTING,
-				Release.DEPLOY_VERSION, Release.DEPLOY_APPLICATION), shown.stream().map(Release.View::doing).toList());
+				Release.DEPLOY_VERSION, Release.DEPLOY_APPLICATION, Release.DEPLOY_APPLICATION,
+				Release.DEPLOY_APPLICATION), shown.stream().map(Release.View::doing).toList());
 		// Counted as one with keeping the code, the pipeline set up before
 		assertEquals(List.of(new Release.Parts(1, 4), new Release.Parts(1, 4), new Release.Parts(1, 4),
-				new Release.Parts(2, 4), new Release.Parts(3, 4)), shown.stream().map(Release.View::parts).toList());
+				new Release.Parts(2, 4), new Release.Parts(3, 4), new Release.Parts(3, 4), new Release.Parts(3, 4)),
+				shown.stream().map(Release.View::parts).toList());
+		// The application's own parts, the last told staying when its log is not read
+		assertEquals(Arrays.asList(null, null, null, null, null, new Release.Parts(12, 30), new Release.Parts(12, 30)),
+				shown.stream().map(Release.View::deploying).toList());
+		assertEquals(null, this.release.view(this.project, PROJECT).deploying(), "Not once live");
 		assertEquals(1, live.starts.get(), "Started here, as a push starts none");
 		assertEquals("live", this.release.view(this.project, PROJECT).outcome());
 	}

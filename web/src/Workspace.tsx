@@ -62,10 +62,12 @@ import {
   partsFilled,
   releaseFilled,
   partsMade,
+  deployingWords,
   liveLink,
   exampleFailure,
   fileSize,
   gaveWords,
+  withFiles,
   heldWords,
   canRelease as releaseAllowed,
   faultWords,
@@ -227,7 +229,7 @@ const RELEASE_DOING: Record<string, string> = {
   checking_secrets: 'Checking the services your application uses outside AWS are set up…',
   reading_live: 'Reading what is live in your AWS account, so nothing already there is changed…',
   deploying: 'Putting your application on AWS. The first time this can take ten minutes or more…',
-  deploy_application: 'Setting up your application on AWS. The first time this can take ten minutes or more, as AWS puts it near people all around the world…',
+  deploy_application: 'Setting up your application on AWS. The first time this can take 20 minutes, as AWS puts it near people all around the world…',
   keeping_code: 'Keeping your code safe in your AWS account, which starts putting it live…',
   setting_up: 'Getting the release pipeline in your AWS account ready. The first time this can take a few minutes…',
   investigating: 'The release pipeline could not be set up, so your AI is looking into why in your AWS account, without changing anything…',
@@ -462,10 +464,12 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     queryKey: ['examples'],
     queryFn: fetchExamples,
     refetchInterval: 5000,
-    enabled: stage === 'prototyping'
+    enabled: stage === 'prototyping' || stage === 'released'
   }).data;
   // Each file being given, with how much is sent
   const [giving, setGiving] = useState<{ name: string; sent: number }[]>([]);
+  // Files given once live, told to the AI with the next change's first request
+  const [givenNext, setGivenNext] = useState<string[]>([]);
   const [dragging, setDragging] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
 
@@ -1066,7 +1070,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
 
   // Sends the prompt, shown as said, emptying the box as a message does. While
   // the AI waits on a question, it is the person's own answer to it.
-  const submit = async (text: string, shown = false) => {
+  const submit = async (written: string, shown = false) => {
+    // Files given for the next change are said with its first request
+    const text = stage === 'released' && written ? withFiles(written, givenNext) : written;
     if (goingLive && !question) {
       if (text) {
         await advise(text);
@@ -1098,7 +1104,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         if (mounted.current) {
           setWaiting(false);
           setTurn(false);
-          setPrompt(text);
+          setPrompt(written);
           setProblem(failure instanceof Error ? failure.message : 'Your change could not be started. Try again.');
         }
       }
@@ -1144,7 +1150,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
       return;
     }
     if (!canGive) {
-      setProblem('Give your files once Office Assistant has finished what it is doing.');
+      setProblem(stage === 'gathering'
+        ? 'Give your files once you have answered the questions about your change.'
+        : 'Give your files once Office Assistant has finished what it is doing.');
       return;
     }
     hush();
@@ -1172,6 +1180,11 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     if (given.length === 0 || !sessionId) {
       return;
     }
+    if (stage === 'released') {
+      // Kept until the person asks for the next change, which starts it
+      setGivenNext((names) => [...names.filter((name) => !given.includes(name)), ...given]);
+      return;
+    }
     showSaid(gaveWords(given));
     turnHadMessage.current = false;
     setTurn(true);
@@ -1188,6 +1201,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const pressRemove = async (name: string) => {
     try {
       await removeExample(name);
+      setGivenNext((names) => names.filter((given) => given !== name));
     } catch {
       setProblem(`${name} could not be removed. Try again.`);
     }
@@ -1234,10 +1248,14 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   const releaseAwaitsAws = releaseNeedsAws && stage === 'prototyping' && !releasing;
   // Release waits while the project changes by itself, saying why
   const waitingWords = stage === 'prototyping' && !releasing ? releaseWaiting(release?.waiting) : null;
-  // Files are given while prototyping, once nothing is under way
-  const showGiveButton = stage === 'prototyping' && !releasing;
-  const canGive = showGiveButton && !blocked && voice === 'idle' && giving.length === 0;
-  const showReleaseButton = stage === 'prototyping' && !releasing && !largeChange;
+  // Once live, and while the next change's questions are asked, both buttons
+  // stay where they are, so the person sees they come back
+  const nextChange = !releasing && (stage === 'released' || stage === 'gathering');
+  // Files are given while prototyping, or for the next change, once nothing is
+  // under way
+  const showGiveButton = (stage === 'prototyping' && !releasing) || nextChange;
+  const canGive = showGiveButton && stage !== 'gathering' && !blocked && voice === 'idle' && giving.length === 0;
+  const showReleaseButton = (stage === 'prototyping' && !releasing && !largeChange) || nextChange;
   // Cancelled from where Release was, while running or paused
   const releaseCancellable = release?.outcome === 'running' || release?.outcome === 'paused' || release?.outcome === 'needs_aws';
   const releaseStage = release?.stage ? RELEASE_STAGES[release.stage] : undefined;
@@ -1270,7 +1288,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
         // Never opened by the browser in place of the page
         if (event.dataTransfer.types.includes('Files')) {
           event.preventDefault();
-          setDragging(showGiveButton);
+          setDragging(showGiveButton && stage !== 'gathering');
         }
       }}
       onDragLeave={(event) => {
@@ -1469,6 +1487,9 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                 {made.words}
               </p>
             )}
+            {progressRunning && deployingWords(release.deploying) && (
+              <p className="parts-made parts-deploying" aria-live="polite">{deployingWords(release.deploying)}</p>
+            )}
             {release?.status === 'busy' ? (
               <p className="detail">Your AI is busy, so waiting a moment, then trying again.</p>
             ) : release?.status === 'silent' ? (
@@ -1656,6 +1677,12 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               Your files, kept only on this computer. Office Assistant learns their shape, never copying what is in
               them.
             </p>
+            {givenNext.length > 0 && stage === 'released' && (
+              <p className="detail given-next">
+                {givenNext.length === 1 ? 'Your file is' : 'Your files are'} ready. Now ask for your next change, and
+                Office Assistant looks at {givenNext.length === 1 ? 'it' : 'them'} with your request.
+              </p>
+            )}
             <ul className="example-files">
               {(examples ?? []).filter((file) => !giving.some((shown) => shown.name === file.name)).map((file) => (
                 <li key={file.name} className="example-file">
@@ -1763,6 +1790,13 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
               <span className="progress-track" role="progressbar" aria-label={waitingWords}>
                 <span className="progress-fill" />
               </span>
+            </span>
+          )}
+          {nextChange && (
+            <span className="release-next">
+              {stage === 'released'
+                ? 'Your change is live. Ask for your next change to release again.'
+                : 'Release your change once its questions are answered and it is built.'}
             </span>
           )}
           {showReleaseButton && (

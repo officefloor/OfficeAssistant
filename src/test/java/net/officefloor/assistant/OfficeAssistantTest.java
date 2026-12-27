@@ -194,6 +194,7 @@ public class OfficeAssistantTest {
 	public void examplesGivenInParts() throws Exception {
 		Path project = this.work.resolve("cake-orders");
 		String[] prototyping = { "2026-12-18T01-00-00Z" };
+		boolean[] released = { false };
 		ExampleFiles.use(new ExampleFiles(new ExampleFiles.Project() {
 
 			@Override
@@ -204,6 +205,11 @@ public class OfficeAssistantTest {
 			@Override
 			public String prototyping() {
 				return prototyping[0];
+			}
+
+			@Override
+			public boolean isReleased() {
+				return released[0];
 			}
 		}, new Person("sam", "Sam Baker"), java.time.Clock.systemUTC()));
 		try {
@@ -249,6 +255,12 @@ public class OfficeAssistantTest {
 			assertEquals(409, refused.getStatus().getStatusCode(), entity);
 			assertEquals("not_prototyping", mapper.readTree(entity).get("status").asString());
 			assertEquals(null, AiSessionLogic.examplesPrompt(mapper.readTree("[\"prices.csv\"]")));
+
+			// Or once live, for the next change
+			released[0] = true;
+			assertEquals(200, this.server.send(MockHttpServer.mockRequest("/api/examples?name=prices.csv&last=true")
+					.method(HttpMethod.POST).header("content-type", "application/octet-stream").entity("name"))
+					.getStatus().getStatusCode());
 		} finally {
 			ExampleFiles.use(null);
 		}

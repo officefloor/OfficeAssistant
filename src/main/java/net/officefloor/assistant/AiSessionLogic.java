@@ -236,6 +236,15 @@ public class AiSessionLogic {
 		if (session == null) {
 			return;
 		}
+		if (building && (joining == null)) {
+			// Files given with the change's first request, now there is somewhere
+			// to keep their summaries
+			ExampleFiles examples = ExampleFiles.get();
+			List<String> given = examples.unsummarised(examples.project().folder());
+			if (!given.isEmpty()) {
+				prompt += " " + ExampleFiles.look(given);
+			}
+		}
 		if (!opening && (body != null) && body.path("examples").isArray()) {
 			// Files the person just gave, so OfficeAssistant asks the AI to look
 			prompt = examplesPrompt(body.path("examples"));

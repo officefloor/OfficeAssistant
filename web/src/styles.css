@@ -629,6 +629,14 @@ a.foot-button {
   color: var(--muted);
 }
 
+.release-next {
+  align-self: center;
+  max-width: 18rem;
+  font-size: 0.85rem;
+  text-align: right;
+  color: var(--muted);
+}
+
 .foot-button:disabled {
   opacity: 0.45;
   cursor: not-allowed;

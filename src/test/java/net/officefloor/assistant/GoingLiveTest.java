@@ -61,6 +61,13 @@ public class GoingLiveTest {
 	}
 
 	@Test
+	public void partsOfTheApplicationAreRead() {
+		assertEquals(new Release.Parts(12, 30),
+				GoingLive.partsMade(java.util.Map.of("run", "running", "parts_made", 12, "parts_of", 30)));
+		assertEquals(null, GoingLive.partsMade(java.util.Map.of("run", "running")));
+	}
+
+	@Test
 	public void partsMadeAreRead() {
 		assertEquals(new Release.Parts(3, 14), GoingLive.parts("Made 3 of 14 parts of shop-operations"));
 		assertEquals(null, GoingLive.parts("Creating shop-operations"));

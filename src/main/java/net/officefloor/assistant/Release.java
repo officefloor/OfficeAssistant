@@ -361,10 +361,12 @@ public class Release {
 	 *                {@link #TAKING_IN} while what went live is taken into the
 	 *                prototype, {@link ReleaseLogic#REMOVING_FROM_AWS} while the
 	 *                application is removed from AWS, or <code>null</code>.
+	 * @param deploying While AWS sets up the application, how many of its parts
+	 *                are made, or <code>null</code>.
 	 */
 	public record View(long run, String stage, int attempt, String outcome, String status, String message,
 			String doing, List<String> said, long seconds, Parts parts, boolean advising, long stageSeconds,
-			long runSeconds, String waiting) {
+			long runSeconds, String waiting, Parts deploying) {
 
 		/**
 		 * Instantiate, with Release waiting for nothing.
@@ -387,7 +389,7 @@ public class Release {
 				String doing, List<String> said, long seconds, Parts parts, boolean advising, long stageSeconds,
 				long runSeconds) {
 			this(run, stage, attempt, outcome, status, message, doing, said, seconds, parts, advising, stageSeconds,
-					runSeconds, null);
+					runSeconds, null, null);
 		}
 
 		/**
@@ -398,7 +400,8 @@ public class Release {
 		 */
 		public View waitingFor(String why) {
 			return new View(this.run, this.stage, this.attempt, this.outcome, this.status, this.message, this.doing,
-					this.said, this.seconds, this.parts, this.advising, this.stageSeconds, this.runSeconds, why);
+					this.said, this.seconds, this.parts, this.advising, this.stageSeconds, this.runSeconds, why,
+					this.deploying);
 		}
 
 		/**
@@ -1252,8 +1255,20 @@ public class Release {
 		 *               {@link #NOT_CONNECTED}.
 		 * @param action Action running, {@link #ACTION_CHECK_VERSION} or
 		 *               {@link #ACTION_DEPLOY}, or <code>null</code>.
+		 * @param parts  While deploying, how many of the application's parts AWS
+		 *               has made, or <code>null</code>.
 		 */
-		record Run(String run, String action) {
+		record Run(String run, String action, Parts parts) {
+
+			/**
+			 * Instantiate, with no parts told.
+			 *
+			 * @param run    How the run is going.
+			 * @param action Action running, or <code>null</code>.
+			 */
+			public Run(String run, String action) {
+				this(run, action, null);
+			}
 		}
 
 		/**
@@ -3063,7 +3078,8 @@ public class Release {
 				List.copyOf(this.saidInRun), isRunning ? Math.max(0, (now - this.tryStarted) / 1000) : 0,
 				isRunning ? this.parts : null, this.advising,
 				isRunning ? Math.max(0, (now - this.stageStarted) / 1000) : 0,
-				isRunning ? Math.max(0, (now - this.runStarted) / 1000) : 0);
+				isRunning ? Math.max(0, (now - this.runStarted) / 1000) : 0, null,
+				(isRunning && DEPLOY_APPLICATION.equals(this.doing)) ? this.deploying : null);
 	}
 
 	/**
@@ -3406,6 +3422,22 @@ public class Release {
 	 */
 	private static final List<String> GOING_LIVE_STEPS = List.of(KEEPING_CODE, DEPLOY_STARTING, DEPLOY_VERSION,
 			DEPLOY_APPLICATION);
+
+	/**
+	 * Parts of the application AWS has made in the run being followed, or
+	 * <code>null</code> when none is told.
+	 */
+	private Parts deploying = null;
+
+	/**
+	 * Notes how many of the application's parts AWS has made. Not told, such as
+	 * its log not being read this once, the last told stays.
+	 */
+	private synchronized void deploying(Parts parts) {
+		if (parts != null) {
+			this.deploying = parts;
+		}
+	}
 
 	/**
 	 * Parts of the release pipeline set up as going live, so its steps after
@@ -4756,6 +4788,9 @@ public class Release {
 	 */
 	private Live.Run follow(Path folder, String commit, boolean isRunAgain, boolean isPipelineMade)
 			throws InterruptedException {
+		synchronized (this) {
+			this.deploying = null; // of the run before
+		}
 		this.doing(DEPLOY_STARTING);
 		long started = System.nanoTime();
 		boolean isStarted = false;
@@ -4771,6 +4806,7 @@ public class Release {
 			Live.Run run = this.live.run(folder, commit, false);
 			Duration taken = Duration.ofNanos(System.nanoTime() - started);
 			if (RUN_RUNNING.equals(run.run())) {
+				this.deploying(run.parts());
 				this.doing(ACTION_CHECK_VERSION.equals(run.action()) ? DEPLOY_VERSION
 						: ACTION_DEPLOY.equals(run.action()) ? DEPLOY_APPLICATION : DEPLOY_STARTING);
 			} else if (RUN_NONE.equals(run.run())) {

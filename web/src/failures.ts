@@ -352,6 +352,12 @@ export function partsMade(parts: { done: number; of: number } | null | undefined
   return `${parts.done} of ${parts.of} steps done`;
 }
 
+// How many of the application's parts AWS has made, within the one step that
+// takes the longest, so it is seen moving on
+export function deployingWords(parts: { done: number; of: number } | null | undefined): string {
+  return !parts || parts.of <= 0 ? '' : `AWS has made ${parts.done} of ${parts.of} parts of your application`;
+}
+
 // Trying again, in words. Going live tries again after the person changed
 // something in AWS, or signed in again, so it never says the try failed.
 export function attemptWords(stage: string | null | undefined, attempt: number): string {
@@ -489,6 +495,15 @@ export function gaveWords(names: string[]): string {
     return `I gave you the file ${names[0]}.`;
   }
   return `I gave you the files ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
+}
+
+// The next change's first request, with the files given for it, which the AI
+// looks at as it asks its questions
+export function withFiles(text: string, names: string[]): string {
+  if (names.length === 0) {
+    return text;
+  }
+  return `${text}${/[.!?]$/.test(text) ? '' : '.'} ${gaveWords(names)}`;
 }
 
 // Every status that reaches the person, with its words, by where it is from.

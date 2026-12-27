@@ -151,6 +151,16 @@ public class ExampleFiles {
 		 *         is being prototyped.
 		 */
 		String prototyping();
+
+		/**
+		 * Indicates whether the last change is live and the next not yet begun,
+		 * so files are given for the next.
+		 *
+		 * @return <code>true</code> if released.
+		 */
+		default boolean isReleased() {
+			return false;
+		}
 	}
 
 	/**
@@ -179,6 +189,13 @@ public class ExampleFiles {
 							&& Change.Stage.PROTOTYPING.name().toLowerCase(Locale.ROOT).equals(change.stage()))
 									? change.id()
 									: null;
+				}
+
+				@Override
+				public boolean isReleased() {
+					Change.View change = Projects.get().view().change();
+					return (change != null)
+							&& Change.Stage.RELEASED.name().toLowerCase(Locale.ROOT).equals(change.stage());
 				}
 			}, Person.of(), Clock.systemUTC());
 		}
@@ -372,6 +389,38 @@ public class ExampleFiles {
 	}
 
 	/**
+	 * Lists the files no change has a summary of, such as those given before the
+	 * change began, when there was nowhere to keep one.
+	 *
+	 * @param folder Folder of the project, or <code>null</code> if none.
+	 * @return Names of the files.
+	 */
+	public List<String> unsummarised(Path folder) {
+		List<File> files = new ArrayList<>(this.list(folder));
+		Path changes = (folder == null) ? null : folder.resolve(Change.CHANGES);
+		if (files.isEmpty() || !Files.isDirectory(changes)) {
+			return files.stream().map(File::name).toList();
+		}
+		try (Stream<Path> found = Files.list(changes)) {
+			for (Path change : found.toList()) {
+				Path requirements = change.resolve(Change.REQUIREMENTS_FILE);
+				if (!Files.isRegularFile(requirements)) {
+					continue;
+				}
+				for (JsonNode summary : MAPPER.readTree(Files.readString(requirements, StandardCharsets.UTF_8))
+						.path("files")) {
+					// Of another size, so given again since
+					files.removeIf((file) -> file.name().equals(summary.path("name").asString(""))
+							&& (file.size() == summary.path("size").asLong(-1)));
+				}
+			}
+		} catch (IOException | RuntimeException ex) {
+			// Those left are asked for again, which only replaces their summaries
+		}
+		return files.stream().map(File::name).toList();
+	}
+
+	/**
 	 * Finds a file the person gave.
 	 *
 	 * @param folder Folder of the project, or <code>null</code> if none.
@@ -398,13 +447,13 @@ public class ExampleFiles {
 	}
 
 	/**
-	 * Obtains the prompt OfficeAssistant sends once files are given, asking the
-	 * AI to look at them. It is in the person's words, as each prompt is.
+	 * Asks the AI to look at files and give back their summaries, in the
+	 * person's words.
 	 *
 	 * @param names Names of the files given.
-	 * @return Prompt.
+	 * @return Sentences.
 	 */
-	public static String prompt(List<String> names) {
+	static String look(List<String> names) {
 		StringBuilder prompt = new StringBuilder();
 		prompt.append((names.size() == 1) ? "I gave you the file " : "I gave you the files ");
 		for (int i = 0; i < names.size(); i++) {
@@ -413,13 +462,22 @@ public class ExampleFiles {
 			}
 			prompt.append('`').append(names.get(i).replace("`", "'")).append('`');
 		}
-		prompt.append(" for this change. Look at ").append((names.size() == 1) ? "it" : "each").append(" with ")
+		return prompt.append(" for this change. Look at ").append((names.size() == 1) ? "it" : "each").append(" with ")
 				.append(NAME).append('.').append(READ).append(", then give back ")
 				.append((names.size() == 1) ? "its" : "each one's").append(" summary with ").append(NAME).append('.')
-				.append(SUMMARY).append(". Then tell me, in plain words, what ")
-				.append((names.size() == 1) ? "it shows" : "they show")
-				.append(", and change the application to match how I work.");
-		return prompt.toString();
+				.append(SUMMARY).append('.').toString();
+	}
+
+	/**
+	 * Obtains the prompt OfficeAssistant sends once files are given, asking the
+	 * AI to look at them. It is in the person's words, as each prompt is.
+	 *
+	 * @param names Names of the files given.
+	 * @return Prompt.
+	 */
+	public static String prompt(List<String> names) {
+		return look(names) + " Then tell me, in plain words, what " + ((names.size() == 1) ? "it shows" : "they show")
+				+ ", and change the application to match how I work.";
 	}
 
 	/**
