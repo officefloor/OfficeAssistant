@@ -579,10 +579,6 @@ h1 {
   gap: 0.75rem;
 }
 
-/* A button of another purpose, spaced away from those before it */
-.foot-button.foot-apart {
-  margin-left: 2rem;
-}
 
 .foot-button {
   min-width: 5.5rem;
@@ -666,6 +662,15 @@ a.foot-button {
   font-size: 0.85rem;
   text-align: right;
   color: var(--muted);
+}
+
+/* A button of another purpose, half way between those before it and Release */
+.foot-buttons .foot-apart {
+  margin-inline: auto;
+}
+
+.foot-buttons .foot-apart ~ * {
+  margin-left: 0;
 }
 
 .foot-button:disabled {

@@ -28,10 +28,13 @@ import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.ECPublicKeySpec;
 import java.time.Instant;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -90,6 +93,11 @@ public class AwsConnectionTest {
 	private volatile boolean sessionEnded = false;
 
 	private volatile int endedStatus = 403;
+
+	/**
+	 * How long AWS takes to answer a refresh.
+	 */
+	private volatile long refreshMillis = 0;
 
 	private volatile String failure = null;
 
@@ -282,6 +290,47 @@ public class AwsConnectionTest {
 		this.sessionEnded = true;
 		Thread.sleep(1_500);
 		assertEquals(new AwsConnection.View("ended", null, "123456789012", PRINCIPAL, null), this.connection.view());
+	}
+
+	@Test
+	public void pageNeverWaitsForAws() throws Exception {
+		// AWS ended the session, and is slow to say so
+		this.expiresIn = 60;
+		this.sessionEnded = true;
+		this.signIn();
+		this.refreshMillis = 4_000;
+		long began = System.nanoTime();
+		assertFalse(this.connection.isKnownConnected(), "Not yet known, so nothing is started");
+		assertEquals("connected", this.connection.viewKnown().state(), "As far as known");
+		assertTrue(System.nanoTime() - began < Duration.ofSeconds(3).toNanos(), "Only briefly, for the first answer");
+
+		// Nor is anything else held up while AWS is asked, such as by a release
+		CompletableFuture<AwsConnection.View> asked = CompletableFuture.supplyAsync(this.connection::view);
+		Thread.sleep(200);
+		began = System.nanoTime();
+		assertNotNull(this.connection.credentials());
+		assertTrue(System.nanoTime() - began < Duration.ofMillis(500).toNanos(), "The connection is not held");
+		AwsConnection.View ended = new AwsConnection.View("ended", null, "123456789012", PRINCIPAL, null);
+		assertEquals(ended, asked.get(30, TimeUnit.SECONDS));
+
+		// Once known, answered at once, and an ended session not asked of again each time
+		Thread.sleep(4_500); // for any still asking
+		int grants = this.grants.size();
+		began = System.nanoTime();
+		for (int i = 0; i < 20; i++) {
+			assertEquals(ended, this.connection.viewKnown());
+		}
+		assertTrue(System.nanoTime() - began < Duration.ofMillis(500).toNanos(), "Answered at once");
+		Thread.sleep(300);
+		assertEquals(grants, this.grants.size(), "AWS not asked again");
+
+		// Connected again, so of the new session at once
+		this.refreshMillis = 0;
+		this.sessionEnded = false;
+		this.expiresIn = 3600;
+		this.signIn();
+		assertEquals("connected", this.connection.viewKnown().state());
+		assertTrue(this.connection.isKnownConnected());
 	}
 
 	@Test
@@ -483,6 +532,7 @@ public class AwsConnectionTest {
 			} else {
 				assertEquals("refresh_token", grant);
 				assertEquals(this.keyBound.get(), key, "Bound to the key it was given with");
+				Thread.sleep(this.refreshMillis);
 				if (this.sessionEnded) {
 					this.answer(exchange, this.endedStatus, "AccessDeniedException",
 							"{\"error\":\"TOKEN_EXPIRED\",\"message\":\"Session ended\"}");

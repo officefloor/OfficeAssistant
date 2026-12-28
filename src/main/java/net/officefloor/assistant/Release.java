@@ -950,6 +950,16 @@ public class Release {
 		boolean isConnected();
 
 		/**
+		 * Indicates whether known to be connected to AWS, never waiting for AWS to
+		 * answer, as the page asks often.
+		 *
+		 * @return <code>true</code> if known to be connected.
+		 */
+		default boolean isKnownConnected() {
+			return this.isConnected();
+		}
+
+		/**
 		 * A secret or file of a service outside AWS the application needs, such
 		 * as Google's client secret, not yet in the person's AWS account.
 		 *
@@ -3015,7 +3025,7 @@ public class Release {
 				} else if (reached != null) {
 					Paused paused = paused(folder);
 					if ((paused != null) && (paused.stage() == Stage.GOING_LIVE)
-							&& NOT_CONNECTED.equals(paused.reason()) && this.live.isConnected()) {
+							&& NOT_CONNECTED.equals(paused.reason()) && this.live.isKnownConnected()) {
 						// Connected to AWS again, so going live carries on
 						run = this.begin(folder, project, reached.id(), paused);
 					} else if ((paused != null) && (paused.stage() == reached.stage())) {
@@ -5010,7 +5020,7 @@ public class Release {
 	 * @param isBusy Whether an AI turn is under way.
 	 */
 	public void syncPrototype(Path folder, java.util.function.BooleanSupplier isBusy) {
-		if ((folder != null) && !this.running && this.live.isConnected()
+		if ((folder != null) && !this.running && this.live.isKnownConnected()
 				&& Files.exists(letGoFile(folder))) {
 			// A release branch this computer could not let go, let go once connected
 			long now = System.nanoTime();
@@ -5020,7 +5030,7 @@ public class Release {
 				this.executor.execute(() -> this.letGoLeft(folder, new Git(folder)));
 			}
 		}
-		if ((folder == null) || this.synced.contains(folder) || !this.live.isConnected()
+		if ((folder == null) || this.synced.contains(folder) || !this.live.isKnownConnected()
 				|| isBusy.getAsBoolean()) {
 			return;
 		}

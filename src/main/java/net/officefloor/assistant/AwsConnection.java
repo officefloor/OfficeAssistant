@@ -22,6 +22,7 @@ import java.security.Signature;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -31,6 +32,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import com.sun.net.httpserver.HttpServer;
@@ -104,6 +108,16 @@ public class AwsConnection {
 	/**
 	 * Base64 URL encoding without padding.
 	 */
+	/**
+	 * Longest the page waits for AWS's first answer of a session.
+	 */
+	private static final long FIRST_ANSWER_MILLIS = 1500;
+
+	/**
+	 * How long an ended session is taken as ended before AWS is asked again.
+	 */
+	private static final Duration ASK_ENDED_AGAIN = Duration.ofSeconds(30);
+
 	private static final Base64.Encoder B64URL = Base64.getUrlEncoder().withoutPadding();
 
 	/**
@@ -243,6 +257,11 @@ public class AwsConnection {
 	private SigninClient credentialsClient = null;
 
 	/**
+	 * Whether AWS carries on the session of the {@link #credentials}.
+	 */
+	private Checking checking = null;
+
+	/**
 	 * Instantiate.
 	 *
 	 * @param home     The person's home, holding <code>.aws</code>.
@@ -351,12 +370,87 @@ public class AwsConnection {
 	}
 
 	/**
-	 * Obtains what the page is told of the connection.
+	 * Obtains the connection as it is now, asking AWS to carry the session on
+	 * when its keys have run out. AWS can take seconds to answer, so this is
+	 * for the release's own steps, never for a request of the page, which
+	 * {@link #viewKnown()} is for.
 	 *
 	 * @return {@link View}.
 	 */
-	public synchronized View view() {
-		View view = this.viewOfSession();
+	public View view() {
+		for (;;) {
+			Checking checking;
+			synchronized (this) {
+				View view = this.viewWithoutAws();
+				if (view != null) {
+					return this.withAdministrator(view);
+				}
+				checking = this.checking();
+			}
+
+			// Asked without holding the connection, so nothing else waits for AWS
+			checking.ask();
+			synchronized (this) {
+				if (checking.credentials == this.credentials) {
+					return this.withAdministrator(checking.view(checking.isEnded));
+				}
+			}
+			// Connected otherwise meanwhile, so of the session it now is
+		}
+	}
+
+	/**
+	 * Obtains what the page is told of the connection, as last known, with AWS
+	 * asked again behind it. The page asks often, and its other requests wait
+	 * while one is answered, so it never waits for AWS, other than briefly for
+	 * the first answer of a session.
+	 *
+	 * @return {@link View}.
+	 */
+	public View viewKnown() {
+		Checking checking;
+		synchronized (this) {
+			View view = this.viewWithoutAws();
+			if (view != null) {
+				return this.withAdministrator(view);
+			}
+			checking = this.checking();
+		}
+		checking.askBehind();
+		try {
+			checking.answered.await(FIRST_ANSWER_MILLIS, TimeUnit.MILLISECONDS);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+		}
+		synchronized (this) {
+			// Not yet answered, so connected as far as known
+			return this.withAdministrator(checking.view(checking.isEnded));
+		}
+	}
+
+	/**
+	 * Indicates whether known to be connected, without waiting for AWS, which is
+	 * asked behind it. For what is asked often and starts something once
+	 * connected, so not yet known is not connected.
+	 *
+	 * @return <code>true</code> if known to be connected.
+	 */
+	public boolean isKnownConnected() {
+		Checking checking;
+		synchronized (this) {
+			if (this.viewWithoutAws() != null) {
+				return false;
+			}
+			checking = this.checking();
+		}
+		checking.askBehind();
+		return (checking.answered.getCount() == 0) && "connected".equals(checking.view(checking.isEnded).state());
+	}
+
+	/**
+	 * Adds the administrator made, until connected as other than root.
+	 */
+	private View withAdministrator(View view) {
 		if (this.administrator != null) {
 			if ("connected".equals(view.state())) {
 				// Connected as other than root, so done with
@@ -379,9 +473,12 @@ public class AwsConnection {
 	}
 
 	/**
-	 * Obtains the view of the session alone.
+	 * Obtains the view when known without asking AWS.
+	 *
+	 * @return {@link View}, or <code>null</code> when it depends on whether AWS
+	 *         carries the session on.
 	 */
-	private View viewOfSession() {
+	private View viewWithoutAws() {
 
 		// Connecting until the web window comes back, or the person gives up
 		if (this.callback != null) {
@@ -399,18 +496,89 @@ public class AwsConnection {
 		if ((session == null) || !Files.isRegularFile(this.getCacheFile(session))) {
 			return View.of("not_connected");
 		}
-		String account = accountOf(session);
-		try {
-			this.getCredentials(session).resolveCredentials();
-		} catch (SdkException ex) {
-			// AWS refusing answers as the service, such as 401 once expired, or
-			// wrapped by the SDK's refresh, such as 403
-			if (isRefused(ex)) {
-				return new View("ended", null, account, session, null);
-			}
-			// Not reached, so connected as far as known
+		return null;
+	}
+
+	/**
+	 * Obtains the {@link Checking} of the session connected, a new one once
+	 * connected otherwise.
+	 */
+	private Checking checking() {
+		String session = this.getLoginSession();
+		LoginCredentialsProvider provider = this.getCredentials(session);
+		if ((this.checking == null) || (this.checking.credentials != provider)) {
+			this.checking = new Checking(session, provider);
 		}
-		return new View(isRoot(session) ? "root" : "connected", null, account, session, null);
+		return this.checking;
+	}
+
+	/**
+	 * Whether AWS still carries a session on, as last answered.
+	 */
+	private static class Checking {
+
+		private final String session;
+
+		private final LoginCredentialsProvider credentials;
+
+		/**
+		 * Let go once AWS first answers, or is not reached.
+		 */
+		private final CountDownLatch answered = new CountDownLatch(1);
+
+		private final AtomicBoolean isAsking = new AtomicBoolean(false);
+
+		private volatile boolean isEnded = false;
+
+		/**
+		 * When AWS refused, by {@link System#nanoTime()}.
+		 */
+		private volatile long endedAt = 0;
+
+		private Checking(String session, LoginCredentialsProvider credentials) {
+			this.session = session;
+			this.credentials = credentials;
+		}
+
+		private void ask() {
+			try {
+				this.credentials.resolveCredentials();
+				this.isEnded = false;
+			} catch (SdkException ex) {
+				// AWS refusing answers as the service, such as 401 once expired, or
+				// wrapped by the SDK's refresh, such as 403. Otherwise not reached,
+				// so connected as far as known
+				this.endedAt = System.nanoTime();
+				this.isEnded = isRefused(ex);
+			} catch (IllegalStateException ex) {
+				// Closed, as connected otherwise meanwhile
+			} finally {
+				this.answered.countDown();
+			}
+		}
+
+		private void askBehind() {
+			if (this.isEnded && ((System.nanoTime() - this.endedAt) < ASK_ENDED_AGAIN.toNanos())) {
+				return; // ended until connected again, unless AWS only had trouble
+			}
+			if (!this.isAsking.compareAndSet(false, true)) {
+				return;
+			}
+			Thread thread = new Thread(() -> {
+				try {
+					this.ask();
+				} finally {
+					this.isAsking.set(false);
+				}
+			}, "Asking AWS whether the session carries on");
+			thread.setDaemon(true);
+			thread.start();
+		}
+
+		private View view(boolean isEnded) {
+			return new View(isEnded ? "ended" : (isRoot(this.session) ? "root" : "connected"), null,
+					accountOf(this.session), this.session, null);
+		}
 	}
 
 	/**

@@ -28,6 +28,11 @@ public class GoingLive implements Release.Live {
 	private final BooleanSupplier connected;
 
 	/**
+	 * Indicates whether known to be connected to AWS, without waiting for it.
+	 */
+	private BooleanSupplier knownConnected;
+
+	/**
 	 * Environment variable giving the port of AWS Emulator, inside
 	 * OfficeAssistant's container, that stands in for AWS. Only ever given by
 	 * the end to end tests, so going live is tried with no AWS account.
@@ -145,6 +150,7 @@ public class GoingLive implements Release.Live {
 	public GoingLive(BooleanSupplier connected, String emulatorPort, Supplier<String> account, Narrow narrow,
 			String pipeline, String live) {
 		this.connected = connected;
+		this.knownConnected = connected;
 		Map<String, String> properties = new java.util.HashMap<>();
 		if ((emulatorPort != null) && !emulatorPort.isBlank()) {
 			properties.put("officebuild.emulatorPort", emulatorPort.strip());
@@ -169,6 +175,7 @@ public class GoingLive implements Release.Live {
 		this(GoingLive::isAwsConnected, System.getenv(EMULATOR_VARIABLE), GoingLive::checkAwsAccount,
 				(role) -> AwsConnection.get().narrow(role), System.getenv(PIPELINE_VARIABLE),
 				System.getenv(LIVE_VARIABLE));
+		this.knownConnected = () -> AwsConnection.get().isKnownConnected();
 	}
 
 	/**
@@ -220,6 +227,11 @@ public class GoingLive implements Release.Live {
 	@Override
 	public boolean isConnected() {
 		return this.connected.getAsBoolean();
+	}
+
+	@Override
+	public boolean isKnownConnected() {
+		return this.knownConnected.getAsBoolean();
 	}
 
 	@Override

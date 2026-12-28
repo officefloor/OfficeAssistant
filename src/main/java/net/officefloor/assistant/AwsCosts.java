@@ -141,7 +141,7 @@ public class AwsCosts {
 	 */
 	static String connectedAs() {
 		try {
-			AwsConnection.View view = AwsConnection.get().view();
+			AwsConnection.View view = AwsConnection.get().viewKnown();
 			return "connected".equals(view.state()) ? view.principal() : null;
 		} catch (RuntimeException ex) {
 			return null;

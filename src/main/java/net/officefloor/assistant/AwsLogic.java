@@ -25,7 +25,7 @@ public class AwsLogic {
 	 * @throws IOException If fails to write the answer.
 	 */
 	public void getAws(ServerHttpConnection connection) throws IOException {
-		AiSessionLogic.writeJson(connection, 200, AwsConnection.get().view());
+		AiSessionLogic.writeJson(connection, 200, AwsConnection.get().viewKnown());
 	}
 
 	/**
