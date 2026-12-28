@@ -646,22 +646,26 @@ a.foot-button {
 }
 
 /* Release waits while the project changes by itself, saying why, its bar moving */
-.release-taking {
-  display: inline-flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.3rem;
-  min-width: 12rem;
-  font-size: 0.85rem;
-  color: var(--muted);
-}
-
+/* What Release waits for, on a line of its own under the buttons, so however
+   long the words, they never move Release */
+.release-taking,
 .release-next {
-  align-self: center;
-  max-width: 18rem;
+  order: 1;
+  flex: 0 0 100%;
   font-size: 0.85rem;
   text-align: right;
   color: var(--muted);
+}
+
+.release-taking {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3rem;
+}
+
+.release-taking .progress-track {
+  width: 12rem;
 }
 
 /* A button of another purpose, half way between those before it and Release */
