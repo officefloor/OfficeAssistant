@@ -407,6 +407,18 @@ export function againWords(
     : `Your AI did not finish that try, so it is trying again.${tries}`;
 }
 
+// Why the tests run once the AI has finished, as it often ran them itself, so
+// they never seem to run twice for nothing. The AI's word is never taken.
+export const OWN_CHECK = 'Your AI has finished this part. Office Assistant is now running the tests itself, '
+  + 'to be sure they pass.';
+
+// Whether a run of the tests is OfficeAssistant's own, not the last one seen
+// before it began checking, which may be read a moment late
+export function isOwnCheck(doing: string | null | undefined, tests: { run: string | null; state: string | null } | null | undefined,
+  before: string | null): boolean {
+  return doing === 'checking' && !!tests?.run && tests.state === 'running' && tests.run !== before;
+}
+
 // The release's four stages, in order, each a quarter of its bar, with the
 // minutes a stage often takes, so the bar moves on slowly through its quarter
 const RELEASE_QUARTERS: Record<string, { step: number; minutes: number }> = {

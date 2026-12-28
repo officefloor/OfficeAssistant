@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   attemptWords,
   againWords,
+  isOwnCheck,
+  OWN_CHECK,
   deployingWords,
   exampleFailure,
   fileSize,
@@ -168,6 +170,17 @@ describe('trying again', () => {
   it('says a security problem is being fixed, in the same try or the next', () => {
     expect(againWords('security', null, 'not_fixed', 1)).toMatch(/so your AI is fixing it\.$/);
     expect(againWords('security', null, 'not_fixed', 2)).toContain('Try 2 of 3.');
+  });
+
+  it('says Office Assistant runs the tests itself, only for its own run', () => {
+    expect(OWN_CHECK).toContain('Office Assistant is now running the tests itself');
+    expect(isOwnCheck('checking', { run: '2', state: 'running' }, '1')).toBe(true);
+    // The AI's run, read a moment late, or its own ended
+    expect(isOwnCheck('checking', { run: '1', state: 'running' }, '1')).toBe(false);
+    expect(isOwnCheck('checking', { run: '2', state: 'passed' }, '1')).toBe(false);
+    expect(isOwnCheck('check', { run: '2', state: 'running' }, '1')).toBe(false);
+    expect(isOwnCheck('checking', { run: null, state: null }, null)).toBe(false);
+    expect(isOwnCheck('checking', null, null)).toBe(false);
   });
 
   it('says nothing the first time, while waiting for the AI, or going live', () => {

@@ -59,6 +59,8 @@ import {
   turnFailure,
   attemptWords,
   againWords,
+  isOwnCheck,
+  OWN_CHECK,
   partsFilled,
   releaseFilled,
   partsMade,
@@ -262,6 +264,8 @@ export interface Entry {
   text: string;
   // A run of the tests, kept as it last was, so it stays where it ran
   tests?: TestRun;
+  // A notice that Office Assistant runs the tests itself
+  own?: boolean;
 }
 
 const ENTRY_CLASS: Record<Entry['kind'], string> = {
@@ -563,13 +567,21 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
   // Why a stage or its tests are done again, said once, before the run it is of
   const againSaid = useRef(new Set<string>());
   const again = release?.outcome === 'running' ? againWords(release.stage, release.doing, release.status, release.attempt) : null;
+  // Office Assistant's own run of the tests, after the AI's, said once a try
+  const testsBefore = useRef<string | null>(null);
+  // Only a run that ended, as its own may be seen before the release says so
+  if (release?.doing !== 'checking' && tests?.run && tests.state !== 'running') {
+    testsBefore.current = tests.run;
+  }
+  const ownCheckKey = release?.outcome === 'running' && isOwnCheck(release.doing, tests, testsBefore.current)
+    ? `${release.run} ${release.stage} ${release.attempt} own check` : null;
   const againKey = again && release ? `${release.run} ${release.stage} ${release.attempt} ${again}` : null;
-  useEffect(() => {
-    if (!again || !againKey || againSaid.current.has(againKey)) {
+  const sayNotice = (key: string, text: string, own = false) => {
+    if (againSaid.current.has(key)) {
       return;
     }
-    againSaid.current.add(againKey);
-    const notice: Entry = { key: String(nextKey.current++), kind: 'notice', text: again };
+    againSaid.current.add(key);
+    const notice: Entry = { key: String(nextKey.current++), kind: 'notice', text, own };
     setEntries((current) => {
       // The run may have been seen starting first
       const last = current[current.length - 1];
@@ -579,9 +591,19 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
     });
     if (isReadingAloud()) {
       following.current = true;
-      say(again, followReading(() => shownEntries.current.get(notice.key)));
+      say(text, followReading(() => shownEntries.current.get(notice.key)));
+    }
+  };
+  useEffect(() => {
+    if (again && againKey) {
+      sayNotice(againKey, again);
     }
   }, [againKey]);
+  useEffect(() => {
+    if (ownCheckKey) {
+      sayNotice(ownCheckKey, OWN_CHECK, true);
+    }
+  }, [ownCheckKey]);
 
   useEffect(() => {
     if (!release) {
@@ -1330,7 +1352,7 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
                   shownEntries.current.delete(entry.key);
                 }
               }}
-              className={ENTRY_CLASS[entry.kind]}
+              className={entry.own ? `${ENTRY_CLASS[entry.kind]} own-check` : ENTRY_CLASS[entry.kind]}
             >
               {entry.kind === 'tests' && entry.tests ? <TestRunLine tests={entry.tests} /> : entry.text}
             </p>
