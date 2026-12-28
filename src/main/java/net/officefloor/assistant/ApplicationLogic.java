@@ -1,9 +1,12 @@
 package net.officefloor.assistant;
 
 import java.io.IOException;
+import java.util.List;
+import java.util.Map;
 
 import net.officefloor.server.http.HttpStatus;
 import net.officefloor.server.http.ServerHttpConnection;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Answers <code>/api/application</code>: the state of the person's
@@ -25,6 +28,28 @@ public class ApplicationLogic {
 	 */
 	public void getApplication(ServerHttpConnection connection) throws IOException {
 		AiSessionLogic.writeJson(connection, 200, Application.get().view());
+	}
+
+	/**
+	 * Answers <code>GET /api/application/messages</code>: the messages the
+	 * application sent people while running on this computer, such as emails,
+	 * newest first. <code>sends</code> is <code>false</code> when it is not
+	 * running, or can send none.
+	 *
+	 * @param connection {@link ServerHttpConnection}.
+	 * @throws IOException If fails to write the answer.
+	 */
+	public void getMessages(ServerHttpConnection connection) throws IOException {
+		JsonNode messages;
+		try {
+			messages = Application.get().messages();
+		} catch (IOException ex) {
+			// Stopping, or still starting, so the page asks again
+			connection.getResponse().setStatus(HttpStatus.SERVICE_UNAVAILABLE);
+			return;
+		}
+		AiSessionLogic.writeJson(connection, 200,
+				Map.of("sends", messages != null, "messages", (messages == null) ? List.of() : messages));
 	}
 
 	/**

@@ -1,0 +1,3 @@
+getMessages:
+  class: net.officefloor.assistant.ApplicationLogic
+  method: getMessages

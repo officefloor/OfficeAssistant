@@ -485,6 +485,27 @@ public class Application {
 	}
 
 	/**
+	 * Obtains the messages the application running sent people, caught on this
+	 * computer.
+	 *
+	 * @return Messages, newest first, or <code>null</code> when it is not
+	 *         running, or can send none.
+	 * @throws IOException If fails to read them.
+	 */
+	public tools.jackson.databind.JsonNode messages() throws IOException {
+		String address;
+		Path certificate;
+		synchronized (this) {
+			if (this.state != State.RUNNING) {
+				return null;
+			}
+			address = this.address;
+			certificate = this.certificate;
+		}
+		return LocalMessages.read(address, certificate);
+	}
+
+	/**
 	 * Starts the application in the background, then opens its window.
 	 *
 	 * @param trying What is tried, or <code>null</code> when there is nothing

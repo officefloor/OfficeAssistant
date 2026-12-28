@@ -38,6 +38,7 @@ import {
   askAdvice,
   AdviceRefused,
 } from './api';
+import { Messages } from './Messages';
 import { BudgetChoice } from './Costs';
 import { Administrators, ConnectAws, DomainChoice, GoingLive, ServicesSetUp } from './GoingLive';
 import {
@@ -1735,29 +1736,33 @@ export function Workspace({ stage, firstBuild, joining, carried, onCarried, earl
           </div>
         )}
         {dragging && <p className="detail drop-here">Drop your files to give them to Office Assistant.</p>}
-        {/* A row of smaller buttons along the foot, in the style of Speak: on
-            the left, the person's application and the web the AI browses with
-            them, and on the right, in green, Release, what to press once the
-            change is done. */}
+        {/* A row of smaller buttons along the foot, in the style of Speak, put
+            together by what they are for: first the person's application, each
+            way of opening it then the messages it sent, apart from it the web the
+            AI browses with them, and on the right, in green, Release, what to
+            press once the change is done. */}
         <div className="foot-buttons">
+          <div className="foot-group">
+            <button
+              type="button"
+              className="foot-button"
+              disabled={showingApplication}
+              onClick={() => {
+                setShowingApplication(true);
+                void showApplication()
+                  .catch(() => setProblem('Your application could not be shown. Try again.'))
+                  .finally(() => window.setTimeout(() => setShowingApplication(false), 2000));
+              }}
+              title="Open your web site in its own window, to try it."
+            >
+              <ApplicationMark />
+              <span>Open web site</span>
+            </button>
+            <Messages running={application?.state === 'running'} />
+          </div>
           <button
             type="button"
-            className="foot-button"
-            disabled={showingApplication}
-            onClick={() => {
-              setShowingApplication(true);
-              void showApplication()
-                .catch(() => setProblem('Your application could not be shown. Try again.'))
-                .finally(() => window.setTimeout(() => setShowingApplication(false), 2000));
-            }}
-            title="Show your application in its own window, to try it."
-          >
-            <ApplicationMark />
-            <span>Open application</span>
-          </button>
-          <button
-            type="button"
-            className="foot-button"
+            className="foot-button foot-apart"
             disabled={openingWeb}
             onClick={() => {
               setOpeningWeb(true);

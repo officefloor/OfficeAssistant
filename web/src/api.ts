@@ -251,6 +251,35 @@ export async function fetchApplication(): Promise<Application> {
   return response.json();
 }
 
+// A message the application sent someone while running on this computer, caught
+// so nobody received it
+export interface LocalMessage {
+  id: string;
+  // How it reaches the person, such as 'email'
+  kind: string;
+  to: string;
+  from?: string;
+  subject?: string;
+  // Milliseconds since the epoch
+  sent: number;
+  text?: string;
+  html?: string;
+}
+
+export interface LocalMessages {
+  // Whether the running application can send messages
+  sends: boolean;
+  messages: LocalMessage[];
+}
+
+export async function fetchMessages(): Promise<LocalMessages> {
+  const response = await fetch('/api/application/messages');
+  if (!response.ok) {
+    throw new Error(`The messages could not be read (${response.status})`);
+  }
+  return response.json();
+}
+
 // How far the application's tests have got, as OfficeBuild runs them
 export interface TestRun {
   // Each run of the tests, or null before the first

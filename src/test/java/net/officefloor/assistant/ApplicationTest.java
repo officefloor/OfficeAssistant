@@ -2,6 +2,8 @@ package net.officefloor.assistant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ServerSocket;
@@ -198,6 +200,47 @@ public class ApplicationTest {
 		this.application.start(TRYING, "abc");
 		this.await(() -> this.happened.size(), 3);
 		assertEquals("run 2026-12-05T10-15-00Z/0000", this.happened.get(1));
+	}
+
+	@Test
+	public void readsTheMessagesItSent() throws Exception {
+		assertNull(this.application.messages(), "Not running");
+		com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer
+				.create(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+		server.createContext("/.local/messages/list.json", (exchange) -> {
+			byte[] list = "{\"messages\":[{\"id\":\"1\",\"kind\":\"email\",\"subject\":\"Your receipt\"}]}".getBytes();
+			exchange.sendResponseHeaders(200, list.length);
+			exchange.getResponseBody().write(list);
+			exchange.close();
+		});
+		server.start();
+		try {
+			// Its certificate is not asked for over HTTP, though says where run.json is
+			this.outcome = new Application.Started("running", "http://localhost:" + server.getAddress().getPort(),
+					this.runFolder.resolve(Application.CERTIFICATE_FILE));
+			this.letGo.countDown();
+			this.application.start(TRYING);
+			this.await(() -> this.application.view().state(), "running");
+
+			// Can send none, or names a path that is not a stand in's
+			Path runFile = this.runFolder.resolve(Application.RUN_FILE);
+			Files.writeString(runFile, "{\"signIns\":[]}");
+			assertNull(this.application.messages());
+			Files.writeString(runFile, "{\"messages\":\"@elsewhere.example.com/\"}");
+			assertNull(this.application.messages());
+
+			// Those it sent
+			Files.writeString(runFile, "{\"messages\":\"/.local/messages/list.json\"}");
+			assertEquals("Your receipt", this.application.messages().get(0).path("subject").asString());
+
+			// Not answering
+			server.stop(0);
+			assertThrows(java.io.IOException.class, () -> this.application.messages());
+		} finally {
+			server.stop(0);
+		}
+		this.application.stop();
+		assertNull(this.application.messages(), "Stopped");
 	}
 
 	@Test
