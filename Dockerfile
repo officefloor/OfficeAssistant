@@ -223,6 +223,11 @@ ENV HOME=/home/assistant \
     XDG_RUNTIME_DIR=/home/assistant/.run \
     LANG=C.UTF-8
 
+# pnpm refuses a package published in the last day. OfficeFloor's own are let
+# through, as only OfficeFloor publishes them, so a new release is used at once,
+# by applications made before the template said the same
+ENV pnpm_config_minimum_release_age_exclude='["@officefloor/*"]'
+
 # Whisper and its model change least of all, so come first
 COPY --from=whisper /out/whisper-cli /usr/local/bin/whisper-cli
 COPY --from=whisper /out/ggml-base.bin /out/LICENSE /usr/local/share/officeassistant/whisper/
