@@ -167,6 +167,32 @@ public class ChangeTest {
 	}
 
 	@Test
+	public void aFirstReleaseGoingLiveIsNotTakenForANewProject() throws Exception {
+		this.change.prepare(this.project, false);
+		String id = "2026-12-05T10-15-00Z";
+		this.writeRequirements("project", answer("business", "We bake cakes."), answer("name", "Cake Orders"));
+		assertNotNull(this.change.takeRequirements(this.project));
+
+		// On main a moment before the release branch is merged into it, when the page may ask
+		this.git("switch", "--quiet", "--create", Change.RELEASE_BRANCH, "change/" + id);
+		this.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty",
+				"--message", "Release the change " + id + "\n\n" + Change.RELEASE_CHANGE + ": " + id);
+		this.git("switch", "--quiet", "main");
+		assertEquals(new Change.View("releasing", id), this.change.view(this.project));
+
+		// So no change is started, which would be in the way of the release
+		this.now.set(Instant.parse("2026-12-05T11:00:00Z"));
+		this.change.prepare(this.project, true);
+		assertEquals("main", this.git("branch", "--show-current").get(0));
+
+		// Merged, it is released, before and after the release branch goes
+		this.release(Change.RELEASE_BRANCH);
+		assertEquals(new Change.View("released", null), this.change.view(this.project));
+		this.git("branch", "--quiet", "--delete", "--force", Change.RELEASE_BRANCH);
+		assertEquals(new Change.View("released", null), this.change.view(this.project));
+	}
+
+	@Test
 	public void aChangeAfterAReleaseHasTheLighterQuestions() throws Exception {
 		this.change.prepare(this.project, false);
 		assertNull(this.change.trying(this.project), "Nothing to try while a new project is asked its questions");

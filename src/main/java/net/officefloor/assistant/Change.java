@@ -362,7 +362,7 @@ public class Change {
 			git.init();
 			git.commitAll("Set up " + folder.getFileName() + " from the template", this.author(Person.OFFICEASSISTANT));
 		}
-		if (Git.MAIN.equals(git.branch()) && !released(git)) {
+		if (Git.MAIN.equals(git.branch()) && (goingLive(git) == null) && !released(git)) {
 			this.start(folder, named);
 		}
 	}
@@ -387,7 +387,16 @@ public class Change {
 			String id = changeId(branch);
 			Stage stage;
 			if (id == null) {
-				stage = released(git) ? Stage.RELEASED : Stage.NEW;
+				// Found before whether released, as the release branch goes only once merged
+				String goingLive = goingLive(git);
+				if (released(git)) {
+					stage = Stage.RELEASED;
+				} else if (goingLive != null) {
+					stage = Stage.RELEASING;
+					id = goingLive;
+				} else {
+					stage = Stage.NEW;
+				}
 			} else if (git.has("HEAD", CHANGES + "/" + id + "/" + REQUIREMENTS_FILE)) {
 				// Taken, as committed once every question is worked through
 				stage = Stage.PROTOTYPING;
@@ -803,8 +812,25 @@ public class Change {
 		if (!RELEASE_BRANCH.equals(git.branch())) {
 			return null;
 		}
+		return releaseId(git, "HEAD");
+	}
+
+	/**
+	 * Obtains the change on the release branch, while there is one. Going live
+	 * switches to {@link Git#MAIN} a moment before the release branch is merged
+	 * into it, so a first release is not yet seen as released, and must not be
+	 * taken for a new project.
+	 */
+	private static String goingLive(Git git) throws Git.GitException {
+		return git.hasBranch(RELEASE_BRANCH) ? releaseId(git, RELEASE_BRANCH) : null;
+	}
+
+	/**
+	 * Obtains the change a revision of the release branch releases.
+	 */
+	private static String releaseId(Git git, String revision) throws Git.GitException {
 		// The newest naming a change, as the first commits of earlier releases are older
-		List<String> named = git.trailers(RELEASE_CHANGE, "HEAD");
+		List<String> named = git.trailers(RELEASE_CHANGE, revision);
 		String id = named.isEmpty() ? null : named.get(0);
 		return ((id != null) && ID.matcher(id).matches()) ? id : null;
 	}
