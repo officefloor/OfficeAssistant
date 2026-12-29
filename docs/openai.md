@@ -1,7 +1,7 @@
 # OfficeAI_OpenAI, the plan
 
 OpenAI as an AI a person can choose, for the many who already have ChatGPT.
-Approved on 26 December 2026. Only the trial of its sign in, step 1, is written yet.
+Approved on 26 December 2026. Steps 2 to 4 were done on 29 December 2026, in `OfficeAI_OpenAI`, tested against a stand in for OpenAI. Step 1 waits for Daniel to sign in, now in the image itself rather than the trial's program.
 
 ## What OpenAI allows
 
@@ -50,6 +50,7 @@ A new repository, `~/OfficeAI_OpenAI`, and image, `ghcr.io/officefloor/officeai-
 | `subscription_sharing_user_not_eligible`, the plan is not one that may | `billing` |
 | No API credit left | `billing` |
 | Too many requests, or OpenAI is not available | `busy` |
+| A plan refused for any other reason, such as the country | `billing` |
 
 * **Files the person gives:** images and PDFs as they are where the model reads them, spreadsheets as text, with the code Gemini's image has.
 
@@ -67,7 +68,7 @@ If step 1 finds Continue with ChatGPT can not be used, the image is built with a
 
 * A ChatGPT Plus account, and a free one, signing in to each himself.
 * A repository, `officefloor/OfficeAI_OpenAI`, or the word to make it.
-* The name shown to the person: **ChatGPT**, which they know, or **OpenAI**. OpenAI's [branding guidelines](https://developers.openai.com/siwc) are to be read before deciding.
+* The name shown to the person. It is **ChatGPT** for now, as OpenAI's sign in calls it that. OpenAI's [brand guidelines](https://openai.com/brand/), read on 29 December 2026, say never to write "powered by ChatGPT" or "powered by OpenAI", which OfficeAssistant writes of each AI. So before it is released, OfficeAssistant is to credit it another way, such as "Using ChatGPT", the words of OpenAI's own [UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines). ChatGPT's logo is not used, as its terms need reading first.
 
 ## Not known yet
 

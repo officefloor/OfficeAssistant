@@ -20,7 +20,7 @@ Public repository: https://github.com/officefloor/OfficeAssistant. Licence: Apac
 | Components | `~/OfficeCloud`, `~/OfficePayment`, later others | Maven Central | Cloud capabilities, each describing its own CloudFormation, and payments |
 | Tools | `~/OfficeBuild` | Maven Central | Building, the MCP servers, running applications on AWS Emulator, deploying to AWS |
 | Assistant | `~/OfficeAssistant`, this repository | `ghcr.io` | The web interface and browser. Contains OfficeBuild, which provides the MCP server and command line tools |
-| AI | `~/OfficeAI_Claude`, `~/OfficeAI_Gemini`, `~/OfficeAI_Antigravity`, `~/OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider |
+| AI | `~/OfficeAI_Claude`, `~/OfficeAI_Gemini`, `~/OfficeAI_OpenAI`, `~/OfficeAI_Antigravity`, `~/OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider |
 | Bootstrap | `~/OfficeBootstrap` | GitHub Releases | Installs Docker and xpra, starts the containers, shows the browser |
 
 Each depends only on the layers above it in this table.

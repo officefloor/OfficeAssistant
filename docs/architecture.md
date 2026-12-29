@@ -54,7 +54,7 @@ OfficeAssistant is built from ready made parts, so the AI assembles proven code 
 | Components | `OfficeCloud`, `OfficePayment`, later others | Maven Central | Cloud capabilities, each describing its own CloudFormation, and payments |
 | Tools | `OfficeBuild` | Maven Central | Building, the MCP servers, running applications on AWS Emulator, deploying to AWS |
 | Assistant | `OfficeAssistant`, this repository | `ghcr.io` | The assistant, its web interface, and the browser the person uses. Contains OfficeBuild, which provides the MCP server and the build tools |
-| AI | `OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider. Each implements the same agent interface |
+| AI | `OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_OpenAI`, `OfficeAI_Antigravity`, `OfficeAI_Copilot` | `ghcr.io` | One image for each AI provider. Each implements the same agent interface |
 | Bootstrap | `OfficeBootstrap` | GitHub Releases | The program people download. It installs what is needed and starts the containers |
 | Support | `OfficeHQ` | Its own site | People and booked support calls, later |
 
@@ -247,7 +247,7 @@ Every button says what it will do, and what it will cost, before it does it.
 
 ## The AI providers
 
-`OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_Antigravity` and `OfficeAI_Copilot` are separate repositories and separate images.
+`OfficeAI_Claude`, `OfficeAI_Gemini`, `OfficeAI_OpenAI`, `OfficeAI_Antigravity` and `OfficeAI_Copilot` are separate repositories and separate images.
 Each implements the agent interface in [ai-interface.md](ai-interface.md).
 That lets each provider:
 
@@ -301,7 +301,7 @@ Everything builds and runs locally with nothing published:
 * Components such as OfficeFloor, OfficeCloud and OfficeBuild are installed to the local Maven repository with `mvn install`.
 * `./build-image.sh` builds the image into the local container cache as `ghcr.io/officefloor/officeassistant:local`.
 * `./run-image.sh` runs that image with the local Maven repository mounted.
-* The AI images are built by their own `./build-image.sh` in `OfficeAI_Claude` and `OfficeAI_Gemini`.
+* The AI images are built by their own `./build-image.sh` in `OfficeAI_Claude`, `OfficeAI_Gemini` and `OfficeAI_OpenAI`.
 * `OfficeBootstrap/try.sh --local` starts the same local image through OfficeBootstrap, and asks which AI to use.
 
 The local Maven repository mount is only for development. It takes the place of `~/.officefloor/m2`.
