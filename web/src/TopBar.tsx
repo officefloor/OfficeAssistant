@@ -18,7 +18,7 @@ import {
 } from './api';
 import { AwsCostsCard } from './Costs';
 import { awsSignInAs, awsWords } from './aws';
-import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
+import { AGENT_NAME, AgentIcon, usingProvider } from './agent';
 import { liveLink } from './failures';
 import { Administrators, AwsAdministrator } from './GoingLive';
 import { projectFailure, projectName } from './projects';
@@ -51,7 +51,7 @@ function AgentMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) 
     return null;
   }
 
-  const credit = poweredBy(ai.data.name);
+  const credit = usingProvider(ai.data.name);
   return (
     <div className="agent">
       <button
@@ -67,7 +67,7 @@ function AgentMenu({ open, onToggle }: { open: boolean; onToggle: () => void }) 
       {open && (
         <div className="agent-menu" role="dialog" aria-label={`${AGENT_NAME} settings`}>
           <p className="agent-menu-title">{AGENT_NAME}</p>
-          {credit && <p className="agent-menu-powered">{credit}</p>}
+          {credit && <p className="agent-menu-using">{credit}</p>}
           <p className="agent-menu-status">Signed in</p>
           <label htmlFor="agent-model">Model</label>
           <select

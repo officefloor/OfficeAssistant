@@ -9,7 +9,7 @@ import {
   startChange,
   type Projects
 } from './api';
-import { AGENT_NAME, AgentIcon, poweredBy } from './agent';
+import { AGENT_NAME, AgentIcon, usingProvider } from './agent';
 import { changeFailure } from './failures';
 import type { Entry } from './Workspace';
 import { projectFailure } from './projects';
@@ -97,7 +97,7 @@ function AiCard() {
             <AgentIcon className="ai-avatar" />
             <div>
               <p className="ai-name">{AGENT_NAME}</p>
-              {poweredBy(ai.data.name) && <p className="ai-powered">{poweredBy(ai.data.name)}</p>}
+              {usingProvider(ai.data.name) && <p className="ai-using">{usingProvider(ai.data.name)}</p>}
             </div>
           </div>
           <p className={ai.data.ready ? 'ai-state ok' : 'ai-state problem'}>

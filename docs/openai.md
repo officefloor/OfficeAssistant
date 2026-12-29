@@ -68,7 +68,7 @@ If step 1 finds Continue with ChatGPT can not be used, the image is built with a
 
 * A ChatGPT Plus account, and a free one, signing in to each himself.
 * A repository, `officefloor/OfficeAI_OpenAI`, or the word to make it.
-* The name shown to the person. It is **ChatGPT** for now, as OpenAI's sign in calls it that. OpenAI's [brand guidelines](https://openai.com/brand/), read on 29 December 2026, say never to write "powered by ChatGPT" or "powered by OpenAI", which OfficeAssistant writes of each AI. So before it is released, OfficeAssistant is to credit it another way, such as "Using ChatGPT", the words of OpenAI's own [UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines). ChatGPT's logo is not used, as its terms need reading first.
+* The name shown to the person. It is **ChatGPT** for now, as OpenAI's sign in calls it that. OpenAI's [brand guidelines](https://openai.com/brand/), read on 29 December 2026, say never to write "powered by ChatGPT" or "powered by OpenAI". So on 29 December 2026 OfficeAssistant moved to "Using" for every AI, such as "Using ChatGPT", the words of OpenAI's own [UI guidelines](https://developers.openai.com/siwc/ui-ux-guidelines). ChatGPT's logo is not used, as its terms need reading first.
 
 ## Not known yet
 

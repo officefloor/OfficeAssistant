@@ -190,8 +190,8 @@ button.danger {
   font-weight: 700;
 }
 
-/* Credits the provider, such as "Powered by Claude" */
-.agent-menu-powered {
+/* Credits the provider, such as "Using Claude" */
+.agent-menu-using {
   margin: 0 0 0.5rem;
   color: var(--muted);
   font-size: 0.85rem;
@@ -868,7 +868,7 @@ a.foot-button {
   margin: 0;
 }
 
-.ai-powered {
+.ai-using {
   margin: 0;
   color: var(--muted);
   font-size: 0.9rem;

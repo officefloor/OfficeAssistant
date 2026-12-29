@@ -1,15 +1,15 @@
 /**
  * OfficeAssistant's own name and icon for the AI agent, whichever provider powers it.
  *
- * The provider is credited only as "Powered by", so OfficeAssistant never appears
+ * The provider is credited only as "Using", so OfficeAssistant never appears
  * to be the provider's own product.
  */
 
 export const AGENT_NAME = 'AI Agent';
 
-/** The credit for the provider, such as "Powered by Claude". */
-export function poweredBy(provider: string | null | undefined): string | null {
-  return provider ? `Powered by ${provider}` : null;
+/** The credit for the provider, such as "Using Claude". */
+export function usingProvider(provider: string | null | undefined): string | null {
+  return provider ? `Using ${provider}` : null;
 }
 
 /** OfficeAssistant's own icon for the agent: a speech bubble. */
