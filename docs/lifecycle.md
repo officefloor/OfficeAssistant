@@ -942,7 +942,7 @@ Nothing is published until step 21. Every step builds and tests on this computer
        | `spring.officefloor.net` | OfficeSpring's site, from OfficeSpring | Live |
        | `cloud.officefloor.net` | One page about OfficeCloud, from its `site/`, then its documentation and tutorials | Before OfficeCloud's release, as its Maven details name it |
        | `bootstrap.officefloor.net` | What the program follows, from OfficeBootstrap | With OfficeBootstrap's first release |
-       | `officefloor.net` | The download page, from `officefloor.github.io`, with one button for the person's system, and links to the sites above | Last, once OfficeBootstrap's downloads work |
+       | `officefloor.net` | The download page, from `officefloor.github.io`, with one button for the person's system. A For developers menu, out of the way of people who are not technical, links to the sites above and to How it works, the architecture in short | Last, once OfficeBootstrap's downloads work |
 
        Every page `officefloor.net` held keeps its address, sending people to where it is now, as search results, other sites and every published version of OfficeFloor link to them. Documents that mean the framework link to `framework.officefloor.net`. The owner approves the swap of `officefloor.net`.
     7. **The video and other marketing material,** made by hand. The video is recorded in a new account: making the account, then upgrading to the Paid plan. Its address goes in `AWS_SETUP_VIDEO` in `web/src/failures.ts`, so the link shows, which needs a release of OfficeAssistant's image if made after step 4.
