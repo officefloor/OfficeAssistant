@@ -148,19 +148,24 @@ jobs:
       - name: Build and test
         run: mvn -B -Dofficeassistant.version=${{ steps.version.outputs.version }} package ${{ inputs.skip_tests && '-DskipTests' || '' }}
 
-      # The front end's MCP server, from the Vite plugin. It is not published
-      # yet either, so it is packed from OfficeCloud, as build-image.sh takes
-      # it from the local registry. It must be the version OfficeBuild names.
+      # The front end's MCP server, from the Vite plugin, at the version
+      # OfficeBuild names. A released one comes from npm, which checks its
+      # integrity. A SNAPSHOT is never on npm, so is packed from OfficeCloud, as
+      # build-image.sh takes it from the local registry
       - name: Pack the Vite plugin
         run: |
           expected="$(unzip -p target/lib/officebuild_mcp-*.jar net/officefloor/build/mcp/template.properties | sed -n 's/^vitePluginVersion=//p')"
-          actual="$(node -p 'require("./.deps/OfficeCloud/frontend/vite-plugin/package.json").version')"
-          if [[ "$expected" != "$actual" ]]; then
-            echo "OfficeBuild names @officefloor/officecloud-vite $expected, but OfficeCloud has $actual" >&2
-            exit 1
-          fi
           mkdir -p target/npm
-          npm pack --pack-destination target/npm ./.deps/OfficeCloud/frontend/vite-plugin
+          if [[ "$expected" == *-SNAPSHOT ]]; then
+            actual="$(node -p 'require("./.deps/OfficeCloud/frontend/vite-plugin/package.json").version')"
+            if [[ "$expected" != "$actual" ]]; then
+              echo "OfficeBuild names @officefloor/officecloud-vite $expected, but OfficeCloud has $actual" >&2
+              exit 1
+            fi
+            npm pack --pack-destination target/npm ./.deps/OfficeCloud/frontend/vite-plugin
+          else
+            npm pack --pack-destination target/npm "@officefloor/officecloud-vite@$expected"
+          fi
           mv target/npm/officefloor-officecloud-vite-*.tgz target/npm/officecloud-vite.tgz
 
       # Playwright's browser, at the version OfficeBuild names, as the template's tests do
