@@ -49,7 +49,7 @@
 		<!-- Newer than OfficeFloor and the AWS SDK name, for the known flaws they fix, as OfficeCloud's BOM has -->
 		<jackson3-version>3.3.1</jackson3-version>
 		<httpclient5-version>5.7</httpclient5-version>
-		<httpcore5-version>5.4.3</httpcore5-version>
+		<httpcore5-version>5.5.1</httpcore5-version>
 		<compiler-version>3.16.0</compiler-version>
 		<surefire-version>3.7.0</surefire-version>
 		<jar-version>3.5.1</jar-version>
