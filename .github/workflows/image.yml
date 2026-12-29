@@ -15,7 +15,8 @@
 # Nothing here publishes to the registry. To try a change on this computer,
 # build the image locally with build-image.sh.
 #
-# Its components, such as OfficeFloor, come from Maven Central.
+# Its components, such as OfficeFloor and a released OfficeBuild, come from
+# Maven Central.
 
 name: Image
 
@@ -107,42 +108,58 @@ jobs:
 
       # OfficeAssistant contains OfficeBuild, made from OfficeCloud and
       # OfficeAuthentication on OfficeFloor.
-      # None is published yet, so they are built and installed from their public
-      # repositories first.
+      # A released OfficeBuild, and all beneath it, comes from Maven Central, as
+      # people's computers take it. While pom.xml names a SNAPSHOT, they are built
+      # and installed from their public repositories first.
+      - name: Whether OfficeBuild is released
+        id: officebuild
+        run: |
+          VERSION="$(sed -n 's|.*<officebuild-version>\(.*\)</officebuild-version>.*|\1|p' pom.xml | head -n 1)"
+          echo "OfficeBuild $VERSION"
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then echo "snapshot=true" >> "$GITHUB_OUTPUT"; fi
+
       - name: Check out OfficeFloor
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeFloor
           path: .deps/OfficeFloor
 
       - name: Install OfficeFloor
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: mvn -B -f .deps/OfficeFloor/bom/pom.xml install -DskipTests
 
       - name: Check out OfficeCloud
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeCloud
           path: .deps/OfficeCloud
 
       - name: Install OfficeCloud
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: mvn -B -f .deps/OfficeCloud/bom/pom.xml install -DskipTests
 
       - name: Check out OfficeAuthentication
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeAuthentication
           path: .deps/OfficeAuthentication
 
       - name: Install OfficeAuthentication
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: mvn -B -f .deps/OfficeAuthentication/pom.xml install -DskipTests
 
       - name: Check out OfficeBuild
+        if: steps.officebuild.outputs.snapshot == 'true'
         uses: actions/checkout@v7
         with:
           repository: officefloor/OfficeBuild
           path: .deps/OfficeBuild
 
       - name: Install OfficeBuild
+        if: steps.officebuild.outputs.snapshot == 'true'
         run: mvn -B -f .deps/OfficeBuild/bom/pom.xml install -DskipTests
 
       - name: Build and test
